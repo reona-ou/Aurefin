@@ -146,6 +146,7 @@ compose.desktop {
             )
 
             windows {
+                iconFile.set(project.file("icons/aurefin.ico"))
                 menuGroup = "Aurefin"
                 perUserInstall = true
                 dirChooser = true

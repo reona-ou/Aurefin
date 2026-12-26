@@ -99,6 +99,15 @@ jobs:
       - name: Build MSI installer & Portable ZIP (${{ matrix.arch }})
         shell: pwsh
         run: |
+          $wixCmd = Get-Command wix.exe -ErrorAction SilentlyContinue
+          if ($wixCmd) {
+            $wixDir = Split-Path $wixCmd.Source -Parent
+            & $wixCmd.Source extension list -g *> $null
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "Global wix.exe in $wixDir is unavailable (exit $LASTEXITCODE); falling back to Compose bundled WiX v3."
+              $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and ($_.TrimEnd('\') -ne $wixDir.TrimEnd('\')) }) -join ';'
+            }
+          }
           .\gradlew.bat :app-desktop:packageReleaseMsi :app-desktop:packagePortableZip --console=plain `
             "-PaurefinVersion=${{ steps.meta.outputs.version }}" `
             "-PaurefinUpdateUrl=${{ steps.meta.outputs.update_url }}" `

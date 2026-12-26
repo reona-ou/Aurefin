@@ -78,6 +78,7 @@ Prerequisites: **JDK 21 / 25** (Microsoft Build of OpenJDK recommended) and `lib
 
 ---
 
-## Third-Party Notices
+## License & Third-Party Notices
 
-Bundled font licenses are documented in [licenses/FONT_LICENSES.md](./licenses/FONT_LICENSES.md).
+- Released under the [MIT License](./LICENSE).
+- Bundled font licenses are documented in [licenses/FONT_LICENSES.md](./licenses/FONT_LICENSES.md).

@@ -1,0 +1,221 @@
+name: Release Aurefin (Windows x64 & ARM64)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.2.0)"
+        required: true
+        default: "0.1.0"
+      prerelease:
+        description: "Mark GitHub Release as pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            java_arch: x64
+            mpv_asset_regex: "mpv-dev-x86_64-.*\\.7z$"
+          - arch: arm64
+            runner: windows-11-arm
+            java_arch: aarch64
+            mpv_asset_regex: "mpv-dev-aarch64-.*\\.7z$"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $ver = "${{ inputs.version }}".TrimStart("v", "V")
+          } else {
+            $ver = "${{ github.ref_name }}".TrimStart("v", "V")
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=v$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "update_url=https://github.com/${{ github.repository }}/releases/latest/download/latest.json" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Set up Microsoft Build of OpenJDK 25 (${{ matrix.java_arch }})
+        uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: "25"
+          architecture: ${{ matrix.java_arch }}
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download shinchiro libmpv-2.dll (${{ matrix.arch }})
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $headers = @{ "User-Agent" = "Aurefin-CI" }
+          if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
+          $asset = $release.assets | Where-Object { $_.name -match "${{ matrix.mpv_asset_regex }}" } | Select-Object -First 1
+          if (-not $asset) {
+            throw "Could not locate shinchiro mpv-dev asset matching ${{ matrix.mpv_asset_regex }}"
+          }
+          $archivePath = Join-Path $env:RUNNER_TEMP $asset.name
+          $extractDir = Join-Path $env:RUNNER_TEMP "mpv-dev-${{ matrix.arch }}"
+          Write-Host "Downloading $($asset.name)..."
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archivePath
+          7z x $archivePath "-o$extractDir" -y | Out-Null
+          $dll = Get-ChildItem -Path $extractDir -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
+          if (-not $dll) { throw "libmpv-2.dll not found inside $($asset.name)" }
+          $destDir = "native-libs/win-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+          Copy-Item -Path $dll.FullName -Destination (Join-Path $destDir "libmpv-2.dll") -Force
+          Write-Host "Staged $destDir/libmpv-2.dll ($($dll.Length) bytes)"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run unit test suite
+        shell: pwsh
+        run: |
+          .\gradlew.bat test --console=plain `
+            "-PaurefinVersion=${{ steps.meta.outputs.version }}" `
+            "-PaurefinUpdateUrl=${{ steps.meta.outputs.update_url }}" `
+            "-PaurefinTargetArch=${{ matrix.arch }}"
+
+      - name: Build MSI installer & Portable ZIP (${{ matrix.arch }})
+        shell: pwsh
+        run: |
+          .\gradlew.bat :app-desktop:packageReleaseMsi :app-desktop:packagePortableZip --console=plain `
+            "-PaurefinVersion=${{ steps.meta.outputs.version }}" `
+            "-PaurefinUpdateUrl=${{ steps.meta.outputs.update_url }}" `
+            "-PaurefinTargetArch=${{ matrix.arch }}"
+
+      - name: Collect & checksum release artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $arch = "${{ matrix.arch }}"
+          $outDir = "release-artifacts/win-$arch"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $msi = Get-ChildItem -Path "app-desktop/build/compose/binaries/main-release/msi" -Filter "*.msi" | Select-Object -First 1
+          if (-not $msi) { throw "MSI output missing for win-$arch" }
+          $msiName = "Aurefin-$ver-win-$arch.msi"
+          $msiDest = Join-Path $outDir $msiName
+          Copy-Item $msi.FullName $msiDest -Force
+          $msiHash = (Get-FileHash -Path $msiDest -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$msiHash  $msiName" | Out-File -FilePath "$msiDest.sha256" -Encoding ascii -NoNewline
+
+          $zip = Get-ChildItem -Path "app-desktop/build/distributions" -Filter "Aurefin-$ver-win-$arch-portable.zip" | Select-Object -First 1
+          if (-not $zip) { throw "Portable ZIP output missing for win-$arch" }
+          $zipDest = Join-Path $outDir $zip.Name
+          Copy-Item $zip.FullName $zipDest -Force
+          $zipHash = (Get-FileHash -Path $zipDest -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$zipHash  $($zip.Name)" | Out-File -FilePath "$zipDest.sha256" -Encoding ascii -NoNewline
+
+          Write-Host "Prepared $msiName ($msiHash) and $($zip.Name) ($zipHash)"
+
+      - name: Upload architecture artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurefin-win-${{ matrix.arch }}
+          path: release-artifacts/win-${{ matrix.arch }}/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish Dual-Arch Release & latest.json
+    needs: build-windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Generate SHA256SUMS.txt and latest.json manifest
+        id: manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${{ github.ref_name }}"
+          fi
+          VERSION="${VERSION#v}"
+          VERSION="${VERSION#V}"
+          TAG="v${VERSION}"
+          REPO="${{ github.repository }}"
+          BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+          RELEASE_URL="https://github.com/${REPO}/releases/tag/${TAG}"
+          PUBLISHED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          mkdir -p publish
+          cp dist/aurefin-win-x64/* publish/
+          cp dist/aurefin-win-arm64/* publish/
+
+          (cd publish && sha256sum Aurefin-*.msi Aurefin-*.zip > SHA256SUMS.txt)
+
+          X64_MSI="Aurefin-${VERSION}-win-x64.msi"
+          X64_ZIP="Aurefin-${VERSION}-win-x64-portable.zip"
+          ARM64_MSI="Aurefin-${VERSION}-win-arm64.msi"
+          ARM64_ZIP="Aurefin-${VERSION}-win-arm64-portable.zip"
+
+          X64_MSI_SHA="$(awk '{print $1}' "publish/${X64_MSI}.sha256")"
+          X64_ZIP_SHA="$(awk '{print $1}' "publish/${X64_ZIP}.sha256")"
+          ARM64_MSI_SHA="$(awk '{print $1}' "publish/${ARM64_MSI}.sha256")"
+          ARM64_ZIP_SHA="$(awk '{print $1}' "publish/${ARM64_ZIP}.sha256")"
+
+          cat > publish/latest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "publishedAt": "${PUBLISHED_AT}",
+            "releaseUrl": "${RELEASE_URL}",
+            "notes": "Aurefin ${TAG} for Windows x64 and Windows ARM64.",
+            "assets": {
+              "win-x64": {
+                "msiUrl": "${BASE_URL}/${X64_MSI}",
+                "msiSha256": "${X64_MSI_SHA}",
+                "portableUrl": "${BASE_URL}/${X64_ZIP}",
+                "portableSha256": "${X64_ZIP_SHA}"
+              },
+              "win-arm64": {
+                "msiUrl": "${BASE_URL}/${ARM64_MSI}",
+                "msiSha256": "${ARM64_MSI_SHA}",
+                "portableUrl": "${BASE_URL}/${ARM64_ZIP}",
+                "portableSha256": "${ARM64_ZIP_SHA}"
+              }
+            }
+          }
+          EOF
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.manifest.outputs.tag }}
+          name: Aurefin ${{ steps.manifest.outputs.tag }}
+          prerelease: ${{ inputs.prerelease || false }}
+          generate_release_notes: true
+          files: |
+            publish/Aurefin-*.msi
+            publish/Aurefin-*.zip
+            publish/SHA256SUMS.txt
+            publish/latest.json

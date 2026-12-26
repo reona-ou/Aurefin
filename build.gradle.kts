@@ -1,0 +1,55 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
+import org.jetbrains.kotlin.compose.compiler.gradle.ComposeCompilerGradlePluginExtension
+
+plugins {
+    alias(libs.plugins.kotlin.jvm) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
+    alias(libs.plugins.compose.multiplatform) apply false
+    alias(libs.plugins.compose.compiler) apply false
+    alias(libs.plugins.sqldelight) apply false
+}
+
+val aurefinVersion = providers.gradleProperty("aurefinVersion").orElse("0.1.0")
+
+val enableComposeReports = providers.gradleProperty("composeCompilerReports")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(false)
+
+subprojects {
+    group = "dev.aurefin"
+    version = aurefinVersion.get()
+
+    plugins.withId("org.jetbrains.kotlin.jvm") {
+        val safeModuleName = "aurefin_" + project.path.removePrefix(":").replace(":", "_")
+        extensions.configure<KotlinJvmProjectExtension> {
+            compilerOptions {
+                jvmTarget.set(JvmTarget.JVM_21)
+                moduleName.set(safeModuleName)
+                freeCompilerArgs.addAll(
+                    "-Xjsr305=strict",
+                )
+            }
+        }
+        tasks.withType<JavaCompile>().configureEach {
+            sourceCompatibility = "21"
+            targetCompatibility = "21"
+        }
+        tasks.withType<Test>().configureEach {
+            useJUnitPlatform()
+        }
+    }
+
+    plugins.withId("org.jetbrains.kotlin.plugin.compose") {
+        extensions.configure<ComposeCompilerGradlePluginExtension> {
+            stabilityConfigurationFiles.add(
+                rootProject.layout.projectDirectory.file("compose-stability.conf"),
+            )
+            if (enableComposeReports.get()) {
+                val reportDir = layout.buildDirectory.dir("compose_compiler")
+                reportsDestination.set(reportDir)
+                metricsDestination.set(reportDir)
+            }
+        }
+    }
+}

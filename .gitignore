@@ -1,0 +1,35 @@
+# Gradle / Kotlin / JVM
+.gradle/
+.kotlin/
+build/
+**/build/
+*.hprof
+hs_err_pid*.log
+replay_pid*.log
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Local config, internal agent/design docs & secrets
+.workbuddy/
+local.properties
+*.env
+.env.*
+AGENTS.md
+docs/ARCHITECTURE.md
+docs/DESIGN_M3E.md
+
+# Native large binaries (fetched/staged during dev or CI)
+native-libs/**/*.dll
+native-libs/**/*.so
+native-libs/**/*.dylib
+
+# OS & Temp
+.DS_Store
+Thumbs.db
+tmp/
+*.bak-*

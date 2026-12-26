@@ -1,0 +1,71 @@
+package dev.aurefin.core.database
+
+enum class HomeSectionKey(val value: String) {
+    HERO("hero"),
+    CONTINUE_WATCHING("continue_watching"),
+    LATEST("latest"),
+}
+
+enum class LibrarySortOrder {
+    NAME_ASC,
+    YEAR_DESC,
+    RATING_DESC,
+}
+
+data class CachedSession(
+    val serverId: String,
+    val serverName: String,
+    val serverUrl: String,
+    val userId: String,
+    val username: String,
+    val accessToken: String,
+    val deviceId: String,
+    val isActive: Boolean,
+    val updatedAt: Long,
+)
+
+data class CachedLibraryView(
+    val id: String,
+    val serverId: String,
+    val name: String,
+    val collectionType: String,
+    val imageTag: String?,
+    val sortOrder: Int,
+)
+
+data class CachedMediaItem(
+    val id: String,
+    val serverId: String,
+    val parentId: String?,
+    val itemType: String,
+    val name: String,
+    val seriesName: String?,
+    val seriesId: String?,
+    val seasonNumber: Int?,
+    val episodeNumber: Int?,
+    val productionYear: Int?,
+    val communityRating: Double?,
+    val officialRating: String?,
+    val runtimeTicks: Long,
+    val playbackPositionTicks: Long,
+    val played: Boolean,
+    val primaryImageTag: String?,
+    val backdropImageTag: String?,
+    val backdropItemId: String?,
+    val videoResolution: String?,
+    val videoRange: String?,
+    val audioChannels: String?,
+) {
+    val progressFraction: Float
+        get() = if (runtimeTicks > 0L && playbackPositionTicks > 0L) {
+            (playbackPositionTicks.toDouble() / runtimeTicks.toDouble()).toFloat().coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+}
+
+data class PlayerPreferences(
+    val autoSkipIntro: Boolean = false,
+    val autoSkipOutro: Boolean = false,
+    val autoPlayNextEpisode: Boolean = true,
+)

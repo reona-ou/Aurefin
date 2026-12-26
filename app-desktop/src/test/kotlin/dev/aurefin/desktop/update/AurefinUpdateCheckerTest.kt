@@ -1,0 +1,170 @@
+package dev.aurefin.desktop.update
+
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class AurefinUpdateCheckerTest {
+    @Test
+    fun `SemVer compares versions and prereleases accurately`() {
+        val v010 = SemVer.parse("0.1.0")!!
+        val v020 = SemVer.parse("v0.2.0")!!
+        val v020Beta = SemVer.parse("0.2.0-beta.1")!!
+        val v100 = SemVer.parse("1.0.0")!!
+
+        assertTrue(v010 < v020)
+        assertTrue(v020Beta < v020)
+        assertTrue(v020 < v100)
+        assertEquals(0, v010.compareTo(SemVer.parse("0.1.0")!!))
+    }
+
+    @Test
+    fun `parses Aurefin dual-arch latest json manifest for x64 and arm64`() {
+        val manifest = """
+            {
+              "version": "0.2.0",
+              "publishedAt": "2026-12-26T12:00:00Z",
+              "releaseUrl": "https://github.com/example/aurefin/releases/tag/v0.2.0",
+              "notes": "Phase 4 release with SMTC and MediaSegments.",
+              "assets": {
+                "win-x64": {
+                  "msiUrl": "https://example.com/Aurefin-0.2.0-win-x64.msi",
+                  "msiSha256": "aaa111"
+                },
+                "win-arm64": {
+                  "msiUrl": "https://example.com/Aurefin-0.2.0-win-arm64.msi",
+                  "msiSha256": "bbb222"
+                }
+              }
+            }
+        """.trimIndent()
+
+        val checker = AurefinUpdateChecker()
+        val x64 = checker.parseReleasePayload(manifest, "win-x64")
+        assertNotNull(x64)
+        assertEquals("0.2.0", x64.version)
+        assertEquals("Aurefin-0.2.0-win-x64.msi", x64.matchingAsset?.fileName)
+        assertEquals("aaa111", x64.matchingAsset?.sha256)
+
+        val arm64 = checker.parseReleasePayload(manifest, "win-arm64")
+        assertNotNull(arm64)
+        assertEquals("Aurefin-0.2.0-win-arm64.msi", arm64.matchingAsset?.fileName)
+        assertEquals("bbb222", arm64.matchingAsset?.sha256)
+    }
+
+    @Test
+    fun `parses GitHub Releases API response and selects matching architecture MSI`() {
+        val ghJson = """
+            {
+              "tag_name": "v0.3.1",
+              "html_url": "https://github.com/example/aurefin/releases/tag/v0.3.1",
+              "body": "Bugfixes and ARM64 polish",
+              "assets": [
+                {
+                  "name": "Aurefin-0.3.1-win-x64-portable.zip",
+                  "browser_download_url": "https://github.com/example/aurefin/releases/download/v0.3.1/Aurefin-0.3.1-win-x64-portable.zip"
+                },
+                {
+                  "name": "Aurefin-0.3.1-win-x64.msi",
+                  "browser_download_url": "https://github.com/example/aurefin/releases/download/v0.3.1/Aurefin-0.3.1-win-x64.msi"
+                },
+                {
+                  "name": "Aurefin-0.3.1-win-arm64.msi",
+                  "browser_download_url": "https://github.com/example/aurefin/releases/download/v0.3.1/Aurefin-0.3.1-win-arm64.msi"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val checker = AurefinUpdateChecker()
+        val x64 = checker.parseReleasePayload(ghJson, "win-x64")
+        assertNotNull(x64)
+        assertEquals("0.3.1", x64.version)
+        assertEquals("Aurefin-0.3.1-win-x64.msi", x64.matchingAsset?.fileName)
+
+        val arm64 = checker.parseReleasePayload(ghJson, "win-arm64")
+        assertNotNull(arm64)
+        assertEquals("Aurefin-0.3.1-win-arm64.msi", arm64.matchingAsset?.fileName)
+    }
+
+    @Test
+    fun `builds delayed self-exit installer command for MSI and EXE and returns null for portable ZIP`() {
+        val checker = AurefinUpdateChecker()
+        val msiCmd = checker.buildInstallerCommand(Path.of("C:\\temp\\Aurefin-0.2.0-win-x64.msi"), delayForSelfExit = true)
+        assertNotNull(msiCmd)
+        assertEquals("cmd.exe", msiCmd.first())
+        assertTrue(msiCmd.last().contains("msiexec /i"))
+        assertTrue(msiCmd.last().contains("/passive"))
+
+        val directMsiCmd = checker.buildInstallerCommand(Path.of("C:\\temp\\Aurefin-0.2.0-win-x64.msi"), delayForSelfExit = false)
+        assertNotNull(directMsiCmd)
+        assertEquals("msiexec", directMsiCmd.first())
+
+        val exeCmd = checker.buildInstallerCommand(Path.of("C:\\temp\\Aurefin-0.2.0-win-x64.exe"), delayForSelfExit = true)
+        assertNotNull(exeCmd)
+        assertEquals("cmd.exe", exeCmd.first())
+
+        val zipCmd = checker.buildInstallerCommand(Path.of("C:\\temp\\Aurefin-0.2.0-win-x64-portable.zip"), delayForSelfExit = true)
+        assertNull(zipCmd)
+    }
+
+    @Test
+    fun `downloads asset and verifies SHA-256 checksum and cleans up on mismatch`() = runBlocking {
+        val payload = "Aurefin-Phase4-Release-Installer-Payload".toByteArray(Charsets.UTF_8)
+        val expectedSha = MessageDigest.getInstance("SHA-256")
+            .digest(payload)
+            .joinToString("") { "%02x".format(it) }
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/Aurefin-0.2.0-win-x64.msi") { exchange ->
+            exchange.sendResponseHeaders(200, payload.size.toLong())
+            exchange.responseBody.use { it.write(payload) }
+        }
+        server.start()
+
+        val tempDir = Files.createTempDirectory("aurefin-update-test")
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}/Aurefin-0.2.0-win-x64.msi"
+            val checker = AurefinUpdateChecker()
+
+            val okResult = checker.downloadAndVerifyAsset(
+                asset = UpdateReleaseAsset(
+                    fileName = "Aurefin-0.2.0-win-x64.msi",
+                    downloadUrl = baseUrl,
+                    sha256 = expectedSha,
+                    isInstaller = true,
+                ),
+                targetDirOverride = tempDir,
+            )
+            assertTrue(okResult.isSuccess, "Expected valid SHA-256 download to succeed: ${okResult.exceptionOrNull()}")
+            val downloaded = okResult.getOrThrow()
+            assertTrue(Files.exists(downloaded))
+            assertEquals(payload.size.toLong(), Files.size(downloaded))
+
+            val badResult = checker.downloadAndVerifyAsset(
+                asset = UpdateReleaseAsset(
+                    fileName = "Aurefin-0.2.0-win-x64-bad.msi",
+                    downloadUrl = baseUrl,
+                    sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
+                    isInstaller = true,
+                ),
+                targetDirOverride = tempDir,
+            )
+            assertTrue(badResult.isFailure, "Expected mismatched SHA-256 download to fail")
+            assertFalse(Files.exists(tempDir.resolve("Aurefin-0.2.0-win-x64-bad.msi.part")))
+            assertFalse(Files.exists(tempDir.resolve("Aurefin-0.2.0-win-x64-bad.msi")))
+        } finally {
+            server.stop(0)
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+}

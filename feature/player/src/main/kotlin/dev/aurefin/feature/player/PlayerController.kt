@@ -1,0 +1,1294 @@
+package dev.aurefin.feature.player
+
+import androidx.compose.runtime.Stable
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import dev.aurefin.core.database.AurefinLocalStore
+import dev.aurefin.core.database.CachedSession
+import dev.aurefin.core.database.PlayerPreferences
+import dev.aurefin.core.jellyfin.AurefinJellyfinClient
+import dev.aurefin.core.jellyfin.JellyfinMediaSegment
+import dev.aurefin.core.jellyfin.JellyfinMediaSegmentType
+import dev.aurefin.core.jellyfin.JellyfinPlayMethod
+import dev.aurefin.core.jellyfin.JellyfinPlaybackPlan
+import dev.aurefin.core.jellyfin.PlaybackQualityPreset
+import dev.aurefin.core.player.AurefinPlayerController
+import dev.aurefin.core.player.ExternalSubtitleSource
+import dev.aurefin.core.player.MpvHardwareDecodeMode
+import dev.aurefin.core.player.MpvMediaLoadOptions
+import dev.aurefin.core.player.MpvPlayerState
+import dev.aurefin.core.player.NoOpSystemMediaControls
+import dev.aurefin.core.player.PlayerEvent
+import dev.aurefin.core.player.PlayerPlaybackStatus
+import dev.aurefin.core.player.PlayerStatsState
+import dev.aurefin.core.player.PlayerTimeState
+import dev.aurefin.core.player.PlayerTrackState
+import dev.aurefin.core.player.SmtcCommand
+import dev.aurefin.core.player.SmtcMetadata
+import dev.aurefin.core.player.SmtcPlaybackState
+import dev.aurefin.core.player.SmtcPlaybackStatus
+import dev.aurefin.core.player.SmtcTimeline
+import dev.aurefin.core.player.SystemMediaControls
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToLong
+
+@Stable
+class PlayerSessionController(
+    private val session: CachedSession,
+    initialLaunch: PlayerLaunchInput,
+    private val jellyfinClient: AurefinJellyfinClient,
+    private val localStore: AurefinLocalStore,
+    val mpvController: AurefinPlayerController,
+    private val scope: CoroutineScope,
+    private val systemMediaControls: SystemMediaControls = NoOpSystemMediaControls,
+    private val onRequestExit: (() -> Unit)? = null,
+) {
+    private val _uiState = MutableStateFlow(
+        PlayerUiState(
+            launch = initialLaunch,
+            chapters = initialLaunch.chapters,
+        ),
+    )
+    val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    val mpvState: StateFlow<MpvPlayerState> get() = mpvController.state
+    val timeState: StateFlow<PlayerTimeState> get() = mpvController.timeState
+    val trackState: StateFlow<PlayerTrackState> get() = mpvController.trackState
+    val statsState: StateFlow<PlayerStatsState> get() = mpvController.statsState
+
+    private val started = AtomicBoolean(false)
+    private val stopped = AtomicBoolean(false)
+    private val reportedStart = AtomicBoolean(false)
+
+    private val dismissedSegmentIds = ConcurrentHashMap.newKeySet<String>()
+    private val autoSkippedSegmentIds = ConcurrentHashMap.newKeySet<String>()
+
+    private var eventCollectorJob: Job? = null
+    private var stateSyncJob: Job? = null
+    private var timeSyncJob: Job? = null
+    private var heartbeatJob: Job? = null
+    private var osdHideJob: Job? = null
+    private var toastHideJob: Job? = null
+    private var unlockButtonHideJob: Job? = null
+    private var debouncedReportJob: Job? = null
+    private var nextEpisodeCountdownJob: Job? = null
+
+    @Volatile
+    private var osdHideDeadlineMs: Long = 0L
+
+    @Volatile
+    private var lastSubtitleTrackId: Int? = null
+
+    private val currentLaunch: PlayerLaunchInput
+        get() = _uiState.value.launch
+
+    fun start() {
+        if (!started.compareAndSet(false, true)) return
+
+        eventCollectorJob = scope.launch {
+            mpvController.events.collect { event ->
+                when (event) {
+                    PlayerEvent.FileLoaded -> {
+                        onMediaLoaded()
+                    }
+
+                    is PlayerEvent.EndFile -> {
+                        if (event.reason == "eof") {
+                            _uiState.update { it.copy(osdVisible = true, activeSegment = null) }
+                            reportProgressNow(forceStop = true)
+                            maybeStartNextEpisodeCountdown()
+                        }
+                    }
+
+                    is PlayerEvent.Error -> {
+                        _uiState.update {
+                            it.copy(
+                                errorMessage = event.message,
+                                osdVisible = true,
+                            )
+                        }
+                    }
+
+                    PlayerEvent.VideoReconfig -> Unit
+                }
+            }
+        }
+
+        // Sync low-frequency transport state to Windows SMTC
+        stateSyncJob = scope.launch {
+            mpvController.state.collect { mpv ->
+                pushSmtcPlaybackState(mpv)
+            }
+        }
+
+        // Sync high-frequency playback clock (4Hz from mpv) -> MediaSegments detection + throttled SMTC timeline
+        timeSyncJob = scope.launch {
+            mpvController.timeState.collect { time ->
+                evaluateActiveSegment(time.positionSeconds)
+                if (time.durationSeconds > 0.0 && mpvController.state.value.isNativeAvailable) {
+                    systemMediaControls.updateTimeline(
+                        SmtcTimeline(
+                            positionSeconds = time.positionSeconds,
+                            durationSeconds = time.durationSeconds,
+                        ),
+                        force = false,
+                    )
+                }
+            }
+        }
+
+        scope.launch {
+            val prefs = runCatching { localStore.loadPlayerPreferences() }.getOrDefault(PlayerPreferences())
+            _uiState.update {
+                it.copy(
+                    autoSkipIntro = prefs.autoSkipIntro,
+                    autoSkipOutro = prefs.autoSkipOutro,
+                    autoPlayNextEpisode = prefs.autoPlayNextEpisode,
+                )
+            }
+        }
+
+        launchCurrentItem(overrideStartTicks = currentLaunch.startPositionTicks)
+    }
+
+    fun attachOwnerWindow(ownerHwnd: Long) {
+        if (ownerHwnd == 0L || stopped.get()) return
+        systemMediaControls.attach(ownerHwnd) { command ->
+            scope.launch { handleSmtcCommand(command) }
+        }
+        pushSmtcMetadata(currentLaunch)
+        pushSmtcPlaybackState(mpvController.state.value)
+    }
+
+    private fun launchCurrentItem(overrideStartTicks: Long? = null) {
+        val launch = currentLaunch
+        dismissedSegmentIds.clear()
+        autoSkippedSegmentIds.clear()
+        cancelNextEpisodeCountdown()
+        pushSmtcMetadata(launch)
+        pushSmtcPlaybackState(mpvController.state.value)
+
+        scope.launch {
+            loadPlaybackPlan(overrideStartTicks = overrideStartTicks)
+        }
+
+        if (launch.chapters.isEmpty()) {
+            val targetItemId = launch.itemId
+            scope.launch {
+                jellyfinClient.fetchItemChapters(targetItemId).onSuccess { chapters ->
+                    if (chapters.isNotEmpty() && _uiState.value.launch.itemId == targetItemId) {
+                        _uiState.update { it.copy(chapters = chapters) }
+                    }
+                }
+            }
+        }
+
+        val segmentItemId = launch.itemId
+        scope.launch {
+            jellyfinClient.fetchMediaSegments(segmentItemId).onSuccess { segments ->
+                if (_uiState.value.launch.itemId == segmentItemId) {
+                    _uiState.update { it.copy(mediaSegments = segments) }
+                    evaluateActiveSegment(mpvController.timeState.value.positionSeconds)
+                }
+            }
+        }
+    }
+
+    fun retryLoad() {
+        _uiState.update { it.copy(isLoadingPlan = true, errorMessage = null, osdVisible = true) }
+        scope.launch { loadPlaybackPlan() }
+    }
+
+    fun selectQualityPreset(preset: PlaybackQualityPreset) {
+        if (_uiState.value.qualityPreset == preset && !_uiState.value.isLoadingPlan) return
+        val previousPlan = _uiState.value.plan
+        val resumeTicks = currentPositionTicks().takeIf { it > 0L } ?: currentLaunch.startPositionTicks
+        _uiState.update {
+            it.copy(
+                qualityPreset = preset,
+                isLoadingPlan = true,
+                errorMessage = null,
+                osdVisible = true,
+            )
+        }
+        showToast("画质/转码：${preset.displayLabel}")
+        pokeOsd()
+        scope.launch {
+            if (previousPlan != null) {
+                runCatching {
+                    jellyfinClient.reportPlaybackStopped(
+                        itemId = previousPlan.itemId,
+                        mediaSourceId = previousPlan.mediaSourceId,
+                        playSessionId = previousPlan.playSessionId,
+                        positionTicks = resumeTicks,
+                    )
+                }
+            }
+            reportedStart.set(false)
+            loadPlaybackPlan(overrideStartTicks = resumeTicks, preset = preset)
+        }
+    }
+
+    /**
+     * Switches to another episode in [PlayerLaunchInput.episodeQueue] seamlessly while keeping the
+     * heavyweight HWND and libmpv context attached (zero black-screen window recreation).
+     */
+    fun playNextEpisode(): Boolean {
+        val state = _uiState.value
+        if (!state.hasNextEpisode) return false
+        switchToQueueIndex(state.launch.currentQueueIndex + 1)
+        return true
+    }
+
+    fun playPreviousEpisode(): Boolean {
+        val state = _uiState.value
+        if (!state.hasPreviousEpisode) return false
+        switchToQueueIndex(state.launch.currentQueueIndex - 1)
+        return true
+    }
+
+    private fun switchToQueueIndex(targetIndex: Int) {
+        val state = _uiState.value
+        val queue = state.launch.episodeQueue
+        val entry = queue.getOrNull(targetIndex) ?: return
+        val previousPlan = state.plan
+        val previousPosTicks = currentPositionTicks()
+        val previousRuntimeTicks = previousPlan?.let { resolveRuntimeTicks(it) } ?: 0L
+
+        cancelNextEpisodeCountdown()
+        reportedStart.set(false)
+
+        val nextLaunch = PlayerLaunchInput(
+            itemId = entry.itemId,
+            title = entry.title,
+            subtitle = entry.subtitle,
+            startPositionTicks = entry.startPositionTicks,
+            chapters = persistentListOf(),
+            posterUrl = entry.posterUrl,
+            episodeQueue = queue,
+            currentQueueIndex = targetIndex,
+        )
+
+        _uiState.update {
+            it.copy(
+                launch = nextLaunch,
+                isLoadingPlan = true,
+                plan = null,
+                chapters = persistentListOf(),
+                mediaSegments = persistentListOf(),
+                activeSegment = null,
+                nextEpisodeCountdownSeconds = null,
+                errorMessage = null,
+                osdVisible = true,
+            )
+        }
+        showToast("正在切换：${entry.title}")
+
+        scope.launch {
+            if (previousPlan != null) {
+                runCatching {
+                    localStore.updateItemPlaybackProgress(
+                        serverId = session.serverId,
+                        itemId = previousPlan.itemId,
+                        positionTicks = previousPosTicks,
+                        runtimeTicks = previousRuntimeTicks,
+                    )
+                }
+                runCatching {
+                    jellyfinClient.reportPlaybackStopped(
+                        itemId = previousPlan.itemId,
+                        mediaSourceId = previousPlan.mediaSourceId,
+                        playSessionId = previousPlan.playSessionId,
+                        positionTicks = previousPosTicks,
+                    )
+                }
+            }
+            launchCurrentItem(overrideStartTicks = nextLaunch.startPositionTicks)
+        }
+    }
+
+    private fun maybeStartNextEpisodeCountdown() {
+        val state = _uiState.value
+        if (!state.autoPlayNextEpisode || !state.hasNextEpisode) return
+        if (nextEpisodeCountdownJob?.isActive == true) return
+        nextEpisodeCountdownJob = scope.launch {
+            for (sec in NEXT_EPISODE_COUNTDOWN_SECONDS downTo 1) {
+                if (stopped.get()) return@launch
+                _uiState.update { it.copy(nextEpisodeCountdownSeconds = sec) }
+                delay(1_000L)
+            }
+            if (!stopped.get()) {
+                _uiState.update { it.copy(nextEpisodeCountdownSeconds = null) }
+                playNextEpisode()
+            }
+        }
+    }
+
+    fun cancelNextEpisodeCountdown() {
+        nextEpisodeCountdownJob?.cancel()
+        nextEpisodeCountdownJob = null
+        if (_uiState.value.nextEpisodeCountdownSeconds != null) {
+            _uiState.update { it.copy(nextEpisodeCountdownSeconds = null) }
+        }
+    }
+
+    private fun evaluateActiveSegment(positionSeconds: Double) {
+        val state = _uiState.value
+        if (state.mediaSegments.isEmpty() || state.isLoadingPlan || state.isScrubbing) return
+
+        val matched = state.mediaSegments.firstOrNull { seg ->
+            seg.contains(positionSeconds) && seg.id !in dismissedSegmentIds
+        }
+
+        if (matched != null) {
+            val shouldAutoSkipIntro = matched.type == JellyfinMediaSegmentType.INTRO && state.autoSkipIntro
+            val shouldAutoSkipOutro = matched.type == JellyfinMediaSegmentType.OUTRO && state.autoSkipOutro
+            if ((shouldAutoSkipIntro || shouldAutoSkipOutro) && autoSkippedSegmentIds.add(matched.id)) {
+                _uiState.update { it.copy(activeSegment = null) }
+                if (matched.type == JellyfinMediaSegmentType.OUTRO && state.hasNextEpisode) {
+                    showToast("片尾自动切下一集")
+                    playNextEpisode()
+                } else {
+                    mpvController.seekAbsolute(matched.endSeconds)
+                    showToast(matched.type.autoSkippedToast)
+                    scheduleDebouncedProgressReport()
+                }
+                return
+            }
+        }
+
+        if (matched != state.activeSegment) {
+            _uiState.update { it.copy(activeSegment = matched) }
+        }
+    }
+
+    fun skipActiveSegment(): Boolean {
+        val seg = _uiState.value.activeSegment ?: return false
+        dismissedSegmentIds.add(seg.id)
+        _uiState.update { it.copy(activeSegment = null) }
+        if (seg.type == JellyfinMediaSegmentType.OUTRO && _uiState.value.hasNextEpisode) {
+            playNextEpisode()
+        } else {
+            mpvController.seekAbsolute(seg.endSeconds)
+            showToast("已${seg.type.skipActionLabel}")
+            scheduleDebouncedProgressReport()
+            pushTimelineImmediate(seg.endSeconds)
+        }
+        return true
+    }
+
+    fun dismissActiveSegment() {
+        val seg = _uiState.value.activeSegment ?: return
+        dismissedSegmentIds.add(seg.id)
+        _uiState.update { it.copy(activeSegment = null) }
+    }
+
+    fun toggleAutoSkipIntro() {
+        val next = !_uiState.value.autoSkipIntro
+        _uiState.update { it.copy(autoSkipIntro = next) }
+        persistPlayerPreferences()
+        showToast(if (next) "自动跳过片头：已开启" else "自动跳过片头：已关闭")
+        pokeOsd()
+    }
+
+    fun toggleAutoSkipOutro() {
+        val next = !_uiState.value.autoSkipOutro
+        _uiState.update { it.copy(autoSkipOutro = next) }
+        persistPlayerPreferences()
+        showToast(if (next) "自动跳过片尾：已开启" else "自动跳过片尾：已关闭")
+        pokeOsd()
+    }
+
+    fun toggleAutoPlayNextEpisode() {
+        val next = !_uiState.value.autoPlayNextEpisode
+        _uiState.update { it.copy(autoPlayNextEpisode = next) }
+        if (!next) cancelNextEpisodeCountdown()
+        persistPlayerPreferences()
+        showToast(if (next) "自动连播下一集：已开启" else "自动连播下一集：已关闭")
+        pokeOsd()
+    }
+
+    private fun persistPlayerPreferences() {
+        val ui = _uiState.value
+        val prefs = PlayerPreferences(
+            autoSkipIntro = ui.autoSkipIntro,
+            autoSkipOutro = ui.autoSkipOutro,
+            autoPlayNextEpisode = ui.autoPlayNextEpisode,
+        )
+        scope.launch {
+            runCatching { localStore.savePlayerPreferences(prefs) }
+        }
+    }
+
+    private suspend fun loadPlaybackPlan(
+        overrideStartTicks: Long? = null,
+        preset: PlaybackQualityPreset = _uiState.value.qualityPreset,
+    ) {
+        val launch = currentLaunch
+        val effectiveStartTicks = overrideStartTicks ?: launch.startPositionTicks
+        val result = jellyfinClient.resolvePlaybackPlan(
+            itemId = launch.itemId,
+            mediaSourceId = launch.mediaSourceId,
+            audioStreamIndex = launch.audioStreamIndex,
+            subtitleStreamIndex = launch.subtitleStreamIndex,
+            startPositionTicks = effectiveStartTicks,
+            qualityPreset = preset,
+        )
+        val hwSummary = jellyfinClient.currentHardwareCapabilities().summaryLabel()
+        result.onSuccess { plan ->
+            if (_uiState.value.launch.itemId != launch.itemId) return@onSuccess
+            println(
+                "[Aurefin][playback] method=${plan.playMethod.displayLabel} preset=${preset.name} " +
+                    "codec=${plan.videoCodec ?: "-"} reasons=${plan.transcodeReasons.joinToString(",").ifBlank { "none" }} " +
+                    "hwCaps=$hwSummary",
+            )
+            _uiState.update {
+                it.copy(
+                    isLoadingPlan = false,
+                    plan = plan,
+                    qualityPreset = preset,
+                    hardwareCapabilitiesSummary = hwSummary,
+                    errorMessage = null,
+                )
+            }
+            val startSeconds = (effectiveStartTicks / 10_000_000.0).coerceAtLeast(0.0)
+            val headers = buildMap {
+                plan.authHeader?.let { put("Authorization", it) }
+            }
+            val externalSubs = plan.externalSubtitles.map { ext ->
+                ExternalSubtitleSource(
+                    url = ext.deliveryUrl,
+                    title = ext.title,
+                    language = ext.language,
+                    isDefault = ext.isDefault,
+                )
+            }
+            val disableSubs = launch.subtitleStreamIndex == null && plan.selectedSubtitleStreamIndex == null
+            val isDirectPlay = plan.playMethod == JellyfinPlayMethod.DIRECT_PLAY
+            mpvController.loadMedia(
+                MpvMediaLoadOptions(
+                    url = plan.streamUrl,
+                    startSeconds = startSeconds,
+                    httpHeaders = headers,
+                    externalSubtitles = externalSubs,
+                    preferredAudioTrackOrder = if (isDirectPlay) {
+                        plan.audioOrderForStreamIndex(plan.selectedAudioStreamIndex)
+                    } else {
+                        null
+                    },
+                    preferredSubtitleTrackOrder = if (isDirectPlay) {
+                        plan.embeddedSubtitleOrderForStreamIndex(plan.selectedSubtitleStreamIndex)
+                    } else {
+                        null
+                    },
+                    disableSubtitles = disableSubs,
+                ),
+            )
+            scheduleOsdAutoHide()
+        }.onFailure { err ->
+            if (_uiState.value.launch.itemId != launch.itemId) return@onFailure
+            _uiState.update {
+                it.copy(
+                    isLoadingPlan = false,
+                    hardwareCapabilitiesSummary = hwSummary,
+                    errorMessage = err.message ?: "无法从 Jellyfin 获取播放流地址",
+                    osdVisible = true,
+                )
+            }
+        }
+    }
+
+    private fun onMediaLoaded() {
+        val plan = _uiState.value.plan ?: return
+        if (reportedStart.compareAndSet(false, true)) {
+            val mpv = mpvController.state.value
+            val posTicks = currentPositionTicks()
+            scope.launch {
+                jellyfinClient.reportPlaybackStart(
+                    itemId = plan.itemId,
+                    mediaSourceId = plan.mediaSourceId,
+                    playSessionId = plan.playSessionId,
+                    playMethod = plan.playMethod,
+                    positionTicks = posTicks,
+                    audioStreamIndex = plan.selectedAudioStreamIndex,
+                    subtitleStreamIndex = plan.selectedSubtitleStreamIndex,
+                    isPaused = !mpv.isPlaying,
+                    isMuted = mpv.isMuted,
+                    volumeLevel = mpv.volume.coerceIn(0, 100),
+                )
+            }
+        }
+        pushSmtcMetadata(currentLaunch)
+        pushSmtcPlaybackState(mpvController.state.value)
+        val t = mpvController.timeState.value
+        if (t.durationSeconds > 0.0) {
+            systemMediaControls.updateTimeline(SmtcTimeline(t.positionSeconds, t.durationSeconds), force = true)
+        }
+        startHeartbeatLoop()
+        scheduleOsdAutoHide()
+    }
+
+    private fun handleSmtcCommand(command: SmtcCommand) {
+        if (stopped.get()) return
+        when (command) {
+            SmtcCommand.Play -> {
+                mpvController.setPaused(false)
+                pokeOsd()
+                scheduleDebouncedProgressReport()
+            }
+
+            SmtcCommand.Pause -> {
+                mpvController.setPaused(true)
+                pokeOsd()
+                scheduleDebouncedProgressReport()
+            }
+
+            SmtcCommand.Stop -> {
+                if (onRequestExit != null) {
+                    onRequestExit.invoke()
+                } else {
+                    mpvController.setPaused(true)
+                }
+            }
+
+            SmtcCommand.Next -> {
+                if (!playNextEpisode()) {
+                    seekRelative(+30.0)
+                }
+            }
+
+            SmtcCommand.Previous -> {
+                val pos = mpvController.timeState.value.positionSeconds
+                if (pos > 5.0 || !playPreviousEpisode()) {
+                    seekAbsolute(0.0)
+                }
+            }
+
+            SmtcCommand.FastForward -> seekRelative(+15.0)
+            SmtcCommand.Rewind -> seekRelative(-15.0)
+            is SmtcCommand.SeekTo -> seekAbsolute(command.positionSeconds)
+        }
+    }
+
+    private fun pushSmtcMetadata(launch: PlayerLaunchInput) {
+        systemMediaControls.updateMetadata(
+            SmtcMetadata(
+                title = launch.title,
+                subtitle = launch.subtitle?.takeIf { it.isNotBlank() } ?: "Aurefin",
+                thumbnailUrl = launch.posterUrl,
+            ),
+        )
+    }
+
+    private fun pushSmtcPlaybackState(mpv: MpvPlayerState) {
+        val status = when (mpv.status) {
+            PlayerPlaybackStatus.PLAYING, PlayerPlaybackStatus.BUFFERING -> SmtcPlaybackStatus.PLAYING
+            PlayerPlaybackStatus.PAUSED -> SmtcPlaybackStatus.PAUSED
+            PlayerPlaybackStatus.LOADING -> SmtcPlaybackStatus.CHANGING
+            PlayerPlaybackStatus.ENDED -> SmtcPlaybackStatus.STOPPED
+            PlayerPlaybackStatus.IDLE, PlayerPlaybackStatus.ERROR -> SmtcPlaybackStatus.STOPPED
+        }
+        val ui = _uiState.value
+        systemMediaControls.updatePlaybackState(
+            SmtcPlaybackState(
+                status = status,
+                canNext = ui.hasNextEpisode,
+                canPrevious = ui.hasPreviousEpisode,
+                playbackRate = mpv.speed,
+            ),
+        )
+    }
+
+    private fun pushTimelineImmediate(positionSeconds: Double) {
+        val dur = mpvController.timeState.value.durationSeconds
+        if (dur > 0.0) {
+            systemMediaControls.updateTimeline(SmtcTimeline(positionSeconds, dur), force = true)
+        }
+    }
+
+    private fun startHeartbeatLoop() {
+        if (heartbeatJob?.isActive == true) return
+        heartbeatJob = scope.launch {
+            while (isActive && !stopped.get()) {
+                delay(HEARTBEAT_INTERVAL_MS)
+                if (!stopped.get()) {
+                    reportProgressNow(forceStop = false)
+                }
+            }
+        }
+    }
+
+    private fun scheduleDebouncedProgressReport() {
+        debouncedReportJob?.cancel()
+        debouncedReportJob = scope.launch {
+            delay(1_200L)
+            if (!stopped.get()) {
+                reportProgressNow(forceStop = false)
+            }
+        }
+    }
+
+    private suspend fun reportProgressNow(forceStop: Boolean) {
+        val plan = _uiState.value.plan ?: return
+        val posTicks = currentPositionTicks()
+        val runtimeTicks = resolveRuntimeTicks(plan)
+        val mpv = mpvController.state.value
+
+        runCatching {
+            localStore.updateItemPlaybackProgress(
+                serverId = session.serverId,
+                itemId = plan.itemId,
+                positionTicks = posTicks,
+                runtimeTicks = runtimeTicks,
+            )
+        }
+
+        if (forceStop) {
+            jellyfinClient.reportPlaybackStopped(
+                itemId = plan.itemId,
+                mediaSourceId = plan.mediaSourceId,
+                playSessionId = plan.playSessionId,
+                positionTicks = posTicks,
+            )
+        } else {
+            jellyfinClient.reportPlaybackProgress(
+                itemId = plan.itemId,
+                mediaSourceId = plan.mediaSourceId,
+                playSessionId = plan.playSessionId,
+                playMethod = plan.playMethod,
+                positionTicks = posTicks,
+                audioStreamIndex = plan.selectedAudioStreamIndex,
+                subtitleStreamIndex = plan.selectedSubtitleStreamIndex,
+                isPaused = !mpv.isPlaying,
+                isMuted = mpv.isMuted,
+                volumeLevel = mpv.volume.coerceIn(0, 100),
+            )
+        }
+    }
+
+    fun attachWindow(hwnd: Long) {
+        mpvController.attachWindow(hwnd)
+    }
+
+    fun togglePlayPause() {
+        cancelNextEpisodeCountdown()
+        mpvController.togglePlayPause()
+        pokeOsd()
+        scheduleDebouncedProgressReport()
+    }
+
+    fun seekAbsolute(seconds: Double) {
+        cancelNextEpisodeCountdown()
+        mpvController.seekAbsolute(seconds)
+        pushTimelineImmediate(seconds)
+        pokeOsd()
+        scheduleDebouncedProgressReport()
+    }
+
+    fun seekRelative(deltaSeconds: Double) {
+        cancelNextEpisodeCountdown()
+        mpvController.seekRelative(deltaSeconds)
+        val nextSec = (mpvController.timeState.value.positionSeconds + deltaSeconds).coerceAtLeast(0.0)
+        pushTimelineImmediate(nextSec)
+        val label = if (deltaSeconds > 0) "快进 ${deltaSeconds.toInt()} 秒" else "快退 ${(-deltaSeconds).toInt()} 秒"
+        showToast(label)
+        pokeOsd()
+        scheduleDebouncedProgressReport()
+    }
+
+    fun setVolume(volumePercent: Int) {
+        val clamped = volumePercent.coerceIn(0, 200)
+        mpvController.setVolume(clamped)
+        if (mpvController.state.value.isMuted && clamped > 0) {
+            mpvController.setMuted(false)
+        }
+        showToast("音量 $clamped%")
+        pokeOsd()
+    }
+
+    fun adjustVolume(delta: Int) {
+        setVolume(mpvController.state.value.volume + delta)
+    }
+
+    fun toggleMute() {
+        mpvController.toggleMute()
+        val muted = mpvController.state.value.isMuted
+        showToast(if (muted) "已静音" else "音量 ${mpvController.state.value.volume}%")
+        pokeOsd()
+    }
+
+    fun toggleLoudnessBoost() {
+        val next = !mpvController.state.value.loudnessBoostEnabled
+        mpvController.setLoudnessBoost(next)
+        showToast(if (next) "响度增强：已开启" else "响度增强：已关闭 (原声直通)")
+        pokeOsd()
+    }
+
+    fun setSpeed(speed: Double) {
+        val clamped = speed.coerceIn(0.5, 2.5)
+        mpvController.setSpeed(clamped)
+        showToast(String.format(Locale.US, "倍速 %.2gx", clamped))
+        pokeOsd()
+    }
+
+    fun resetSpeed() {
+        setSpeed(1.0)
+    }
+
+    fun stepSpeed(delta: Double) {
+        val speeds = SPEED_PRESETS
+        val current = mpvController.state.value.speed
+        val nearestIdx = speeds.indices.minByOrNull { kotlin.math.abs(speeds[it] - current) } ?: 2
+        val targetIdx = (nearestIdx + if (delta > 0) 1 else -1).coerceIn(0, speeds.lastIndex)
+        setSpeed(speeds[targetIdx])
+    }
+
+    fun selectAudioTrack(trackId: Int) {
+        mpvController.selectAudioTrack(trackId)
+        val label = mpvController.trackState.value.audioTracks.firstOrNull { it.id == trackId }?.title
+        showToast("音轨：${label ?: "#$trackId"}")
+        pokeOsd()
+    }
+
+    fun selectSubtitleTrack(trackId: Int?) {
+        if (trackId != null) {
+            lastSubtitleTrackId = trackId
+        }
+        mpvController.selectSubtitleTrack(trackId)
+        val label = if (trackId == null) {
+            "关闭"
+        } else {
+            mpvController.trackState.value.subtitleTracks.firstOrNull { it.id == trackId }?.title ?: "#$trackId"
+        }
+        showToast("字幕：$label")
+        pokeOsd()
+    }
+
+    fun cycleSubtitleTrack() {
+        val tracks = mpvController.trackState.value.subtitleTracks
+        if (tracks.isEmpty()) {
+            showToast("当前视频无可用字幕")
+            return
+        }
+        val activeId = mpvController.trackState.value.activeSubtitleId
+        val nextId = if (activeId == null) {
+            tracks.first().id
+        } else {
+            val idx = tracks.indexOfFirst { it.id == activeId }
+            if (idx < 0 || idx == tracks.lastIndex) null else tracks[idx + 1].id
+        }
+        selectSubtitleTrack(nextId)
+    }
+
+    fun toggleSubtitlesEnabled() {
+        val tracks = mpvController.trackState.value.subtitleTracks
+        if (tracks.isEmpty()) {
+            showToast("当前视频无可用字幕")
+            return
+        }
+        val activeId = mpvController.trackState.value.activeSubtitleId
+        if (activeId != null) {
+            lastSubtitleTrackId = activeId
+            selectSubtitleTrack(null)
+        } else {
+            val restoreId = lastSubtitleTrackId?.takeIf { id -> tracks.any { it.id == id } }
+                ?: tracks.firstOrNull { it.isDefault }?.id
+                ?: tracks.first().id
+            selectSubtitleTrack(restoreId)
+        }
+    }
+
+    fun setHardwareDecodeMode(mode: MpvHardwareDecodeMode) {
+        mpvController.setHardwareDecodeMode(mode)
+        showToast("解码模式：${mode.displayLabel}")
+        pokeOsd()
+    }
+
+    fun toggleDrawer(tab: PlayerDrawerTab) {
+        _uiState.update { current ->
+            val next = if (current.activeDrawer == tab) null else tab
+            current.copy(activeDrawer = next, showShortcutsHelp = false, osdVisible = true)
+        }
+        scheduleOsdAutoHide()
+    }
+
+    fun closeDrawer() {
+        _uiState.update { it.copy(activeDrawer = null) }
+        scheduleOsdAutoHide()
+    }
+
+    fun toggleStatsOverlay() {
+        _uiState.update { current ->
+            val next = !current.showStatsOverlay
+            current.copy(showStatsOverlay = next)
+        }
+        val enabled = _uiState.value.showStatsOverlay
+        showToast(if (enabled) "播放信息：已开启 (按 I 关闭)" else "播放信息：已关闭")
+        pokeOsd()
+    }
+
+    fun toggleShortcutsHelp() {
+        _uiState.update { current ->
+            val next = !current.showShortcutsHelp
+            current.copy(
+                showShortcutsHelp = next,
+                activeDrawer = if (next) null else current.activeDrawer,
+            )
+        }
+        pokeOsd()
+    }
+
+    fun closeShortcutsHelp() {
+        if (_uiState.value.showShortcutsHelp) {
+            _uiState.update { it.copy(showShortcutsHelp = false) }
+            scheduleOsdAutoHide()
+        }
+    }
+
+    fun setScrubbing(scrubbing: Boolean) {
+        _uiState.update { it.copy(isScrubbing = scrubbing, osdVisible = true) }
+        if (scrubbing) {
+            osdHideJob?.cancel()
+        } else {
+            scheduleOsdAutoHide()
+        }
+    }
+
+    fun pokeOsd() {
+        if (_uiState.value.isScreenLocked) return
+        if (!_uiState.value.osdVisible) {
+            _uiState.update { it.copy(osdVisible = true) }
+        }
+        scheduleOsdAutoHide()
+    }
+
+    fun hideOsdImmediately(allowWhilePaused: Boolean = false) {
+        if (_uiState.value.activeDrawer != null || _uiState.value.isScrubbing || _uiState.value.showShortcutsHelp) return
+        if (!allowWhilePaused && !mpvController.state.value.isPlaying) return
+        osdHideJob?.cancel()
+        _uiState.update { it.copy(osdVisible = false) }
+    }
+
+    /**
+     * Touch-mode single-tap toggle: closes drawer/help first, otherwise toggles OSD controls
+     * cleanly (including hiding while paused so tablet viewers can inspect frames/subtitles).
+     */
+    fun toggleOsdFromTouch() {
+        val ui = _uiState.value
+        when {
+            ui.isScreenLocked -> pokeUnlockButton()
+            ui.showShortcutsHelp -> closeShortcutsHelp()
+            ui.activeDrawer != null -> closeDrawer()
+            ui.osdVisible -> hideOsdImmediately(allowWhilePaused = true)
+            else -> pokeOsd()
+        }
+    }
+
+    fun toggleScreenLock() {
+        val nextLocked = !_uiState.value.isScreenLocked
+        unlockButtonHideJob?.cancel()
+        if (nextLocked) {
+            osdHideJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isScreenLocked = true,
+                    osdVisible = false,
+                    activeDrawer = null,
+                    showShortcutsHelp = false,
+                    lockUnlockButtonVisible = true,
+                )
+            }
+            scheduleUnlockButtonAutoHide()
+        } else {
+            _uiState.update {
+                it.copy(
+                    isScreenLocked = false,
+                    lockUnlockButtonVisible = false,
+                    osdVisible = true,
+                )
+            }
+            scheduleOsdAutoHide()
+        }
+    }
+
+    fun pokeUnlockButton() {
+        if (!_uiState.value.isScreenLocked) return
+        _uiState.update { it.copy(lockUnlockButtonVisible = true) }
+        scheduleUnlockButtonAutoHide()
+    }
+
+    private fun scheduleUnlockButtonAutoHide() {
+        unlockButtonHideJob?.cancel()
+        unlockButtonHideJob = scope.launch {
+            delay(2_800L)
+            if (!stopped.get()) {
+                _uiState.update { it.copy(lockUnlockButtonVisible = false) }
+            }
+        }
+    }
+
+    // --- Silent touch-gesture methods: NEVER call pokeOsd() or showToast() so full control bars
+    //     stay collapsed and ARM64 transparent window avoids 60fps AnimatedContent readbacks. ---
+
+    fun setGestureHud(hud: PlayerGestureHud?) {
+        if (_uiState.value.gestureHud != hud) {
+            _uiState.update { it.copy(gestureHud = hud) }
+        }
+    }
+
+    fun togglePlayPauseFromGesture() {
+        cancelNextEpisodeCountdown()
+        val willPlay = !mpvController.state.value.isPlaying
+        mpvController.togglePlayPause()
+        setGestureHud(PlayerGestureHud.PlayPausePulse(isNowPlaying = willPlay))
+        scheduleDebouncedProgressReport()
+    }
+
+    fun seekAbsoluteFromGesture(seconds: Double) {
+        cancelNextEpisodeCountdown()
+        mpvController.seekAbsolute(seconds)
+        pushTimelineImmediate(seconds)
+        scheduleDebouncedProgressReport()
+    }
+
+    fun seekRelativeFromGesture(deltaSeconds: Double) {
+        cancelNextEpisodeCountdown()
+        mpvController.seekRelative(deltaSeconds)
+        val nextSec = (mpvController.timeState.value.positionSeconds + deltaSeconds).coerceAtLeast(0.0)
+        pushTimelineImmediate(nextSec)
+        scheduleDebouncedProgressReport()
+    }
+
+    fun setVolumeFromGesture(volumePercent: Int) {
+        val clamped = volumePercent.coerceIn(0, 150)
+        mpvController.setVolume(clamped)
+        if (mpvController.state.value.isMuted && clamped > 0) {
+            mpvController.setMuted(false)
+        }
+    }
+
+    fun setTempSpeedFromGesture(speed: Double) {
+        mpvController.setSpeed(speed.coerceIn(0.5, 2.5))
+    }
+
+    fun shouldShowOsdControls(mpv: MpvPlayerState, ui: PlayerUiState): Boolean {
+        if (ui.isScreenLocked) return false
+        return ui.osdVisible ||
+            ui.activeDrawer != null ||
+            ui.isScrubbing ||
+            ui.isLoadingPlan ||
+            ui.errorMessage != null ||
+            !mpv.isNativeAvailable ||
+            mpv.status == PlayerPlaybackStatus.ERROR ||
+            mpv.status == PlayerPlaybackStatus.ENDED
+    }
+
+    fun shouldKeepOsdVisible(mpv: MpvPlayerState, ui: PlayerUiState): Boolean {
+        return shouldShowOsdControls(mpv, ui) ||
+            ui.showStatsOverlay ||
+            ui.showShortcutsHelp ||
+            ui.toastMessage != null ||
+            ui.activeSegment != null ||
+            ui.nextEpisodeCountdownSeconds != null ||
+            ui.gestureHud != null ||
+            ui.lockUnlockButtonVisible
+    }
+
+    /**
+     * Returns true when the overlay window only displays passive feedback (gesture HUD / toast /
+     * software brightness dim) and has no interactive controls on screen. Applying Win32
+     * `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE` in this state preserves continuous pointer capture
+     * on `MpvRenderCanvas` throughout drags and long-presses.
+     */
+    fun shouldOverlayClickThrough(mpv: MpvPlayerState, ui: PlayerUiState): Boolean {
+        if (shouldShowOsdControls(mpv, ui)) return false
+        if (ui.showStatsOverlay || ui.showShortcutsHelp) return false
+        if (ui.activeSegment != null || ui.nextEpisodeCountdownSeconds != null) return false
+        if (ui.lockUnlockButtonVisible) return false
+        return true
+    }
+
+    fun handleKeyEvent(
+        event: KeyEvent,
+        isFullscreen: Boolean,
+        onToggleFullscreen: () -> Unit,
+        onExitPlayer: () -> Unit,
+    ): Boolean {
+        if (event.type != KeyEventType.KeyDown) return false
+        return when (event.key) {
+            Key.Spacebar, Key.K, Key.MediaPlayPause -> {
+                togglePlayPause()
+                true
+            }
+
+            Key.MediaPlay -> {
+                mpvController.setPaused(false)
+                pokeOsd()
+                true
+            }
+
+            Key.MediaPause -> {
+                mpvController.setPaused(true)
+                pokeOsd()
+                true
+            }
+
+            Key.MediaStop -> {
+                onExitPlayer()
+                true
+            }
+
+            Key.DirectionLeft -> {
+                val step = when {
+                    event.isShiftPressed -> -30.0
+                    event.isCtrlPressed -> -5.0
+                    else -> -10.0
+                }
+                seekRelative(step)
+                true
+            }
+
+            Key.DirectionRight -> {
+                val step = when {
+                    event.isShiftPressed -> 30.0
+                    event.isCtrlPressed -> 5.0
+                    else -> 10.0
+                }
+                seekRelative(step)
+                true
+            }
+
+            Key.J -> {
+                seekRelative(-10.0)
+                true
+            }
+
+            Key.L -> {
+                seekRelative(+10.0)
+                true
+            }
+
+            Key.DirectionUp -> {
+                adjustVolume(+5)
+                true
+            }
+
+            Key.DirectionDown -> {
+                adjustVolume(-5)
+                true
+            }
+
+            Key.M -> {
+                toggleMute()
+                true
+            }
+
+            Key.F, Key.F11 -> {
+                onToggleFullscreen()
+                pokeOsd()
+                true
+            }
+
+            Key.LeftBracket -> {
+                stepSpeed(-1.0)
+                true
+            }
+
+            Key.RightBracket -> {
+                stepSpeed(+1.0)
+                true
+            }
+
+            Key.Backspace -> {
+                resetSpeed()
+                true
+            }
+
+            Key.A, Key.S -> {
+                toggleDrawer(PlayerDrawerTab.TRACKS)
+                true
+            }
+
+            Key.C -> {
+                cycleSubtitleTrack()
+                true
+            }
+
+            Key.V -> {
+                toggleSubtitlesEnabled()
+                true
+            }
+
+            Key.N, Key.PageDown, Key.MediaNext -> {
+                if (!playNextEpisode()) {
+                    showToast("已是最后一集")
+                }
+                true
+            }
+
+            Key.P, Key.PageUp, Key.MediaPrevious -> {
+                if (!playPreviousEpisode()) {
+                    showToast("已是第一集")
+                }
+                true
+            }
+
+            Key.Enter, Key.NumPadEnter, Key.Tab -> {
+                when {
+                    _uiState.value.activeSegment != null -> skipActiveSegment()
+                    _uiState.value.nextEpisodeCountdownSeconds != null -> playNextEpisode()
+                    else -> false
+                }
+            }
+
+            Key.I -> {
+                toggleStatsOverlay()
+                true
+            }
+
+            Key.H -> {
+                toggleShortcutsHelp()
+                true
+            }
+
+            Key.Slash -> {
+                if (event.isShiftPressed) {
+                    toggleShortcutsHelp()
+                    true
+                } else {
+                    false
+                }
+            }
+
+            Key.Escape -> {
+                when {
+                    _uiState.value.showShortcutsHelp -> closeShortcutsHelp()
+                    _uiState.value.activeDrawer != null -> closeDrawer()
+                    _uiState.value.nextEpisodeCountdownSeconds != null -> cancelNextEpisodeCountdown()
+                    isFullscreen -> onToggleFullscreen()
+                    else -> onExitPlayer()
+                }
+                true
+            }
+
+            else -> false
+        }
+    }
+
+    fun stop() {
+        if (!stopped.compareAndSet(false, true)) return
+        osdHideJob?.cancel()
+        toastHideJob?.cancel()
+        unlockButtonHideJob?.cancel()
+        debouncedReportJob?.cancel()
+        heartbeatJob?.cancel()
+        eventCollectorJob?.cancel()
+        stateSyncJob?.cancel()
+        timeSyncJob?.cancel()
+        nextEpisodeCountdownJob?.cancel()
+
+        val plan = _uiState.value.plan
+        val finalPosTicks = currentPositionTicks()
+        val runtimeTicks = plan?.let { resolveRuntimeTicks(it) } ?: 0L
+
+        systemMediaControls.clear()
+        mpvController.stop()
+        mpvController.detachWindow()
+
+        if (plan != null) {
+            scope.launch {
+                withContext(NonCancellable) {
+                    runCatching {
+                        localStore.updateItemPlaybackProgress(
+                            serverId = session.serverId,
+                            itemId = plan.itemId,
+                            positionTicks = finalPosTicks,
+                            runtimeTicks = runtimeTicks,
+                        )
+                    }
+                    runCatching {
+                        jellyfinClient.reportPlaybackStopped(
+                            itemId = plan.itemId,
+                            mediaSourceId = plan.mediaSourceId,
+                            playSessionId = plan.playSessionId,
+                            positionTicks = finalPosTicks,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun scheduleOsdAutoHide() {
+        osdHideDeadlineMs = System.currentTimeMillis() + OSD_AUTO_HIDE_MS
+        if (osdHideJob?.isActive == true) return
+        osdHideJob = scope.launch {
+            while (isActive && !stopped.get()) {
+                val remaining = osdHideDeadlineMs - System.currentTimeMillis()
+                if (remaining <= 0L) break
+                delay(remaining)
+            }
+            val ui = _uiState.value
+            val mpv = mpvController.state.value
+            val canHide = mpv.isNativeAvailable &&
+                mpv.isPlaying &&
+                !ui.isLoadingPlan &&
+                ui.errorMessage == null &&
+                ui.activeDrawer == null &&
+                !ui.showShortcutsHelp &&
+                !ui.isScrubbing
+            if (canHide) {
+                _uiState.update { it.copy(osdVisible = false) }
+            }
+        }
+    }
+
+    private fun showToast(message: String) {
+        _uiState.update { it.copy(toastMessage = message) }
+        toastHideJob?.cancel()
+        toastHideJob = scope.launch {
+            delay(1_400L)
+            _uiState.update { it.copy(toastMessage = null) }
+        }
+    }
+
+    private fun currentPositionTicks(): Long {
+        val posSec = mpvController.timeState.value.positionSeconds
+        return (posSec.coerceAtLeast(0.0) * 10_000_000.0).roundToLong()
+    }
+
+    private fun resolveRuntimeTicks(plan: JellyfinPlaybackPlan): Long {
+        val mpvDurSec = mpvController.timeState.value.durationSeconds
+        return if (mpvDurSec > 0.0) {
+            (mpvDurSec * 10_000_000.0).roundToLong()
+        } else {
+            plan.runtimeTicks
+        }
+    }
+
+    companion object {
+        private const val HEARTBEAT_INTERVAL_MS = 10_000L
+        private const val OSD_AUTO_HIDE_MS = 3_000L
+        private const val NEXT_EPISODE_COUNTDOWN_SECONDS = 5
+        val SPEED_PRESETS: List<Double> = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
+    }
+}

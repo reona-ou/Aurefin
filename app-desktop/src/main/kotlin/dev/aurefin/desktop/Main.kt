@@ -1,0 +1,186 @@
+package dev.aurefin.desktop
+
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import coil3.SingletonImageLoader
+import dev.aurefin.core.designsystem.createAurefinWindowIconPainter
+import dev.aurefin.core.image.AurefinImageLoaderFactory
+import dev.aurefin.core.player.WindowsHwndHelper
+import dev.aurefin.core.player.WindowsTabletModeObserver
+import dev.aurefin.desktop.update.AurefinBuildInfo
+import org.jetbrains.skiko.SkikoProperties
+import kotlinx.coroutines.delay
+import java.awt.Dimension
+import java.awt.EventQueue
+import java.awt.GraphicsEnvironment
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+private fun startEdtStallWatchdog() {
+    thread(isDaemon = true, name = "Aurefin-EDT-Watchdog") {
+        var edtThread: Thread? = null
+        while (true) {
+            Thread.sleep(25)
+            val latch = CountDownLatch(1)
+            val startNs = System.nanoTime()
+            EventQueue.invokeLater {
+                if (edtThread == null) edtThread = Thread.currentThread()
+                latch.countDown()
+            }
+            if (!latch.await(24, TimeUnit.MILLISECONDS)) {
+                val sampleStack = edtThread?.stackTrace
+                    ?.take(12)
+                    ?.joinToString(" <- ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+                    ?: "unknown"
+                latch.await(2000, TimeUnit.MILLISECONDS)
+                val stallMs = (System.nanoTime() - startNs) / 1_000_000L
+                println("[PERF][EDT-STALL] t=${System.currentTimeMillis() % 100000}ms stall=${stallMs}ms | $sampleStack")
+                System.out.flush()
+            }
+        }
+    }
+}
+
+fun main() {
+    // Enforce Direct3D 12 Skiko pipeline on Windows unless explicitly overridden
+    if (System.getProperty("skiko.renderApi").isNullOrBlank()) {
+        System.setProperty("skiko.renderApi", "DIRECT3D")
+    }
+    if (System.getProperty("aurefin.debug.perf") == "true") {
+        startEdtStallWatchdog()
+    }
+    println(
+        "[Aurefin] startup version=${AurefinBuildInfo.version} target=${AurefinBuildInfo.platformArch} " +
+            "os=${System.getProperty("os.name")} arch=${System.getProperty("os.arch")} " +
+            "java=${System.getProperty("java.version")} skiko.renderApi=${SkikoProperties.renderApi} " +
+            "vsync=${SkikoProperties.vsyncEnabled}",
+    )
+
+    SingletonImageLoader.setSafe { context ->
+        AurefinImageLoaderFactory.create(context = context)
+    }
+
+    val container = AppContainer()
+    container.warmUpAsync()
+    val defaultWindowSize = runCatching {
+        val workArea = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+        val w = minOf(1360, (workArea.width * 0.90).toInt()).coerceAtLeast(540)
+        val h = minOf(860, (workArea.height * 0.90).toInt()).coerceAtLeast(600)
+        DpSize(w.dp, h.dp)
+    }.getOrElse { DpSize(1200.dp, 740.dp) }
+
+    application {
+        val windowState = rememberWindowState(
+            size = defaultWindowSize,
+            position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center),
+        )
+        val windowIcon = remember { createAurefinWindowIconPainter() }
+        val searchFocusRequester = remember { FocusRequester() }
+        var backHandler: (() -> Boolean)? = remember { null }
+        var activeKeyHandler: ((KeyEvent) -> Boolean)? = remember { null }
+        var isFullscreen by remember { mutableStateOf(false) }
+        var setFullscreenAction: ((Boolean) -> Unit)? = remember { null }
+
+        Window(
+            onCloseRequest = {
+                container.close()
+                exitApplication()
+            },
+            state = windowState,
+            title = "Aurefin",
+            icon = windowIcon,
+            onPreviewKeyEvent = { event ->
+                if (activeKeyHandler?.invoke(event) == true) {
+                    true
+                } else if (event.type == KeyEventType.KeyDown) {
+                    when {
+                        event.key == Key.Escape -> backHandler?.invoke() ?: false
+                        event.isAltPressed && event.key == Key.DirectionLeft -> backHandler?.invoke() ?: false
+                        event.key == Key.F11 -> {
+                            setFullscreenAction?.invoke(!isFullscreen)
+                            true
+                        }
+                        event.isCtrlPressed && event.key == Key.K -> {
+                            runCatching { searchFocusRequester.requestFocus() }
+                            true
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            },
+        ) {
+            window.minimumSize = Dimension(540, 600)
+            LaunchedEffect(window) {
+                WindowsTabletModeObserver.startMonitoring()
+                WindowsHwndHelper.disableWindowsPressAndHold(window)
+                // Re-apply after SkiaLayer heavyweight child HWND finishes mounting
+                delay(400L)
+                WindowsHwndHelper.disableWindowsPressAndHold(window)
+            }
+            val applyFullscreen = remember(window, windowState) {
+                { full: Boolean ->
+                    if (full != isFullscreen) {
+                        val handledNatively = WindowsHwndHelper.setBorderlessFullscreen(window, full)
+                        if (!handledNatively) {
+                            windowState.placement = if (full) {
+                                WindowPlacement.Fullscreen
+                            } else {
+                                WindowPlacement.Floating
+                            }
+                        }
+                        isFullscreen = full
+                    }
+                }
+            }
+            setFullscreenAction = applyFullscreen
+
+            LaunchedEffect(window) {
+                WindowsHwndHelper.applyImmersiveDarkTitleBar(window, dark = true)
+                println("[Aurefin] active ComposeWindow renderApi=${window.renderApi} size=${window.width}x${window.height}")
+                val aotExitMs = System.getProperty("aurefin.aot.trainingExitMs")?.toLongOrNull()
+                if (aotExitMs != null && aotExitMs > 0L) {
+                    delay(aotExitMs)
+                    println("[Aurefin] AOT training window elapsed (${aotExitMs}ms), exiting cleanly to finalize cache")
+                    container.close()
+                    exitApplication()
+                }
+            }
+
+            AurefinApp(
+                container = container,
+                ownerWindow = window,
+                isFullscreen = isFullscreen,
+                onSetFullscreen = applyFullscreen,
+                searchFocusRequester = searchFocusRequester,
+                onRegisterBackHandler = { handler -> backHandler = handler },
+                onRegisterKeyEventHandler = { handler -> activeKeyHandler = handler },
+                onExitApplication = {
+                    container.close()
+                    exitApplication()
+                },
+            )
+        }
+    }
+}

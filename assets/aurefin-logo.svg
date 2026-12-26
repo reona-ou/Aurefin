@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="aureliaBlueAqua" x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#5B7CFA"/>
+      <stop offset="100%" stop-color="#9B6BFF"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#aureliaBlueAqua)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Soft Jellyfin Prism Bell + Moon Jellyfish Scalloped Skirt -->
+    <path d="M32 8.5 C23 8.5 12.2 21 11.8 31.2 C11.6 35 15.5 36.8 19.8 35.4 C23.8 34.1 28 36.4 32 36.4 C36 36.4 40.2 34.1 44.2 35.4 C48.5 36.8 52.4 35 52.2 31.2 C51.8 21 41 8.5 32 8.5 Z"/>
+    <!-- Rounded Play Triangle Core -->
+    <path d="M28.6 20.6 C28.6 19.4 29.9 18.7 31 19.3 L37.6 23.1 C38.7 23.7 38.7 25.3 37.6 25.9 L31 29.7 C29.9 30.3 28.6 29.6 28.6 28.4 Z"/>
+    <!-- Flowing Tentacles -->
+    <path d="M22.2 37.2 C20.6 42.6 24 47.4 21.6 53.2"/>
+    <path d="M32 37.2 C30.6 43.4 33.4 48.6 32 55.4"/>
+    <path d="M41.8 37.2 C43.4 42.6 40 47.4 42.4 53.2"/>
+  </g>
+</svg>

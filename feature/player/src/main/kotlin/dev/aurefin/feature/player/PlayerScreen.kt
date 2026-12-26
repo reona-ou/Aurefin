@@ -1,0 +1,342 @@
+package dev.aurefin.feature.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.unit.dp
+import dev.aurefin.core.designsystem.InputMode
+import dev.aurefin.core.designsystem.LocalInputMode
+import dev.aurefin.core.player.WindowsHwndHelper
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import java.awt.Window
+
+@Immutable
+data class PlayerOsdHostState(
+    val controller: PlayerSessionController,
+    val bounds: OverlayHostBounds,
+    val visible: Boolean,
+    val clickThrough: Boolean,
+    val inputMode: InputMode,
+    val touchGestureEngine: PlayerTouchGestureEngine,
+    val isFullscreen: Boolean,
+    val onToggleFullscreen: () -> Unit,
+    val onBack: () -> Unit,
+)
+
+/**
+ * Persistent single-instance transparent OSD window host owned by the top-level shell.
+ * Created lazily on the first playback session and simply hidden (visible=false, 0fps, 0 nodes)
+ * between videos instead of calling ComposeWindow.dispose() (eliminating the ~189ms exit stall
+ * and ~118ms layered-window re-creation cost on subsequent videos).
+ */
+@Composable
+fun PersistentPlayerOsdHost(
+    ownerWindow: Window,
+    hostState: PlayerOsdHostState?,
+) {
+    var everActivated by remember { mutableStateOf(false) }
+    if (hostState != null && !everActivated) {
+        everActivated = true
+    }
+    if (!everActivated) return
+
+    val colorScheme = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    val shapes = MaterialTheme.shapes
+
+    TransparentOsdOverlayWindow(
+        ownerWindow = ownerWindow,
+        bounds = hostState?.bounds ?: OverlayHostBounds(isVisible = false),
+        visible = hostState?.visible == true,
+        isFullscreen = hostState?.isFullscreen == true,
+        clickThrough = hostState?.clickThrough == true,
+        onCloseRequest = { hostState?.onBack?.invoke() },
+        onPreviewKeyEvent = { keyEvent ->
+            val current = hostState ?: return@TransparentOsdOverlayWindow false
+            current.controller.handleKeyEvent(
+                event = keyEvent,
+                isFullscreen = current.isFullscreen,
+                onToggleFullscreen = current.onToggleFullscreen,
+                onExitPlayer = current.onBack,
+            )
+        },
+    ) {
+        val current = hostState
+        if (current != null) {
+            CompositionLocalProvider(LocalInputMode provides current.inputMode) {
+                MaterialTheme(
+                    colorScheme = colorScheme,
+                    typography = typography,
+                    shapes = shapes,
+                ) {
+                    PlayerOsdContent(
+                        controller = current.controller,
+                        isFullscreen = current.isFullscreen,
+                        onToggleFullscreen = current.onToggleFullscreen,
+                        onBack = current.onBack,
+                        touchGestureEngine = current.touchGestureEngine,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen Phase 3 Player Screen:
+ * - When libmpv is available: mounts [MpvVideoSurface] (heavyweight AWT Canvas -> Windows HWND ->
+ *   libmpv `wid` zero-copy D3D11/d3d11va rendering) and synchronizes [TransparentOsdOverlayWindow]
+ *   (or a persistent shell-owned [PersistentPlayerOsdHost]) on top of it.
+ * - When libmpv-2.dll is missing: renders a clean in-window M3E fallback card without crashing.
+ */
+@Composable
+fun PlayerScreen(
+    controller: PlayerSessionController,
+    ownerWindow: Window,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    onBack: () -> Unit,
+    onRegisterKeyEventHandler: (((KeyEvent) -> Boolean)?) -> Unit = {},
+    onUpdateExternalOsdHost: ((PlayerOsdHostState?) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val inputMode = LocalInputMode.current
+    val latestInputMode by rememberUpdatedState(inputMode)
+    val latestToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
+    val scope = rememberCoroutineScope()
+
+    val touchGestureEngine = remember(controller) {
+        PlayerTouchGestureEngine(
+            scope = scope,
+            actions = object : PlayerTouchGestureActions {
+                override fun isTabletMode(): Boolean = latestInputMode.isTouchLike
+                override fun isLocked(): Boolean = controller.uiState.value.isScreenLocked
+                override fun currentPositionSeconds(): Double = controller.timeState.value.positionSeconds
+                override fun currentDurationSeconds(): Double = controller.timeState.value.durationSeconds
+                override fun currentVolumePercent(): Int = controller.mpvState.value.volume
+                override fun currentSpeed(): Double = controller.mpvState.value.speed
+
+                override fun onLockedScreenTap() = controller.pokeUnlockButton()
+                override fun onSingleTap() = controller.toggleOsdFromTouch()
+                override fun onDesktopSingleClick() {
+                    val ui = controller.uiState.value
+                    when {
+                        ui.activeDrawer != null -> controller.closeDrawer()
+                        ui.showShortcutsHelp -> controller.closeShortcutsHelp()
+                        ui.osdVisible -> controller.togglePlayPause()
+                        else -> controller.pokeOsd()
+                    }
+                }
+                override fun onDesktopDoubleClick() {
+                    latestToggleFullscreen()
+                    controller.pokeOsd()
+                }
+                override fun onCenterDoubleTap() = controller.togglePlayPauseFromGesture()
+                override fun onSideDoubleTapSeek(deltaSeconds: Double, accumulatedSeconds: Int) {
+                    controller.seekRelativeFromGesture(deltaSeconds)
+                }
+                override fun onCommitSeek(targetSeconds: Double) = controller.seekAbsoluteFromGesture(targetSeconds)
+                override fun onGestureVolumeChange(percent: Int) = controller.setVolumeFromGesture(percent)
+                override fun onTempSpeedStart(boostSpeed: Double) = controller.setTempSpeedFromGesture(boostSpeed)
+                override fun onTempSpeedEnd(restoreSpeed: Double) = controller.setTempSpeedFromGesture(restoreSpeed)
+                override fun onHudUpdate(hud: PlayerGestureHud?) = controller.setGestureHud(hud)
+            },
+        )
+    }
+
+    val isNativeAvailable by remember(controller) {
+        controller.mpvState.map { it.isNativeAvailable }.distinctUntilChanged()
+    }.collectAsState(initial = controller.mpvState.value.isNativeAvailable)
+
+    val showOverlay by remember(controller) {
+        combine(controller.mpvState, controller.uiState) { mpv, ui ->
+            controller.shouldKeepOsdVisible(mpv, ui)
+        }.distinctUntilChanged()
+    }.collectAsState(
+        initial = controller.shouldKeepOsdVisible(controller.mpvState.value, controller.uiState.value),
+    )
+
+    val overlayClickThrough by remember(controller) {
+        combine(controller.mpvState, controller.uiState) { mpv, ui ->
+            controller.shouldOverlayClickThrough(mpv, ui)
+        }.distinctUntilChanged()
+    }.collectAsState(initial = controller.shouldOverlayClickThrough(controller.mpvState.value, controller.uiState.value))
+
+    var overlayBounds by remember { mutableStateOf(OverlayHostBounds()) }
+
+    val colorScheme = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    val shapes = MaterialTheme.shapes
+
+    LaunchedEffect(controller, ownerWindow) {
+        controller.start()
+        val ownerHwnd = WindowsHwndHelper.getComponentHwnd(ownerWindow)
+        if (ownerHwnd != 0L) {
+            controller.attachOwnerWindow(ownerHwnd)
+        }
+    }
+
+    DisposableEffect(controller, isFullscreen) {
+        onRegisterKeyEventHandler { keyEvent ->
+            controller.handleKeyEvent(
+                event = keyEvent,
+                isFullscreen = isFullscreen,
+                onToggleFullscreen = onToggleFullscreen,
+                onExitPlayer = onBack,
+            )
+        }
+        onDispose {
+            onRegisterKeyEventHandler(null)
+        }
+    }
+
+    DisposableEffect(controller) {
+        onDispose {
+            controller.stop()
+        }
+    }
+
+    if (isNativeAvailable && onUpdateExternalOsdHost != null) {
+        LaunchedEffect(
+            controller,
+            overlayBounds,
+            showOverlay,
+            overlayClickThrough,
+            inputMode,
+            touchGestureEngine,
+            isFullscreen,
+            onToggleFullscreen,
+            onBack,
+        ) {
+            onUpdateExternalOsdHost(
+                PlayerOsdHostState(
+                    controller = controller,
+                    bounds = overlayBounds,
+                    visible = showOverlay,
+                    clickThrough = overlayClickThrough,
+                    inputMode = inputMode,
+                    touchGestureEngine = touchGestureEngine,
+                    isFullscreen = isFullscreen,
+                    onToggleFullscreen = onToggleFullscreen,
+                    onBack = onBack,
+                ),
+            )
+        }
+        DisposableEffect(onUpdateExternalOsdHost) {
+            onDispose {
+                onUpdateExternalOsdHost(null)
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        if (isNativeAvailable) {
+            MpvVideoSurface(
+                ownerWindow = ownerWindow,
+                onHwndReady = { hwnd -> controller.attachWindow(hwnd) },
+                onBoundsChanged = { bounds -> overlayBounds = bounds },
+                onPointerActivity = { controller.pokeOsd() },
+                onSingleClick = {
+                    if (controller.uiState.value.osdVisible) {
+                        controller.togglePlayPause()
+                    } else {
+                        controller.pokeOsd()
+                    }
+                },
+                onDoubleClick = {
+                    onToggleFullscreen()
+                    controller.pokeOsd()
+                },
+                isTouchMode = inputMode.isTouchLike,
+                touchGestureEngine = touchGestureEngine,
+                onMiddleClick = {
+                    onToggleFullscreen()
+                    controller.pokeOsd()
+                },
+                onRightClick = {
+                    controller.togglePlayPause()
+                },
+                onSideButtonSeekDelta = { delta ->
+                    controller.seekRelative(delta)
+                },
+                onScrollVolumeDelta = { delta -> controller.adjustVolume(delta) },
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            if (onUpdateExternalOsdHost == null) {
+                TransparentOsdOverlayWindow(
+                    ownerWindow = ownerWindow,
+                    bounds = overlayBounds,
+                    visible = showOverlay,
+                    isFullscreen = isFullscreen,
+                    clickThrough = overlayClickThrough,
+                    onCloseRequest = onBack,
+                    onPreviewKeyEvent = { keyEvent ->
+                        controller.handleKeyEvent(
+                            event = keyEvent,
+                            isFullscreen = isFullscreen,
+                            onToggleFullscreen = onToggleFullscreen,
+                            onExitPlayer = onBack,
+                        )
+                    },
+                ) {
+                    CompositionLocalProvider(LocalInputMode provides inputMode) {
+                        MaterialTheme(
+                            colorScheme = colorScheme,
+                            typography = typography,
+                            shapes = shapes,
+                        ) {
+                            PlayerOsdContent(
+                                controller = controller,
+                                isFullscreen = isFullscreen,
+                                onToggleFullscreen = onToggleFullscreen,
+                                onBack = onBack,
+                                touchGestureEngine = touchGestureEngine,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            val uiState by controller.uiState.collectAsState()
+            val mpvState by controller.mpvState.collectAsState()
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+            ) {
+                MpvUnavailableCard(
+                    title = uiState.launch.title,
+                    reason = mpvState.unavailableReason ?: "未检测到 libmpv-2.dll",
+                    planUrl = uiState.plan?.streamUrl,
+                    onBack = onBack,
+                )
+            }
+        }
+    }
+}

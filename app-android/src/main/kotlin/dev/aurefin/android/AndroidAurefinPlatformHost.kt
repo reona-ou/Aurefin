@@ -43,6 +43,7 @@ class AndroidAurefinPlatformHost(
     private val setScreenBrightness: (Float) -> Unit = {},
     private val adjustSystemVolume: (deltaSteps: Int) -> Unit = {},
     private val updatePipState: (videoWidth: Int, videoHeight: Int, isPlaying: Boolean) -> Unit = { _, _, _ -> },
+    private val onImmersiveChanged: (Boolean) -> Unit = {},
 ) : AurefinPlatformHost {
     private val isTelevision: Boolean = isTelevisionUiMode(context)
 
@@ -85,9 +86,13 @@ class AndroidAurefinPlatformHost(
         }
 
         DisposableEffect(controller) {
+            onImmersiveChanged(true)
             setImmersiveSystemBars(true)
+            controller.attachOwnerWindow(1L)
+            controller.start()
             onDispose {
                 setImmersiveSystemBars(false)
+                onImmersiveChanged(false)
                 controller.stop()
                 media3?.detachSurface()
             }

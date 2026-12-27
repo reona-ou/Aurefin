@@ -10,7 +10,16 @@ import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.os.Bundle
+import android.view.KeyEvent as AndroidKeyEvent
 import android.view.WindowManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -35,6 +44,9 @@ class MainActivity : ComponentActivity() {
     private val container: AndroidAppContainer
         get() = (application as AurefinAndroidApplication).container
 
+    private var activeKeyHandler: ((KeyEvent) -> Boolean)? = null
+    private var isDarkTheme by mutableStateOf(false)
+    private var inImmersivePlayer by mutableStateOf(false)
     private var pendingSubtitleDeferred: CompletableDeferred<String?>? = null
     private val openSubtitleLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -85,11 +97,11 @@ class MainActivity : ComponentActivity() {
             setScreenBrightness = ::applyScreenBrightness,
             adjustSystemVolume = ::adjustSystemMusicVolume,
             updatePipState = ::updatePictureInPictureParams,
+            onImmersiveChanged = { immersive -> inImmersivePlayer = immersive },
         )
 
         setContent {
             val backHandler = remember { mutableStateOf<(() -> Boolean)?>(null) }
-            val keyHandler = remember { mutableStateOf<((KeyEvent) -> Boolean)?>(null) }
             val searchFocusRequester = remember { FocusRequester() }
             var isFullscreen by remember { mutableStateOf(false) }
 
@@ -99,20 +111,45 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            AurefinApp(
-                container = container,
-                platformHost = platformHost,
-                isFullscreen = isFullscreen,
-                onSetFullscreen = { isFullscreen = it },
-                searchFocusRequester = searchFocusRequester,
-                onRegisterBackHandler = { handler -> backHandler.value = handler },
-                onRegisterKeyEventHandler = { handler -> keyHandler.value = handler },
-                onExitApplication = { finish() },
-            )
+            Box(
+                modifier = if (inImmersivePlayer || isFullscreen) {
+                    Modifier
+                        .fillMaxSize()
+                        .background(ComposeColor.Black)
+                } else {
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            if (isDarkTheme) ComposeColor(0xFF141218) else ComposeColor(0xFFFEF7FF),
+                        )
+                        .windowInsetsPadding(WindowInsets.systemBars)
+                },
+            ) {
+                AurefinApp(
+                    container = container,
+                    platformHost = platformHost,
+                    isFullscreen = isFullscreen,
+                    onSetFullscreen = { isFullscreen = it },
+                    searchFocusRequester = searchFocusRequester,
+                    onRegisterBackHandler = { handler -> backHandler.value = handler },
+                    onRegisterKeyEventHandler = { handler -> activeKeyHandler = handler },
+                    onExitApplication = { finish() },
+                )
+            }
         }
     }
 
+    override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
+        val handler = activeKeyHandler
+        if (handler != null && handler(KeyEvent(event))) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     private fun applySystemBarsTheme(darkTheme: Boolean) {
+        isDarkTheme = darkTheme
+        window.decorView.setBackgroundColor(if (darkTheme) 0xFF141218.toInt() else 0xFFFEF7FF.toInt())
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !darkTheme
             isAppearanceLightNavigationBars = !darkTheme

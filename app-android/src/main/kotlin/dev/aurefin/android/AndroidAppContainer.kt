@@ -2,6 +2,7 @@ package dev.aurefin.android
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.os.Process
 import dev.aurefin.core.database.AurefinDatabase
 import dev.aurefin.core.database.AurefinDatabaseFactory
@@ -80,7 +81,15 @@ class AndroidAppContainer(
     }
 
     override val jellyfinClient: AurefinJellyfinClient by lazy {
-        AurefinJellyfinClient(clientVersion = readAppVersionName(appContext)).apply {
+        val deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" }
+        AurefinJellyfinClient(
+            clientVersion = readAppVersionName(appContext),
+            hostName = deviceLabel,
+            configureJellyfin = {
+                // jellyfin-android requires an Android Context in JellyfinOptions.Builder.
+                context = appContext
+            },
+        ).apply {
             setHardwareCapabilitiesProvider { androidHardwareCapabilities() }
             setFailoverHandler { failedUrl -> serverAddressManager.tryFailoverFrom(failedUrl) }
         }

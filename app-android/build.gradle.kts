@@ -63,6 +63,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
+    runtimeOnly(libs.slf4j.simple)
 
     testImplementation(kotlin("test-junit"))
 }

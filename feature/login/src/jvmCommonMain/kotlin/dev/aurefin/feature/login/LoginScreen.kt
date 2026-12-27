@@ -23,7 +23,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -83,7 +88,6 @@ fun LoginScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
-    val isTouch = LocalInputMode.current.isTouchLike
     val scrollState = rememberScrollState()
 
     LaunchedEffect(Unit) {
@@ -91,17 +95,18 @@ fun LoginScreen(
     }
 
     Box(
-        contentAlignment = if (isTouch) Alignment.TopCenter else Alignment.Center,
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
+            .imePadding()
             .smoothDesktopVerticalScroll(scrollState)
             .verticalScroll(scrollState)
             .padding(
                 start = 24.dp,
                 end = 24.dp,
-                top = if (isTouch) 28.dp else 32.dp,
-                bottom = if (isTouch) 240.dp else 32.dp,
+                top = 32.dp,
+                bottom = 32.dp,
             ),
     ) {
         Surface(
@@ -180,6 +185,13 @@ fun LoginScreen(
                             placeholder = { Text("http://192.168.1.10:8096 或 https://jellyfin.example.com") },
                             leadingIcon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Go,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onGo = { controller.connectServer() },
+                            ),
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()

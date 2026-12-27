@@ -78,12 +78,22 @@ object ServerAddressCodec {
     }
 
     fun normalizeUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
+        val halfWidth = buildString(raw.length) {
+            for (ch in raw) {
+                when (ch) {
+                    in '\uFF01'..'\uFF5E' -> append((ch.code - 0xFEE0).toChar())
+                    '\u3000' -> append(' ')
+                    '\u3002' -> append('.')
+                    else -> append(ch)
+                }
+            }
+        }
+        val trimmed = halfWidth.trim().trimEnd('/')
         if (trimmed.isBlank()) return ""
-        return if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
-            trimmed
-        } else {
-            "http://$trimmed"
+        return when {
+            trimmed.startsWith("http://", ignoreCase = true) -> "http://${trimmed.substring(7)}"
+            trimmed.startsWith("https://", ignoreCase = true) -> "https://${trimmed.substring(8)}"
+            else -> "http://$trimmed"
         }
     }
 

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.Jellyfin
+import org.jellyfin.sdk.JellyfinOptions
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.authenticationApi
 import org.jellyfin.sdk.api.client.extensions.filterApi
@@ -58,15 +59,13 @@ import java.util.UUID
 
 class AurefinJellyfinClient(
     private val clientVersion: String = "0.1.0",
+    private val hostName: String = defaultHostName(),
+    configureJellyfin: JellyfinOptions.Builder.() -> Unit = {},
 ) {
-    private val hostName: String = System.getenv("COMPUTERNAME")
-        ?.takeIf { it.isNotBlank() }
-        ?: System.getenv("HOSTNAME")?.takeIf { it.isNotBlank() }
-        ?: "Windows-Desktop"
-
     private val sdk: Jellyfin = createJellyfin {
         clientInfo = ClientInfo(name = "Aurefin", version = clientVersion)
         deviceInfo = DeviceInfo(id = generateOrDefaultDeviceId(), name = "Aurefin on $hostName")
+        configureJellyfin()
     }
 
     @Volatile
@@ -1435,17 +1434,12 @@ class AurefinJellyfinClient(
     companion object {
         private val ALLOWED_LIBRARY_TYPES = setOf("movies", "tvshows", "boxsets", "homevideos", "musicvideos", "playlists", "")
 
-        fun normalizeServerUrl(raw: String): String {
-            val trimmed = raw.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return ""
-            return if (trimmed.startsWith("http://", ignoreCase = true) ||
-                trimmed.startsWith("https://", ignoreCase = true)
-            ) {
-                trimmed
-            } else {
-                "http://$trimmed"
-            }
-        }
+        fun normalizeServerUrl(raw: String): String = ServerAddressCodec.normalizeUrl(raw)
+
+        private fun defaultHostName(): String = System.getenv("COMPUTERNAME")
+            ?.takeIf { it.isNotBlank() }
+            ?: System.getenv("HOSTNAME")?.takeIf { it.isNotBlank() }
+            ?: "Windows-Desktop"
 
         private fun generateOrDefaultDeviceId(): String =
             "aurefin-${System.getProperty("os.arch")}-${System.getProperty("user.name").hashCode().toUInt()}"

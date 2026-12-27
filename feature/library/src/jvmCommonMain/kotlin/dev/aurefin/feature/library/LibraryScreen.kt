@@ -121,6 +121,7 @@ fun LibraryScreen(
     // Toggling placementSpec null -> spring in the same layout pass as a column reflow makes LazyGrid
     // skip placement animation and snap cards straight to their new positions.
     val motionRevision = AurefinMotionRuntime.revision
+    val isTouch = LocalInputMode.current.isTouchLike
     val placementSpec = remember(motionRevision) { AurefinMotion.spatialPlacementSpring() }
     val fadeInSpec = remember(motionRevision) { AurefinMotion.slowedTween<Float>(200) }
     val fadeOutSpec = remember(motionRevision) { AurefinMotion.slowedTween<Float>(140) }
@@ -167,7 +168,7 @@ fun LibraryScreen(
                     OutlinedTextField(
                         value = state.searchQuery,
                         onValueChange = controller::onSearchQueryChange,
-                        placeholder = { Text("搜索标题 (Ctrl+K)") },
+                        placeholder = { Text(if (isTouch) "搜索标题" else "搜索标题 (Ctrl+K)") },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         trailingIcon = {
                             if (state.searchQuery.isNotEmpty()) {
@@ -210,7 +211,7 @@ fun LibraryScreen(
                         OutlinedTextField(
                             value = state.searchQuery,
                             onValueChange = controller::onSearchQueryChange,
-                            placeholder = { Text("搜索标题 (Ctrl+K)") },
+                            placeholder = { Text(if (isTouch) "搜索标题" else "搜索标题 (Ctrl+K)") },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                             trailingIcon = {
                                 if (state.searchQuery.isNotEmpty()) {

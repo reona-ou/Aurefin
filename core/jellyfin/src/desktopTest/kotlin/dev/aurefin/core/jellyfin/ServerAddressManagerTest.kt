@@ -98,4 +98,24 @@ class ServerAddressManagerTest {
 
         manager.clearSession()
     }
+
+    @Test
+    fun normalizeUrlConvertsFullWidthPunctuationAndScheme() {
+        assertEquals(
+            "http://192.168.2.140:8096",
+            ServerAddressCodec.normalizeUrl("192.168.2.140：8096"),
+        )
+        assertEquals(
+            "http://192.168.2.140:8096",
+            ServerAddressCodec.normalizeUrl("HTTP：／／192.168.2.140：8096／"),
+        )
+        assertEquals(
+            "http://192.168.2.140:8096",
+            ServerAddressCodec.normalizeUrl("　192。168。2。140：8096　"),
+        )
+        assertEquals(
+            "https://jellyfin.example.com",
+            ServerAddressCodec.normalizeUrl("https://jellyfin.example.com/"),
+        )
+    }
 }

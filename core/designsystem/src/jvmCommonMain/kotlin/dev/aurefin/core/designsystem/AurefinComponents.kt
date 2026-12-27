@@ -10,7 +10,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -496,6 +498,51 @@ fun AurefinPosterCard(
     onHoverIntent: (() -> Unit)? = null,
     imageContent: @Composable BoxScope.() -> Unit,
 ) {
+    val inputMode = LocalInputMode.current
+    val idleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
+    val surfaceHigh = MaterialTheme.colorScheme.surfaceContainerHigh
+
+    if (inputMode.isTouchLike) {
+        // Lightweight touch path: avoids desktop hover pointerInput coroutines and hover-overlay
+        // allocations while preserving draw-phase M3E press spring scale feedback.
+        val interactionSource = remember { MutableInteractionSource() }
+        val rawPressed by interactionSource.collectIsPressedAsState()
+        val pressed = rememberMinDurationPressed(rawPressed)
+        Column(
+            modifier = modifier
+                .expressiveInteractiveScale(
+                    hovered = false,
+                    pressed = pressed,
+                    hoverScale = 1f,
+                    pressScale = 0.966f,
+                )
+                .clip(PosterCornerShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                ),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 3f)
+                    .clip(PosterCornerShape)
+                    .background(surfaceHigh)
+                    .border(1.dp, idleBorder, PosterCornerShape),
+            ) {
+                PosterCardOverlays(
+                    badge = badge,
+                    played = played,
+                    progressFraction = progressFraction,
+                    imageContent = imageContent,
+                )
+            }
+            PosterCardLabels(title = title, subtitle = subtitle)
+        }
+        return
+    }
+
     val scope = rememberCoroutineScope()
     val driver = remember { CardInteractionDriver(hoverScale = 1.028f, pressScale = 0.966f) }
     val latestOnHoverIntent by rememberUpdatedState(onHoverIntent)
@@ -508,9 +555,7 @@ fun AurefinPosterCard(
         }
     }
 
-    val idleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
     val activeBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
-    val surfaceHigh = MaterialTheme.colorScheme.surfaceContainerHigh
     val playBgColor = MaterialTheme.colorScheme.primaryContainer
     val playFgColor = MaterialTheme.colorScheme.onPrimaryContainer
     val pressTint = MaterialTheme.colorScheme.onSurface
@@ -518,7 +563,7 @@ fun AurefinPosterCard(
 
     Column(
         modifier = modifier
-            .aurefinTvFocusable()
+            .then(if (inputMode.isTv) Modifier.aurefinTvFocusable() else Modifier)
             .expressivePointerHand()
             .pointerInput(driver) {
                 awaitPointerEventScope {
@@ -645,67 +690,90 @@ fun AurefinPosterCard(
                     )
                 },
         ) {
-            imageContent()
-
-            if (!badge.isNullOrBlank()) {
-                AurefinMediaBadge(
-                    text = badge,
-                    emphasized = true,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp),
-                )
-            }
-
-            if (played) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.tertiary),
-                )
-            }
-
-            if (progressFraction > 0.01f && !played) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
-                        .height(5.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
-                            .height(5.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                }
-            }
+            PosterCardOverlays(
+                badge = badge,
+                played = played,
+                progressFraction = progressFraction,
+                imageContent = imageContent,
+            )
         }
 
-        Spacer(Modifier.height(8.dp))
+        PosterCardLabels(title = title, subtitle = subtitle)
+    }
+}
+
+@Composable
+private fun BoxScope.PosterCardOverlays(
+    badge: String?,
+    played: Boolean,
+    progressFraction: Float,
+    imageContent: @Composable BoxScope.() -> Unit,
+) {
+    imageContent()
+
+    if (!badge.isNullOrBlank()) {
+        AurefinMediaBadge(
+            text = badge,
+            emphasized = true,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp),
+        )
+    }
+
+    if (played) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.tertiary),
+        )
+    }
+
+    if (progressFraction > 0.01f && !played) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .height(5.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PosterCardLabels(
+    title: String,
+    subtitle: String?,
+) {
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    if (!subtitle.isNullOrBlank()) {
         Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (!subtitle.isNullOrBlank()) {
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 
@@ -720,6 +788,51 @@ fun AurefinBackdropCard(
     onHoverIntent: (() -> Unit)? = null,
     imageContent: @Composable BoxScope.() -> Unit,
 ) {
+    val inputMode = LocalInputMode.current
+    val idleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
+    val scrimBottom = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f)
+    val scrimBrush = remember(scrimBottom) {
+        Brush.verticalGradient(
+            0.0f to Color.Transparent,
+            0.45f to Color.Transparent,
+            1.0f to scrimBottom,
+        )
+    }
+
+    if (inputMode.isTouchLike) {
+        // Lightweight touch path matching AurefinPosterCard with draw-phase M3E press scale.
+        val interactionSource = remember { MutableInteractionSource() }
+        val rawPressed by interactionSource.collectIsPressedAsState()
+        val pressed = rememberMinDurationPressed(rawPressed)
+        Box(
+            modifier = modifier
+                .expressiveInteractiveScale(
+                    hovered = false,
+                    pressed = pressed,
+                    hoverScale = 1f,
+                    pressScale = 0.968f,
+                )
+                .aspectRatio(16f / 9f)
+                .clip(BackdropCornerShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.dp, idleBorder, BackdropCornerShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                ),
+        ) {
+            BackdropCardBody(
+                title = title,
+                subtitle = subtitle,
+                progressFraction = progressFraction,
+                scrimBrush = scrimBrush,
+                imageContent = imageContent,
+            )
+        }
+        return
+    }
+
     val scope = rememberCoroutineScope()
     val driver = remember { CardInteractionDriver(hoverScale = 1.024f, pressScale = 0.968f) }
     val latestOnHoverIntent by rememberUpdatedState(onHoverIntent)
@@ -732,20 +845,11 @@ fun AurefinBackdropCard(
         }
     }
 
-    val idleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
     val activeBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
     val playBgColor = MaterialTheme.colorScheme.primaryContainer
     val playFgColor = MaterialTheme.colorScheme.onPrimaryContainer
     val pressTint = MaterialTheme.colorScheme.onSurface
     val playTrianglePath = remember { Path() }
-    val scrimBottom = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f)
-    val scrimBrush = remember(scrimBottom) {
-        Brush.verticalGradient(
-            0.0f to Color.Transparent,
-            0.45f to Color.Transparent,
-            1.0f to scrimBottom,
-        )
-    }
 
     Box(
         modifier = modifier
@@ -869,54 +973,71 @@ fun AurefinBackdropCard(
                 onClick = onClick,
             ),
     ) {
-        imageContent()
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(scrimBrush),
+        BackdropCardBody(
+            title = title,
+            subtitle = subtitle,
+            progressFraction = progressFraction,
+            scrimBrush = scrimBrush,
+            imageContent = imageContent,
         )
+    }
+}
 
-        Column(
-            verticalArrangement = Arrangement.Bottom,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(14.dp),
-        ) {
+@Composable
+private fun BoxScope.BackdropCardBody(
+    title: String,
+    subtitle: String?,
+    progressFraction: Float,
+    scrimBrush: Brush,
+    imageContent: @Composable BoxScope.() -> Unit,
+) {
+    imageContent()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(scrimBrush),
+    )
+
+    Column(
+        verticalArrangement = Arrangement.Bottom,
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .fillMaxWidth()
+            .padding(14.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!subtitle.isNullOrBlank()) {
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (progressFraction > 0.01f) {
-                Spacer(Modifier.height(8.dp))
+        }
+        if (progressFraction > 0.01f) {
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)),
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
                         .height(6.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
-                            .height(6.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                }
+                        .background(MaterialTheme.colorScheme.primary),
+                )
             }
         }
     }

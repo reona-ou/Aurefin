@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.os.Bundle
+import android.provider.Settings
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.WindowManager
 import androidx.compose.foundation.background
@@ -95,6 +96,7 @@ class MainActivity : ComponentActivity() {
             applySystemBarsTheme = ::applySystemBarsTheme,
             setImmersiveSystemBars = ::setImmersiveSystemBars,
             setScreenBrightness = ::applyScreenBrightness,
+            readScreenBrightness = ::currentScreenBrightness,
             adjustSystemVolume = ::adjustSystemMusicVolume,
             updatePipState = ::updatePictureInPictureParams,
             onImmersiveChanged = { immersive -> inImmersivePlayer = immersive },
@@ -168,8 +170,21 @@ class MainActivity : ComponentActivity() {
 
     private fun applyScreenBrightness(brightness: Float) {
         val lp: WindowManager.LayoutParams = window.attributes
-        lp.screenBrightness = brightness.coerceIn(0.05f, 1.0f)
+        lp.screenBrightness = if (brightness < 0f) {
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        } else {
+            brightness.coerceIn(0.05f, 1.0f)
+        }
         window.attributes = lp
+    }
+
+    private fun currentScreenBrightness(): Float {
+        val winBrightness = window.attributes.screenBrightness
+        if (winBrightness >= 0f) return winBrightness.coerceIn(0.05f, 1.0f)
+        return runCatching {
+            val raw = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            (raw / 255f).coerceIn(0.05f, 1.0f)
+        }.getOrDefault(0.5f)
     }
 
     private fun adjustSystemMusicVolume(deltaSteps: Int) {
@@ -218,9 +233,6 @@ class MainActivity : ComponentActivity() {
         pendingSubtitleDeferred = null
         runCatching { unregisterReceiver(pipActionReceiver) }
         super.onDestroy()
-        if (isFinishing) {
-            container.close()
-        }
     }
 
     companion object {

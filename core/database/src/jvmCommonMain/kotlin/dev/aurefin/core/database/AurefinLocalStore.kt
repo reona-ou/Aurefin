@@ -42,8 +42,6 @@ class AurefinLocalStore(
     suspend fun saveActiveSession(session: CachedSession) = withContext(ioDispatcher) {
         queries.transaction {
             queries.deactivateAllSessions()
-            val existing = queries.selectAllSessions().executeAsList()
-                .firstOrNull { it.server_id == session.serverId && it.user_id == session.userId }
             queries.upsertSession(
                 server_id = session.serverId,
                 server_name = session.serverName,
@@ -54,12 +52,6 @@ class AurefinLocalStore(
                 device_id = session.deviceId,
                 is_active = 1L,
                 updated_at = session.updatedAt,
-                pin_hash = session.pinHash ?: existing?.pin_hash,
-                pin_lock_timeout_minutes = if (session.pinHash != null) {
-                    session.pinLockTimeoutMinutes.toLong()
-                } else {
-                    existing?.pin_lock_timeout_minutes ?: session.pinLockTimeoutMinutes.toLong()
-                },
             )
         }
     }
@@ -82,26 +74,17 @@ class AurefinLocalStore(
         }
     }
 
-    suspend fun updateSessionPin(
-        serverId: String,
-        userId: String,
-        pinHash: String?,
-        timeoutMinutes: Int,
-    ) {
-        withContext(ioDispatcher) {
-            queries.updateSessionPinByKey(
-                pin_hash = pinHash?.takeIf { it.isNotBlank() },
-                pin_lock_timeout_minutes = timeoutMinutes.coerceAtLeast(0).toLong(),
-                updated_at = System.currentTimeMillis(),
-                server_id = serverId,
-                user_id = userId,
-            )
-        }
-    }
-
     suspend fun clearActiveSession() {
         withContext(ioDispatcher) {
             queries.deactivateAllSessions()
+        }
+    }
+
+    suspend fun clearServerContentCache(serverId: String) = withContext(ioDispatcher) {
+        queries.transaction {
+            queries.deleteAllLibrariesForServer(serverId)
+            queries.deleteAllHomeSectionsForServer(serverId)
+            queries.deleteAllMediaItemsForServer(serverId)
         }
     }
 
@@ -371,129 +354,6 @@ class AurefinLocalStore(
         }
     }
 
-    fun observeOfflineDownloads(serverId: String, userId: String): Flow<ImmutableList<OfflineDownloadRecord>> =
-        queries.selectOfflineDownloadsByUser(serverId, userId)
-            .asFlow()
-            .mapToList(ioDispatcher)
-            .map { rows -> rows.map { it.toModel() }.toImmutableList() }
-            .distinctUntilChanged()
-
-    suspend fun getOfflineDownloads(serverId: String, userId: String): ImmutableList<OfflineDownloadRecord> =
-        withContext(ioDispatcher) {
-            queries.selectOfflineDownloadsByUser(serverId, userId)
-                .executeAsList()
-                .map { it.toModel() }
-                .toImmutableList()
-        }
-
-    suspend fun getOfflineDownload(serverId: String, userId: String, itemId: String): OfflineDownloadRecord? =
-        withContext(ioDispatcher) {
-            queries.selectOfflineDownloadByKey(serverId, userId, itemId)
-                .executeAsOneOrNull()
-                ?.toModel()
-        }
-
-    suspend fun upsertOfflineDownload(record: OfflineDownloadRecord) = withContext(ioDispatcher) {
-        val now = if (record.updatedAt > 0L) record.updatedAt else System.currentTimeMillis()
-        val created = if (record.createdAt > 0L) record.createdAt else now
-        queries.upsertOfflineDownload(
-            server_id = record.serverId,
-            user_id = record.userId,
-            item_id = record.itemId,
-            series_id = record.seriesId,
-            season_id = record.seasonId,
-            title = record.title,
-            subtitle = record.subtitle,
-            status = record.status.name,
-            progress = record.progress.toDouble(),
-            file_size_bytes = record.fileSizeBytes,
-            downloaded_bytes = record.downloadedBytes,
-            local_media_path = record.localMediaPath,
-            local_subtitle_paths_json = record.localSubtitlePathsJson,
-            media_source_json = record.mediaSourceJson,
-            chapters_json = record.chaptersJson,
-            segments_json = record.segmentsJson,
-            error_message = record.errorMessage,
-            created_at = created,
-            updated_at = now,
-        )
-    }
-
-    suspend fun updateOfflineDownloadProgress(
-        serverId: String,
-        userId: String,
-        itemId: String,
-        status: OfflineDownloadStatus,
-        downloadedBytes: Long,
-        fileSizeBytes: Long,
-        localMediaPath: String? = null,
-        errorMessage: String? = null,
-    ) = withContext(ioDispatcher) {
-        val progress = if (fileSizeBytes > 0L) {
-            (downloadedBytes.toDouble() / fileSizeBytes.toDouble()).coerceIn(0.0, 1.0)
-        } else if (status == OfflineDownloadStatus.COMPLETED) {
-            1.0
-        } else {
-            0.0
-        }
-        queries.updateOfflineDownloadProgress(
-            status = status.name,
-            progress = progress,
-            downloaded_bytes = downloadedBytes.coerceAtLeast(0L),
-            file_size_bytes = fileSizeBytes.coerceAtLeast(0L),
-            value = localMediaPath,
-            error_message = errorMessage,
-            updated_at = System.currentTimeMillis(),
-            server_id = serverId,
-            user_id = userId,
-            item_id = itemId,
-        )
-    }
-
-    suspend fun deleteOfflineDownload(serverId: String, userId: String, itemId: String) {
-        withContext(ioDispatcher) {
-            queries.deleteOfflineDownloadByKey(serverId, userId, itemId)
-        }
-    }
-
-    suspend fun totalOfflineStorageBytes(serverId: String, userId: String): Long = withContext(ioDispatcher) {
-        queries.sumOfflineStorageByUser(serverId, userId).executeAsOneOrNull() ?: 0L
-    }
-
-    suspend fun enqueuePendingSync(record: PendingPlaybackSyncRecord) = withContext(ioDispatcher) {
-        val recordedAt = if (record.recordedAt > 0L) record.recordedAt else System.currentTimeMillis()
-        queries.insertPendingSync(
-            server_id = record.serverId,
-            user_id = record.userId,
-            item_id = record.itemId,
-            action_type = record.actionType.name,
-            position_ticks = record.positionTicks,
-            played = record.played?.let { if (it) 1L else 0L },
-            is_favorite = record.isFavorite?.let { if (it) 1L else 0L },
-            recorded_at = recordedAt,
-        )
-    }
-
-    suspend fun listPendingSyncs(serverId: String, userId: String): List<PendingPlaybackSyncRecord> =
-        withContext(ioDispatcher) {
-            queries.selectPendingSyncsByUser(serverId, userId)
-                .executeAsList()
-                .map { it.toModel() }
-        }
-
-    fun observePendingSyncCount(serverId: String, userId: String): Flow<Long> =
-        queries.countPendingSyncsByUser(serverId, userId)
-            .asFlow()
-            .mapToOneOrNull(ioDispatcher)
-            .map { it ?: 0L }
-            .distinctUntilChanged()
-
-    suspend fun deletePendingSync(id: Long) {
-        withContext(ioDispatcher) {
-            queries.deletePendingSyncById(id)
-        }
-    }
-
     companion object {
         private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500
         private const val MAX_COLOR_CACHE_ROWS = 512L
@@ -553,8 +413,6 @@ class AurefinLocalStore(
         deviceId = device_id,
         isActive = is_active != 0L,
         updatedAt = updated_at,
-        pinHash = pin_hash,
-        pinLockTimeoutMinutes = pin_lock_timeout_minutes.toInt(),
     )
 
     private fun Library_view.toModel() = CachedLibraryView(
@@ -588,39 +446,5 @@ class AurefinLocalStore(
         videoResolution = video_resolution,
         videoRange = video_range,
         audioChannels = audio_channels,
-    )
-
-    private fun Offline_downloads.toModel() = OfflineDownloadRecord(
-        serverId = server_id,
-        userId = user_id,
-        itemId = item_id,
-        seriesId = series_id,
-        seasonId = season_id,
-        title = title,
-        subtitle = subtitle,
-        status = OfflineDownloadStatus.fromName(status),
-        progress = progress.toFloat(),
-        fileSizeBytes = file_size_bytes,
-        downloadedBytes = downloaded_bytes,
-        localMediaPath = local_media_path,
-        localSubtitlePathsJson = local_subtitle_paths_json,
-        mediaSourceJson = media_source_json,
-        chaptersJson = chapters_json,
-        segmentsJson = segments_json,
-        errorMessage = error_message,
-        createdAt = created_at,
-        updatedAt = updated_at,
-    )
-
-    private fun Pending_playback_sync.toModel() = PendingPlaybackSyncRecord(
-        id = id,
-        serverId = server_id,
-        userId = user_id,
-        itemId = item_id,
-        actionType = PendingSyncActionType.fromName(action_type),
-        positionTicks = position_ticks,
-        played = played?.let { it != 0L },
-        isFavorite = is_favorite?.let { it != 0L },
-        recordedAt = recorded_at,
     )
 }

@@ -1,5 +1,6 @@
 import org.gradle.api.tasks.bundling.Zip
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.net.URI
 import java.security.MessageDigest
 
 plugins {
@@ -42,9 +43,14 @@ dependencies {
 }
 
 val aurefinAppVersion: String = project.version.toString()
+val aurefinGithubRepo: String = providers.gradleProperty("aurefinGithubRepo")
+    .orElse("reona-ou/Aurefin")
+    .get()
+val defaultAurefinUpdateFeedUrl: String =
+    URI("https", "api.github.com", "/repos/$aurefinGithubRepo/releases/latest", null).toASCIIString()
 val aurefinUpdateFeedUrl: String = providers.gradleProperty("aurefinUpdateUrl")
     .orElse(providers.environmentVariable("AUREFIN_UPDATE_URL"))
-    .orElse("")
+    .orElse(defaultAurefinUpdateFeedUrl)
     .get()
 
 val hostArchSlug: String = run {

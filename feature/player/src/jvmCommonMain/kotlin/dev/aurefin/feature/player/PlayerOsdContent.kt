@@ -44,6 +44,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.BrightnessLow
+import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Forward10
@@ -1073,7 +1076,7 @@ private fun PlaybackErrorCard(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-        modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp),
+        modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(0.92f),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1116,7 +1119,7 @@ fun MpvUnavailableCard(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        modifier = modifier.fillMaxWidth(0.92f).widthIn(max = 540.dp),
+        modifier = modifier.widthIn(max = 540.dp).fillMaxWidth(0.92f),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1220,7 +1223,7 @@ private fun PlayerStatsOverlayCard(
 
     val resolutionText = when {
         stats.videoWidth > 0 && stats.videoHeight > 0 -> "${stats.videoWidth}×${stats.videoHeight}"
-        !plan?.videoResolution.isNullOrBlank() -> plan?.videoResolution.orEmpty()
+        !plan?.videoResolution.isNullOrBlank() -> plan.videoResolution.orEmpty()
         else -> "-"
     }
     val codecText = listOfNotNull(
@@ -1272,12 +1275,19 @@ private fun PlayerStatsOverlayCard(
     }.joinToString(" · ").ifBlank { "-" }
 
     val isTouch = LocalInputMode.current.isTouchLike
+    // Always use a high-contrast dark scrim surface over video regardless of app light/dark theme.
+    val panelBg = Color(0xDF14171E)
+    val panelBorder = Color.White.copy(alpha = 0.14f)
+    val titleColor = Color.White
+    val labelColor = Color.White.copy(alpha = 0.68f)
+    val valueColor = Color.White.copy(alpha = 0.96f)
+    val accentColor = Color(0xFF8FB4FF)
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)),
+        color = panelBg,
+        border = BorderStroke(1.dp, panelBorder),
         shadowElevation = 8.dp,
-        modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 368.dp),
+        modifier = Modifier.widthIn(max = 368.dp).fillMaxWidth(0.92f),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1295,20 +1305,20 @@ private fun PlayerStatsOverlayCard(
                     Icon(
                         imageVector = Icons.Rounded.Info,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = accentColor,
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
                         text = "实时播放信息",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = titleColor,
                     )
                 }
                 Text(
                     text = if (isTouch) "关闭" else "按 I 关闭",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = accentColor,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onClose)
@@ -1316,21 +1326,26 @@ private fun PlayerStatsOverlayCard(
                 )
             }
 
-            StatsMetricRow("传输 / 容器", listOfNotNull(plan?.playMethod?.displayLabel, plan?.container).joinToString(" · ").ifBlank { "-" })
-            StatsMetricRow("渲染 / 硬解", "${mpvState.backendName} · ${stats.hwdecCurrent}")
-            StatsMetricRow("视频规格", "$resolutionText ($codecText)")
-            StatsMetricRow("动态范围 / 色域", colorText)
-            StatsMetricRow("帧率 / 刷新率", fpsText)
-            StatsMetricRow("实时视频码率", videoBitrateText)
-            StatsMetricRow("音频流", audioText)
-            StatsMetricRow("丢帧 (VO / 解码)", "${stats.droppedFramesVo} / ${stats.droppedFramesDecoder}")
-            StatsMetricRow("网络缓冲", String.format(Locale.US, "%.1f 秒", bufferedTenths / 10.0))
+            StatsMetricRow("传输 / 容器", listOfNotNull(plan?.playMethod?.displayLabel, plan?.container).joinToString(" · ").ifBlank { "-" }, labelColor, valueColor)
+            StatsMetricRow("渲染 / 硬解", "${mpvState.backendName} · ${stats.hwdecCurrent}", labelColor, valueColor)
+            StatsMetricRow("视频规格", "$resolutionText ($codecText)", labelColor, valueColor)
+            StatsMetricRow("动态范围 / 色域", colorText, labelColor, valueColor)
+            StatsMetricRow("帧率 / 刷新率", fpsText, labelColor, valueColor)
+            StatsMetricRow("实时视频码率", videoBitrateText, labelColor, valueColor)
+            StatsMetricRow("音频流", audioText, labelColor, valueColor)
+            StatsMetricRow("丢帧 (VO / 解码)", "${stats.droppedFramesVo} / ${stats.droppedFramesDecoder}", labelColor, valueColor)
+            StatsMetricRow("网络缓冲", String.format(Locale.US, "%.1f 秒", bufferedTenths / 10.0), labelColor, valueColor)
         }
     }
 }
 
 @Composable
-private fun StatsMetricRow(label: String, value: String) {
+private fun StatsMetricRow(
+    label: String,
+    value: String,
+    labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+) {
     Row(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -1339,14 +1354,14 @@ private fun StatsMetricRow(label: String, value: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = labelColor,
         )
         Spacer(Modifier.width(12.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1434,7 +1449,7 @@ private fun NextEpisodeCountdownCard(
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
         shadowElevation = 12.dp,
-        modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 340.dp),
+        modifier = Modifier.widthIn(max = 340.dp).fillMaxWidth(0.92f),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1538,6 +1553,21 @@ private fun PlayerGestureHudCenterPill(
                     )
                 }
 
+                is PlayerGestureHud.Brightness -> {
+                    val icon = when {
+                        hud.percent < 35 -> Icons.Rounded.BrightnessLow
+                        hud.percent < 75 -> Icons.Rounded.BrightnessMedium
+                        else -> Icons.Rounded.BrightnessHigh
+                    }
+                    Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(22.dp))
+                    Text(
+                        text = "亮度 ${hud.percent}%",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = contentColor,
+                    )
+                }
+
                 is PlayerGestureHud.PlayPausePulse -> {
                     Icon(
                         imageVector = if (hud.isNowPlaying) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
@@ -1578,7 +1608,7 @@ private fun PlayerShortcutsHelpCard(onClose: () -> Unit) {
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)),
         shadowElevation = 14.dp,
-        modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp),
+        modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(0.92f),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),

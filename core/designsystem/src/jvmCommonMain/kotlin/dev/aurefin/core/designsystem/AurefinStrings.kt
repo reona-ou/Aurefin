@@ -79,10 +79,7 @@ data class AurefinStrings(
     val settingsLanguageSubtitle: String,
     val settingsTouchModeTitle: String,
     val settingsTouchModeSubtitle: String,
-    val settingsReduceMotionTitle: String,
-    val settingsReduceMotionSubtitle: String,
-    val settingsRailExpandedTitle: String,
-    val settingsRailExpandedSubtitle: String,
+    val navAccounts: String,
 
     // Settings - Playback
     val settingsPlaybackIntro: String,
@@ -248,10 +245,7 @@ val ZhCnStrings = AurefinStrings(
     settingsLanguageSubtitle = "在简体中文、English 与日本語之间即时切换，更改自动保存到本地",
     settingsTouchModeTitle = "播放器平板模式",
     settingsTouchModeSubtitle = "默认自动跟随系统平板形态，仅切换播放器触控手势与 OSD 交互（其余页面统一兼容键鼠与触控）",
-    settingsReduceMotionTitle = "减少动态效果",
-    settingsReduceMotionSubtitle = "仅保留淡入淡出，关闭缩放、位移和弹性过冲（无障碍友好）",
-    settingsRailExpandedTitle = "默认展开左侧导航栏",
-    settingsRailExpandedSubtitle = "开启显示完整标签，关闭收起为紧凑图标栏（立即生效并保存）",
+    navAccounts = "账号与服务器",
 
     settingsPlaybackIntro = "与播放器「播放设置」面板共用同一份本地配置，对之后启动的播放会话生效。",
     settingsAutoSkipIntroTitle = "自动跳过片头",
@@ -406,10 +400,7 @@ val EnStrings = AurefinStrings(
     settingsLanguageSubtitle = "Switch instantly between 简体中文, English, and 日本語 · Saved locally",
     settingsTouchModeTitle = "Player Tablet Mode",
     settingsTouchModeSubtitle = "Follow system tablet posture automatically; toggles player touch gestures and OSD interaction",
-    settingsReduceMotionTitle = "Reduce Motion",
-    settingsReduceMotionSubtitle = "Keep subtle fades only; disable scale, slide, and spring overshoot (accessibility friendly)",
-    settingsRailExpandedTitle = "Expand Sidebar by Default",
-    settingsRailExpandedSubtitle = "Show full labels when enabled, or collapse to compact icons (applied immediately)",
+    navAccounts = "Accounts",
 
     settingsPlaybackIntro = "Playback automation settings are saved locally and take effect immediately.",
     settingsAutoSkipIntroTitle = "Auto-Skip Intro",
@@ -564,10 +555,7 @@ val JaStrings = AurefinStrings(
     settingsLanguageSubtitle = "简体中文・English・日本語を即座に切り替え（ローカルに自動保存）",
     settingsTouchModeTitle = "プレーヤー・タブレットモード",
     settingsTouchModeSubtitle = "システムのタブレット状態に自動追従し、タッチジェスチャーと OSD 操作を切り替えます",
-    settingsReduceMotionTitle = "視差効果を減らす",
-    settingsReduceMotionSubtitle = "フェードのみを残し、拡大・移動・スプリングのオーバーシュートを無効化します",
-    settingsRailExpandedTitle = "サイドバーをデフォルトで展開",
-    settingsRailExpandedSubtitle = "オンでラベルを表示、オフでコンパクトなアイコン表示に切り替え（即時反映）",
+    navAccounts = "アカウント",
 
     settingsPlaybackIntro = "以下の再生自動化設定はローカルに保存され、現在の再生セッションにも即時反映されます。",
     settingsAutoSkipIntroTitle = "オープニングを自動スキップ",

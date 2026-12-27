@@ -185,9 +185,9 @@ fun AurefinSettingsScreen(
     localStore: AurefinLocalStore,
     appearanceMode: AppearanceMode,
     onAppearanceModeChange: (AppearanceMode) -> Unit,
-    railExpanded: Boolean,
-    onRailExpandedChange: (Boolean) -> Unit,
     updateChecker: AppUpdateController,
+    railExpanded: Boolean = true,
+    onRailExpandedChange: (Boolean) -> Unit = {},
     updateResult: UpdateCheckResult?,
     isChecking: Boolean,
     runtimeInfo: SettingsRuntimeInfo,
@@ -304,7 +304,6 @@ fun AurefinSettingsScreen(
             ) { section ->
                 when (section) {
                     SettingsSection.GENERAL -> GeneralSettingsContent(
-                        localStore = localStore,
                         appearanceMode = appearanceMode,
                         onAppearanceModeChange = onAppearanceModeChange,
                         appLanguage = appLanguage,
@@ -312,8 +311,6 @@ fun AurefinSettingsScreen(
                         touchModePreference = touchModePreference,
                         onTouchModePreferenceChange = onTouchModePreferenceChange,
                         showTouchModeSetting = showTouchModeSetting,
-                        railExpanded = railExpanded,
-                        onRailExpandedChange = onRailExpandedChange,
                         onSignOut = onSignOut,
                     )
 
@@ -358,7 +355,6 @@ fun AurefinSettingsScreen(
 
 @Composable
 private fun GeneralSettingsContent(
-    localStore: AurefinLocalStore,
     appearanceMode: AppearanceMode,
     onAppearanceModeChange: (AppearanceMode) -> Unit,
     appLanguage: AppLanguage,
@@ -366,13 +362,9 @@ private fun GeneralSettingsContent(
     touchModePreference: TouchModePreference,
     onTouchModePreferenceChange: (TouchModePreference) -> Unit,
     showTouchModeSetting: Boolean = true,
-    railExpanded: Boolean,
-    onRailExpandedChange: (Boolean) -> Unit,
     onSignOut: (() -> Unit)? = null,
 ) {
-    val scope = rememberCoroutineScope()
     val strings = aurefinStrings()
-    val reduceMotion = AurefinMotionRuntime.reduceMotion
     val listState = rememberLazyListState()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -431,32 +423,6 @@ private fun GeneralSettingsContent(
                 }
             }
 
-            item(key = "reduceMotion", contentType = "toggle") {
-                Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
-                    SettingsToggleRow(
-                        title = strings.settingsReduceMotionTitle,
-                        subtitle = strings.settingsReduceMotionSubtitle,
-                        checked = reduceMotion,
-                        onCheckedChange = { next ->
-                            AurefinMotionRuntime.updateReduceMotion(next)
-                            scope.launch {
-                                runCatching { localStore.setPreference(AurefinLocalStore.PREF_REDUCE_MOTION, next.toString()) }
-                            }
-                        },
-                    )
-                }
-            }
-
-            item(key = "railExpanded", contentType = "toggle") {
-                Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
-                    SettingsToggleRow(
-                        title = strings.settingsRailExpandedTitle,
-                        subtitle = strings.settingsRailExpandedSubtitle,
-                        checked = railExpanded,
-                        onCheckedChange = onRailExpandedChange,
-                    )
-                }
-            }
 
             if (onSignOut != null) {
                 item(key = "signOut", contentType = "action") {

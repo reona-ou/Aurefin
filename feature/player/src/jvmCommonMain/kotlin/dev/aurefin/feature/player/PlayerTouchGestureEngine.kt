@@ -28,6 +28,10 @@ sealed interface PlayerGestureHud {
         val percent: Int,
     ) : PlayerGestureHud
 
+    data class Brightness(
+        val percent: Int,
+    ) : PlayerGestureHud
+
     data class SpeedBoost(
         val speed: Double,
     ) : PlayerGestureHud
@@ -50,6 +54,8 @@ interface PlayerTouchGestureActions {
     fun currentDurationSeconds(): Double
     fun currentVolumePercent(): Int
     fun currentSpeed(): Double
+    fun supportsBrightnessGesture(): Boolean = false
+    fun currentBrightnessPercent(): Int = 100
 
     fun onLockedScreenTap()
     fun onSingleTap()
@@ -59,6 +65,7 @@ interface PlayerTouchGestureActions {
     fun onSideDoubleTapSeek(deltaSeconds: Double, accumulatedSeconds: Int)
     fun onCommitSeek(targetSeconds: Double)
     fun onGestureVolumeChange(percent: Int)
+    fun onGestureBrightnessChange(percent: Int) = Unit
     fun onTempSpeedStart(boostSpeed: Double)
     fun onTempSpeedEnd(restoreSpeed: Double)
     fun onHudUpdate(hud: PlayerGestureHud?)
@@ -82,6 +89,7 @@ class PlayerTouchGestureEngine(
         NONE,
         SEEK,
         VOLUME,
+        BRIGHTNESS,
         LONG_PRESS_SPEED,
     }
 
@@ -98,6 +106,9 @@ class PlayerTouchGestureEngine(
 
     private var startVolumePercent = 100
     private var lastReportedVolume = Int.MIN_VALUE
+
+    private var startBrightnessPercent = 100
+    private var lastReportedBrightness = Int.MIN_VALUE
 
     private var savedSpeedBeforeBoost = 1.0
     private var lastHudEmitMs = 0L
@@ -120,6 +131,7 @@ class PlayerTouchGestureEngine(
         activeMode = ActiveMode.NONE
         lastSeekDeltaWhole = Int.MIN_VALUE
         lastReportedVolume = Int.MIN_VALUE
+        lastReportedBrightness = Int.MIN_VALUE
 
         longPressJob?.cancel()
         if (!actions.isLocked()) {
@@ -166,9 +178,13 @@ class PlayerTouchGestureEngine(
                     seekTargetSeconds = seekStartSeconds
                 }
             } else if (absDy > absDx * 1.15f) {
-                // Full-screen vertical swipe adjusts volume regardless of horizontal zone or mode
-                activeMode = ActiveMode.VOLUME
-                startVolumePercent = actions.currentVolumePercent()
+                if (actions.isTabletMode() && actions.supportsBrightnessGesture() && startX < viewportW * 0.5f) {
+                    activeMode = ActiveMode.BRIGHTNESS
+                    startBrightnessPercent = actions.currentBrightnessPercent().coerceIn(5, 100)
+                } else {
+                    activeMode = ActiveMode.VOLUME
+                    startVolumePercent = actions.currentVolumePercent()
+                }
             }
         }
 
@@ -209,6 +225,21 @@ class PlayerTouchGestureEngine(
                 }
             }
 
+            ActiveMode.BRIGHTNESS -> {
+                // Dragging upward (negative dy) increases screen brightness; 65% of viewport height = 100% span
+                val deltaPct = ((-dy) / (viewportH * 0.65f) * 100f).roundToInt()
+                val nextBrightness = (startBrightnessPercent + deltaPct).coerceIn(5, 100)
+                if (nextBrightness != lastReportedBrightness) {
+                    lastReportedBrightness = nextBrightness
+                    actions.onGestureBrightnessChange(nextBrightness)
+                    if (nowMs - lastHudEmitMs >= hudThrottleMs) {
+                        lastHudEmitMs = nowMs
+                        hudAutoClearJob?.cancel()
+                        actions.onHudUpdate(PlayerGestureHud.Brightness(nextBrightness))
+                    }
+                }
+            }
+
             ActiveMode.LONG_PRESS_SPEED, ActiveMode.NONE -> Unit
         }
     }
@@ -226,7 +257,7 @@ class PlayerTouchGestureEngine(
                 return
             }
 
-            ActiveMode.VOLUME -> {
+            ActiveMode.VOLUME, ActiveMode.BRIGHTNESS -> {
                 scheduleHudClear(550L)
                 activeMode = ActiveMode.NONE
                 return

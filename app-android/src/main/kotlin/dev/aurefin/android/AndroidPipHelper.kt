@@ -14,9 +14,13 @@ fun clampPipAspectRatio(width: Int, height: Int): Pair<Int, Int> {
     return when {
         ratio > MAX_PIP_RATIO -> 239 to 100
         ratio < MIN_PIP_RATIO -> 100 to 239
+        ratio < 1.0 -> {
+            val scaledH = kotlin.math.round(100.0 / ratio).toInt().coerceIn(100, 239)
+            100 to scaledH
+        }
         else -> {
             // Scale into bounded integer pair while preserving aspect.
-            val scaledW = (ratio * 100.0).toInt().coerceIn(100, 239)
+            val scaledW = kotlin.math.round(ratio * 100.0).toInt().coerceIn(100, 239)
             scaledW to 100
         }
     }

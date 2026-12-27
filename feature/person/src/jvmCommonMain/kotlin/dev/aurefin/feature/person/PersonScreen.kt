@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +39,8 @@ import dev.aurefin.core.database.CachedMediaItem
 import dev.aurefin.core.designsystem.AurefinExpressiveIconButton
 import dev.aurefin.core.designsystem.AurefinMediaBadge
 import dev.aurefin.core.designsystem.AurefinMorphingLoadingIndicator
+import dev.aurefin.core.designsystem.AurefinMotion
+import dev.aurefin.core.designsystem.AurefinMotionRuntime
 import dev.aurefin.core.designsystem.AurefinPosterCard
 import dev.aurefin.core.designsystem.AurefinVerticalScrollbar
 import dev.aurefin.core.designsystem.Text
@@ -76,6 +79,14 @@ fun PersonScreen(
             maxCount = 48,
         )
     }
+
+    val motionRevision = AurefinMotionRuntime.revision
+    val reduceMotion = AurefinMotionRuntime.reduceMotion
+    val placementSpec = remember(motionRevision, reduceMotion) {
+        if (reduceMotion) null else AurefinMotion.spatialPlacementSpring()
+    }
+    val fadeInSpec = remember(motionRevision) { AurefinMotion.slowedTween<Float>(200) }
+    val fadeOutSpec = remember(motionRevision) { AurefinMotion.slowedTween<Float>(140) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -201,6 +212,11 @@ fun PersonScreen(
                                 played = item.played,
                                 onClick = { onOpenItem(item) },
                                 onHoverIntent = onPrefetchItem?.let { prefetch -> { prefetch(item) } },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = fadeInSpec,
+                                    placementSpec = placementSpec,
+                                    fadeOutSpec = fadeOutSpec,
+                                ),
                             ) {
                                 AurefinPosterImage(
                                     serverUrl = state.serverUrl,

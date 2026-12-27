@@ -23,12 +23,19 @@ class AurefinAndroidApplication : Application() {
      */
     private fun initImageLoader() {
         val diskCacheDir = File(cacheDir, "aurefin-images").apply { mkdirs() }
+        // Cap concurrent image decode/fetch threads on Android so bursty prefetches do not
+        // starve the UI thread on tablet/TV SoCs (e.g. MT8755 90Hz).
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+        val decoderParallelism = (cores / 3).coerceIn(2, 3)
+        val fetcherParallelism = (cores / 2).coerceIn(4, 6)
         SingletonImageLoader.setSafe { context ->
             AurefinImageLoaderFactory.create(
                 context = context,
                 diskCacheDir = diskCacheDir.absolutePath.toPath(),
                 memoryCacheMaxBytes = container.imageMemoryCacheBudgetBytes(),
                 diskCacheMaxBytes = AurefinImageLoaderFactory.DISK_CACHE_MAX_BYTES,
+                decoderParallelism = decoderParallelism,
+                fetcherParallelism = fetcherParallelism,
             )
         }
     }

@@ -16,6 +16,11 @@ class AndroidPipAspectRatioTest {
         // 21:9 ultrawide (2.33) and 32:9 super-ultrawide (3.56) clamp safely.
         assertEquals(239 to 100, clampPipAspectRatio(3840, 1080))
 
+        // Standard 9:16 portrait video preserves vertical aspect ratio (not clamped to 1:1).
+        val (w916, h916) = clampPipAspectRatio(1080, 1920)
+        val r916 = w916.toDouble() / h916.toDouble()
+        assertTrue(r916 in 0.55..0.58, "Expected ~9:16 ratio but got $w916:$h916 ($r916)")
+
         // Ultra-tall vertical video clamps to 100:239.
         assertEquals(100 to 239, clampPipAspectRatio(400, 2000))
 

@@ -44,6 +44,14 @@ object AndroidMediaCodecProbe {
                         if (caps.profileLevels.any { pl -> isTenBitProfile(type, pl.profile) }) {
                             main10 = true
                         }
+                        if (
+                            !main10 &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            type.equals("video/hevc", ignoreCase = true) &&
+                            caps.colorFormats.any { it == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010 }
+                        ) {
+                            main10 = true
+                        }
                     }
                 }
             }

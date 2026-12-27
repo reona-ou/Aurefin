@@ -28,12 +28,7 @@ data class CachedSession(
     val deviceId: String,
     val isActive: Boolean,
     val updatedAt: Long,
-    val pinHash: String? = null,
-    val pinLockTimeoutMinutes: Int = 0,
-) {
-    val hasPinLock: Boolean
-        get() = !pinHash.isNullOrBlank()
-}
+)
 
 data class CachedLibraryView(
     val id: String,
@@ -84,64 +79,4 @@ data class PlayerPreferences(
     val subtitleVerticalPosition: Int = 95,
     val subtitleBackgroundAlpha: Float = 0.0f,
     val aspectRatioModeCode: String = "fit",
-)
-
-enum class OfflineDownloadStatus {
-    QUEUED,
-    DOWNLOADING,
-    PAUSED,
-    COMPLETED,
-    FAILED,
-    ;
-
-    companion object {
-        fun fromName(raw: String?): OfflineDownloadStatus =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: QUEUED
-    }
-}
-
-data class OfflineDownloadRecord(
-    val serverId: String,
-    val userId: String,
-    val itemId: String,
-    val seriesId: String? = null,
-    val seasonId: String? = null,
-    val title: String,
-    val subtitle: String? = null,
-    val status: OfflineDownloadStatus = OfflineDownloadStatus.QUEUED,
-    val progress: Float = 0f,
-    val fileSizeBytes: Long = 0L,
-    val downloadedBytes: Long = 0L,
-    val localMediaPath: String? = null,
-    val localSubtitlePathsJson: String = "[]",
-    val mediaSourceJson: String? = null,
-    val chaptersJson: String? = null,
-    val segmentsJson: String? = null,
-    val errorMessage: String? = null,
-    val createdAt: Long = 0L,
-    val updatedAt: Long = 0L,
-)
-
-enum class PendingSyncActionType {
-    PROGRESS,
-    PLAYED,
-    FAVORITE,
-    ;
-
-    companion object {
-        fun fromName(raw: String?): PendingSyncActionType =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PROGRESS
-    }
-}
-
-data class PendingPlaybackSyncRecord(
-    val id: Long = 0L,
-    val serverId: String,
-    val userId: String,
-    val itemId: String,
-    val actionType: PendingSyncActionType,
-    val positionTicks: Long = 0L,
-    val played: Boolean? = null,
-    val isFavorite: Boolean? = null,
-    val recordedAt: Long = 0L,
 )

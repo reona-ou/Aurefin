@@ -62,4 +62,16 @@ class AurefinEngineDeviceProfileTest {
         assertEquals("Aurefin Android (mpv-android)", androidMpv.name)
         assertTrue(androidMpv.subtitleProfiles.any { it.format == "ass" && it.method == SubtitleDeliveryMethod.EMBED })
     }
+
+    @Test
+    fun preferMpegTsHlsPlacesTsBeforeFmp4ForMedia3Compatibility() {
+        val defaultProfile = AurefinDeviceProfileFactory.createForLibMpv()
+        assertEquals("mp4", defaultProfile.transcodingProfiles.first().container)
+
+        val androidProfile = AurefinDeviceProfileFactory.createForLibMpv(preferMpegTsHls = true)
+        assertEquals("ts", androidProfile.transcodingProfiles.first().container)
+
+        val media3Profile = AurefinDeviceProfileFactory.createForEngine(PlaybackEngineProfile.ANDROID_MEDIA3)
+        assertEquals("ts", media3Profile.transcodingProfiles.first().container)
+    }
 }

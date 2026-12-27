@@ -43,7 +43,6 @@ kotlin {
             api(project(":feature:favorites"))
             api(project(":feature:search"))
             api(project(":feature:person"))
-            api(project(":feature:downloads"))
 
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.collections.immutable)

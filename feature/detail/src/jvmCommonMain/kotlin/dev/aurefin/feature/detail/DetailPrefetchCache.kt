@@ -116,13 +116,14 @@ class DetailPrefetchCache(
 
     fun prefetch(serverUrl: String, item: CachedMediaItem, density: Float = 1f) {
         val backdropId = item.backdropItemId ?: item.id
-        val backdropTag = item.backdropImageTag ?: item.primaryImageTag
         prefetchDetailBackdropImage(
             context = platformContext,
             serverUrl = serverUrl,
             itemId = backdropId,
-            imageTag = backdropTag,
+            imageTag = item.backdropImageTag,
             density = density,
+            fallbackPrimaryItemId = item.id,
+            fallbackPrimaryTag = item.primaryImageTag,
         )
         prefetchPosterImages(
             context = platformContext,

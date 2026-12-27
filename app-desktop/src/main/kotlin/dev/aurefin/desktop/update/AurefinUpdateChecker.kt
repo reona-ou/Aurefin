@@ -29,6 +29,7 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 @Immutable
 data class SemVer(
@@ -75,11 +76,11 @@ data class SemVer(
  * Lightweight online update checker using JDK's built-in `java.net.http.HttpClient`
  * (already included in our jlink runtime modules — zero extra HTTP library footprint).
  *
- * Supports both:
- * 1. Aurefin's dual-arch `latest.json` manifest (emitted by `.github/workflows/release.yml`), and
- * 2. Standard GitHub Releases API (`/repos/<owner>/<repo>/releases/latest`).
- */
-/**
+ * Supports:
+ * 1. Standard GitHub Releases API (`/repos/<owner>/<repo>/releases/latest`) with native
+ *    `asset.digest` (`sha256:<hex>`) verification and `ETag` / `If-None-Match` conditional caching.
+ * 2. Custom dual-arch JSON manifests (for self-hosted / override feed URLs).
+ *
  * Desktop implementation of [AppUpdateController]: downloads update packages via the JDK
  * HTTP client, verifies SHA-256, and launches MSI/EXE installers.
  */
@@ -92,6 +93,8 @@ class AurefinUpdateChecker(
         ignoreUnknownKeys = true
         isLenient = true
     }
+
+    private val etagCache = ConcurrentHashMap<String, CachedReleaseResponse>()
 
     private val httpClient: HttpClient by lazy {
         HttpClient.newBuilder()
@@ -107,27 +110,53 @@ class AurefinUpdateChecker(
             return@withContext UpdateCheckResult.NotConfigured
         }
 
-        val responseBody = runCatching {
-            val request = HttpRequest.newBuilder()
+        val cached = etagCache[feedUrl]
+        val fetchResult = runCatching {
+            val requestBuilder = HttpRequest.newBuilder()
                 .uri(URI.create(feedUrl))
                 .timeout(Duration.ofSeconds(12))
                 .header("Accept", "application/vnd.github+json, application/json")
                 .header("User-Agent", "Aurefin/$currentVersion (${platformArchProvider()})")
-                .GET()
-                .build()
-            val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
-            if (response.statusCode() !in 200..299) {
-                error("更新服务器返回 HTTP ${response.statusCode()}")
+            if (cached != null) {
+                requestBuilder.header("If-None-Match", cached.etag)
             }
-            response.body()
+            val response = httpClient.send(requestBuilder.GET().build(), HttpResponse.BodyHandlers.ofString())
+            val responseEtag = response.headers().firstValue("etag").orElse(null)?.takeIf { it.isNotBlank() }
+            when {
+                response.statusCode() == 304 && cached != null -> {
+                    val effectiveEtag = responseEtag ?: cached.etag
+                    if (effectiveEtag != cached.etag) {
+                        etagCache[feedUrl] = cached.copy(etag = effectiveEtag)
+                    }
+                    FetchedPayload(body = cached.rawJson, etag = null)
+                }
+
+                response.statusCode() in 200..299 -> {
+                    FetchedPayload(body = response.body(), etag = responseEtag)
+                }
+
+                (response.statusCode() == 403 || response.statusCode() == 429) &&
+                    response.headers().firstValue("x-ratelimit-remaining").orElse(null) == "0" -> {
+                    error("GitHub API 请求频率受限，请稍后再试")
+                }
+
+                else -> {
+                    error("更新服务器返回 HTTP ${response.statusCode()}")
+                }
+            }
         }.getOrElse { err ->
+            if (err is CancellationException) throw err
             return@withContext UpdateCheckResult.Failed(err.message ?: "无法连接更新服务器")
         }
 
         val parsed = parseReleasePayload(
-            rawJson = responseBody,
+            rawJson = fetchResult.body,
             platformArch = platformArchProvider(),
         ) ?: return@withContext UpdateCheckResult.Failed("无法解析更新清单格式")
+
+        fetchResult.etag?.let { etag ->
+            etagCache[feedUrl] = CachedReleaseResponse(etag = etag, rawJson = fetchResult.body)
+        }
 
         val currentSemVer = SemVer.parse(currentVersion)
         val latestSemVer = SemVer.parse(parsed.version)
@@ -176,9 +205,19 @@ class AurefinUpdateChecker(
             }
             Files.createDirectories(updatesDir)
 
-            val safeName = asset.fileName.replace(Regex("""[^A-Za-z0-9._-]"""), "_")
-            val targetPath = updatesDir.resolve(safeName)
-            val partPath = updatesDir.resolve("$safeName.part")
+            val safeName = asset.fileName
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+            require(safeName.isNotBlank() && safeName != "." && safeName != ".." && !safeName.contains("..")) {
+                "非法的更新包文件名：${asset.fileName}"
+            }
+            val normalizedDir = updatesDir.toAbsolutePath().normalize()
+            val targetPath = normalizedDir.resolve(safeName).normalize()
+            val partPath = normalizedDir.resolve("$safeName.part").normalize()
+            require(targetPath.startsWith(normalizedDir) && partPath.startsWith(normalizedDir)) {
+                "更新包目标路径越界"
+            }
 
             val request = HttpRequest.newBuilder()
                 .uri(URI.create(asset.downloadUrl))
@@ -220,7 +259,10 @@ class AurefinUpdateChecker(
 
                 val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
                 val expectedSha = asset.sha256?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
-                if (expectedSha != null && actualSha != expectedSha) {
+                if (expectedSha == null) {
+                    error("更新清单缺少 SHA-256 校验值，已拒绝安装")
+                }
+                if (actualSha != expectedSha) {
                     error("更新包 SHA-256 校验失败，已自动清理损坏文件")
                 }
 
@@ -398,11 +440,13 @@ class AurefinUpdateChecker(
                 lower.endsWith(".zip") -> 2
                 else -> 9
             }
+            val sha256 = parseSha256Digest(obj["digest"]?.jsonPrimitive?.contentOrNull)
             Triple(
                 priority,
                 UpdateReleaseAsset(
                     fileName = name,
                     downloadUrl = url,
+                    sha256 = sha256,
                     isInstaller = lower.endsWith(".msi") || lower.endsWith(".exe"),
                 ),
                 name,
@@ -418,11 +462,26 @@ class AurefinUpdateChecker(
         )
     }
 
+    private fun parseSha256Digest(rawDigest: String?): String? {
+        val trimmed = rawDigest?.trim() ?: return null
+        if (!trimmed.startsWith("sha256:", ignoreCase = true)) return null
+        val hex = trimmed.substringAfter(':').trim().lowercase(Locale.US)
+        return hex.takeIf { SHA256_HEX_REGEX.matches(it) }
+    }
+
     private fun fileNameFromUrl(url: String, fallback: String): String {
         val clean = url.substringBefore('?').substringAfterLast('/')
         return clean.takeIf { it.isNotBlank() && it.contains('.') } ?: fallback
     }
 
+    private data class CachedReleaseResponse(val etag: String, val rawJson: String)
+
+    private data class FetchedPayload(val body: String, val etag: String?)
+
     /** Desktop handle wrapping the verified local installer path. */
     private data class DesktopDownloadedUpdate(val path: Path) : DownloadedUpdateArtifact
+
+    private companion object {
+        private val SHA256_HEX_REGEX = Regex("""^[0-9a-f]{64}$""")
+    }
 }

@@ -16,12 +16,26 @@ android {
         applicationId = "dev.aurefin.android"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         ndk {
             // 32-bit Android TV boxes + 64-bit tablets/TVs
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
+    }
+
+    buildTypes {
+        release {
+            // Enable R8 optimization + shrinking for real-world Compose performance on Android.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            // Use debug keystore for local sideload/benchmarking until release keystore env vars are wired.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

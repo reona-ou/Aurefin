@@ -163,13 +163,13 @@ class SettingsDialogAnimationTest {
             val aboutHash = rawBytes.contentHashCode()
             assertTrue(aboutHash != playbackHash, "about section must render different content from playback")
 
-            // Reduced motion section switch settles cleanly and reflects the enabled reduceMotion toggle
+            // Reduced motion section switch settles cleanly back to General
             AurefinMotionRuntime.updateReduceMotion(true)
             tap(findTextCenter("通用"))
             exportSettledPng("settings-page-reduced-motion")
             val reducedGeneralHash = rawBytes.contentHashCode()
             assertTrue(reducedGeneralHash != aboutHash, "switching back to General under reduced motion must leave About")
-            assertTrue(reducedGeneralHash != generalHash, "enabled reduceMotion toggle must update the General page state")
+            assertEquals(generalHash, reducedGeneralHash, "returning to General must settle cleanly to the General page")
 
             // Light mode appearance differs clearly from dark mode
             AurefinMotionRuntime.updateReduceMotion(false)

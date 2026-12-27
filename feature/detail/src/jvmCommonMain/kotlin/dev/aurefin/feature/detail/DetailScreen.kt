@@ -49,7 +49,6 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
@@ -128,7 +127,6 @@ fun DetailScreen(
     onOpenPerson: (JellyfinPersonSummary) -> Unit = {},
     onPrefetchItem: ((CachedMediaItem) -> Unit)? = null,
     isAdministrator: Boolean = false,
-    onDownloadItem: ((itemId: String, title: String, subtitle: String?) -> Unit)? = null,
     onRefreshMetadata: (suspend (itemId: String, mode: JellyfinMetadataRefreshMode) -> Result<Unit>)? = null,
     onUpdateMetadata: (suspend (itemId: String, patch: JellyfinMetadataPatch) -> Result<Unit>)? = null,
     onDeleteItem: (suspend (itemId: String) -> Result<Unit>)? = null,
@@ -144,13 +142,6 @@ fun DetailScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var adminBusy by remember { mutableStateOf(false) }
     var adminError by remember { mutableStateOf<String?>(null) }
-    var downloadNotice by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(downloadNotice) {
-        if (downloadNotice != null) {
-            kotlinx.coroutines.delay(2500L)
-            downloadNotice = null
-        }
-    }
 
     run {
         val listState = rememberLazyListState()
@@ -173,7 +164,7 @@ fun DetailScreen(
                 items = state.episodes.map { PosterImageRef(it.id, it.primaryImageTag) },
                 targetWidthDp = 196f,
                 density = posterDensity,
-                maxCount = 48,
+                maxCount = 18,
             )
             prefetchPosterImages(
                 context = platformContext,
@@ -181,7 +172,7 @@ fun DetailScreen(
                 items = state.similarItems.map { PosterImageRef(it.id, it.primaryImageTag) },
                 targetWidthDp = 156f,
                 density = posterDensity,
-                maxCount = 16,
+                maxCount = 8,
             )
             prefetchPosterImages(
                 context = platformContext,
@@ -189,7 +180,7 @@ fun DetailScreen(
                 items = (state.detail?.people ?: emptyList()).map { PosterImageRef(it.id, it.primaryImageTag) },
                 targetWidthDp = 72f,
                 density = posterDensity,
-                maxCount = 24,
+                maxCount = 12,
             )
         }
         LaunchedEffect(detail != null) {
@@ -199,7 +190,8 @@ fun DetailScreen(
         }
         val item = state.seedItem
         val backdropId = detail?.backdropItemId ?: item.backdropItemId ?: item.id
-        val backdropTag = detail?.backdropImageTag ?: item.backdropImageTag ?: detail?.primaryImageTag ?: item.primaryImageTag
+        val backdropTag = detail?.backdropImageTag ?: item.backdropImageTag
+        val posterId = detail?.id ?: item.id
         val posterTag = detail?.primaryImageTag ?: item.primaryImageTag
 
         BoxWithConstraints(
@@ -225,6 +217,8 @@ fun DetailScreen(
                             serverUrl = state.serverUrl,
                             itemId = backdropId,
                             imageTag = backdropTag,
+                            fallbackPrimaryItemId = posterId,
+                            fallbackPrimaryTag = posterTag,
                             targetWidth = 1280.dp,
                             contentDescription = detail?.name ?: item.name,
                             modifier = Modifier.fillMaxSize(),
@@ -314,37 +308,6 @@ fun DetailScreen(
                                     size = 36.dp,
                                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                val downloadTarget = if (state.isSeries) {
-                                    state.episodes.firstOrNull { !it.played } ?: state.episodes.firstOrNull()
-                                } else {
-                                    null
-                                }
-                                val canDownloadCurrent = onDownloadItem != null && !state.isContainer && (!state.isSeries || downloadTarget != null)
-                                if (canDownloadCurrent) {
-                                    AurefinExpressiveIconButton(
-                                        icon = Icons.Rounded.DownloadForOffline,
-                                        contentDescription = "离线下载",
-                                        onClick = {
-                                            if (downloadTarget != null) {
-                                                val epCode = formatEpisodeCode(downloadTarget.seasonNumber, downloadTarget.episodeNumber)
-                                                val seriesTitle = state.detail?.name ?: state.seedItem.name
-                                                onDownloadItem(
-                                                    downloadTarget.id,
-                                                    "$seriesTitle · $epCode",
-                                                    downloadTarget.name,
-                                                )
-                                                downloadNotice = "已加入下载队列：$epCode"
-                                            } else {
-                                                val title = state.detail?.name ?: state.seedItem.name
-                                                val sub = state.detail?.seriesName ?: state.seedItem.seriesName
-                                                onDownloadItem(state.detail?.id ?: state.seedItem.id, title, sub)
-                                                downloadNotice = "已加入下载队列：$title"
-                                            }
-                                        },
-                                        size = 36.dp,
-                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
                                 if (isAdministrator) {
                                     Box {
                                         AurefinExpressiveIconButton(
@@ -401,21 +364,6 @@ fun DetailScreen(
                                     }
                                 }
                             }
-                            val notice = downloadNotice
-                            if (notice != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                ) {
-                                    Text(
-                                        text = notice,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                    )
-                                }
-                            }
-
                         }
 
                         Spacer(Modifier.height(if (isCompactDetail) 56.dp else 104.dp))

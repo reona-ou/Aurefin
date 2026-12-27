@@ -11,12 +11,16 @@ fun prefetchDetailBackdropImage(
     itemId: String,
     imageTag: String?,
     density: Float = 1f,
+    fallbackPrimaryItemId: String? = null,
+    fallbackPrimaryTag: String? = null,
 ) = prefetchDetailBackdropImage(
     context = PlatformContext.INSTANCE,
     serverUrl = serverUrl,
     itemId = itemId,
     imageTag = imageTag,
     density = density,
+    fallbackPrimaryItemId = fallbackPrimaryItemId,
+    fallbackPrimaryTag = fallbackPrimaryTag,
 )
 
 fun prefetchBackdropImages(

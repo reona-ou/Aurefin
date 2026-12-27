@@ -117,6 +117,12 @@ data class JellyfinExternalSubtitle(
     val isForced: Boolean,
 )
 
+data class JellyfinFontAttachment(
+    val fileName: String,
+    val mimeType: String?,
+    val deliveryUrl: String,
+)
+
 data class JellyfinChapterMarker(
     val name: String,
     val startSeconds: Double,
@@ -184,6 +190,7 @@ data class JellyfinPlaybackPlan(
     val audioTracks: ImmutableList<JellyfinStreamTrack> = persistentListOf(),
     val subtitleTracks: ImmutableList<JellyfinStreamTrack> = persistentListOf(),
     val externalSubtitles: ImmutableList<JellyfinExternalSubtitle> = persistentListOf(),
+    val fontAttachments: ImmutableList<JellyfinFontAttachment> = persistentListOf(),
     val selectedAudioStreamIndex: Int? = null,
     val selectedSubtitleStreamIndex: Int? = null,
     val chapters: ImmutableList<JellyfinChapterMarker> = persistentListOf(),
@@ -336,7 +343,7 @@ object AurefinDeviceProfileFactory {
             ),
             transcodingProfiles = listOf(
                 TranscodingProfile(
-                    container = "mp4",
+                    container = "ts",
                     type = DlnaProfileType.VIDEO,
                     videoCodec = transcodingVideoCodecs,
                     audioCodec = TRANSCODE_AUDIO_CODECS,
@@ -382,6 +389,7 @@ object AurefinDeviceProfileFactory {
         capabilities: ClientHardwareDecodeCapabilities = ClientHardwareDecodeCapabilities(),
         qualityPreset: PlaybackQualityPreset = PlaybackQualityPreset.AUTO_HARDWARE,
         maxBitrateBps: Int = qualityPreset.maxBitrateBps,
+        preferMpegTsHls: Boolean = false,
     ): DeviceProfile {
         val subtitleProfiles = buildList {
             for (fmt in nativeSubtitleFormats) {
@@ -609,58 +617,61 @@ object AurefinDeviceProfileFactory {
         val fmp4TranscodeVideoCodecs = if (capabilities.hevc) "hevc,h264" else "h264"
         val tsTranscodeVideoCodecs = if (capabilities.hevc) "h264,hevc" else "h264"
 
-        val transcodingProfiles = listOf(
-            // Primary HLS fMP4 target (supports 10-bit HEVC HDR & H.264, fast seeking in libmpv)
-            TranscodingProfile(
-                container = "mp4",
-                type = DlnaProfileType.VIDEO,
-                videoCodec = fmp4TranscodeVideoCodecs,
-                audioCodec = TRANSCODE_AUDIO_CODECS,
-                protocol = MediaStreamProtocol.HLS,
-                estimateContentLength = false,
-                enableMpegtsM2TsMode = false,
-                transcodeSeekInfo = TranscodeSeekInfo.AUTO,
-                copyTimestamps = false,
-                context = EncodingContext.STREAMING,
-                enableSubtitlesInManifest = false,
-                maxAudioChannels = "6",
-                minSegments = 1,
-                segmentLength = 6,
-                breakOnNonKeyFrames = true,
-                conditions = emptyList(),
-            ),
-            // Universal HLS MPEG-TS fallback target
-            TranscodingProfile(
-                container = "ts",
-                type = DlnaProfileType.VIDEO,
-                videoCodec = tsTranscodeVideoCodecs,
-                audioCodec = "aac,mp3,ac3,eac3",
-                protocol = MediaStreamProtocol.HLS,
-                estimateContentLength = false,
-                enableMpegtsM2TsMode = false,
-                transcodeSeekInfo = TranscodeSeekInfo.AUTO,
-                copyTimestamps = false,
-                context = EncodingContext.STREAMING,
-                enableSubtitlesInManifest = false,
-                maxAudioChannels = "6",
-                minSegments = 1,
-                segmentLength = 6,
-                breakOnNonKeyFrames = true,
-                conditions = emptyList(),
-            ),
-            // Audio transcoding fallback
-            TranscodingProfile(
-                container = "aac",
-                type = DlnaProfileType.AUDIO,
-                videoCodec = "",
-                audioCodec = "aac",
-                protocol = MediaStreamProtocol.HLS,
-                context = EncodingContext.STREAMING,
-                maxAudioChannels = "6",
-                minSegments = 1,
-                conditions = emptyList(),
-            ),
+        val fmp4Profile = TranscodingProfile(
+            // Primary HLS fMP4 target for libmpv (supports 10-bit HEVC HDR & H.264, fast seeking)
+            container = "mp4",
+            type = DlnaProfileType.VIDEO,
+            videoCodec = fmp4TranscodeVideoCodecs,
+            audioCodec = TRANSCODE_AUDIO_CODECS,
+            protocol = MediaStreamProtocol.HLS,
+            estimateContentLength = false,
+            enableMpegtsM2TsMode = false,
+            transcodeSeekInfo = TranscodeSeekInfo.AUTO,
+            copyTimestamps = false,
+            context = EncodingContext.STREAMING,
+            enableSubtitlesInManifest = false,
+            maxAudioChannels = "6",
+            minSegments = 1,
+            segmentLength = 6,
+            breakOnNonKeyFrames = true,
+            conditions = emptyList(),
         )
+        val tsProfile = TranscodingProfile(
+            // Universal HLS MPEG-TS target (avoids Media3 FragmentedMp4Extractor negative tfdt failures)
+            container = "ts",
+            type = DlnaProfileType.VIDEO,
+            videoCodec = tsTranscodeVideoCodecs,
+            audioCodec = "aac,mp3,ac3,eac3",
+            protocol = MediaStreamProtocol.HLS,
+            estimateContentLength = false,
+            enableMpegtsM2TsMode = false,
+            transcodeSeekInfo = TranscodeSeekInfo.AUTO,
+            copyTimestamps = false,
+            context = EncodingContext.STREAMING,
+            enableSubtitlesInManifest = false,
+            maxAudioChannels = "6",
+            minSegments = 1,
+            segmentLength = 6,
+            breakOnNonKeyFrames = true,
+            conditions = emptyList(),
+        )
+        val audioProfile = TranscodingProfile(
+            // Audio transcoding fallback
+            container = "aac",
+            type = DlnaProfileType.AUDIO,
+            videoCodec = "",
+            audioCodec = "aac",
+            protocol = MediaStreamProtocol.HLS,
+            context = EncodingContext.STREAMING,
+            maxAudioChannels = "6",
+            minSegments = 1,
+            conditions = emptyList(),
+        )
+        val transcodingProfiles = if (preferMpegTsHls) {
+            listOf(tsProfile, fmp4Profile, audioProfile)
+        } else {
+            listOf(fmp4Profile, tsProfile, audioProfile)
+        }
 
         return DeviceProfile(
             name = "Aurefin Desktop (libmpv)",

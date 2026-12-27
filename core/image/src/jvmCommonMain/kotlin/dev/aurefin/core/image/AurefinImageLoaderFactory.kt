@@ -59,9 +59,11 @@ object AurefinImageLoaderFactory {
         diskCacheDir: Path,
         memoryCacheMaxBytes: Long = MEMORY_CACHE_MAX_BYTES,
         diskCacheMaxBytes: Long = DISK_CACHE_MAX_BYTES,
+        decoderParallelism: Int = 8,
+        fetcherParallelism: Int = 16,
     ): ImageLoader = ImageLoader.Builder(context)
-        .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(8))
-        .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(16))
+        .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(decoderParallelism.coerceAtLeast(1)))
+        .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(fetcherParallelism.coerceAtLeast(1)))
         .components {
             add(OkHttpNetworkFetcherFactory(callFactory = { sharedHttpClient }))
         }

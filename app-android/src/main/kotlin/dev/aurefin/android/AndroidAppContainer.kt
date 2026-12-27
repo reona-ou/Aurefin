@@ -91,6 +91,7 @@ class AndroidAppContainer(
             },
         ).apply {
             setHardwareCapabilitiesProvider { androidHardwareCapabilities() }
+            setPreferMpegTsHls(true)
             setFailoverHandler { failedUrl -> serverAddressManager.tryFailoverFrom(failedUrl) }
         }
     }

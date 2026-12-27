@@ -182,148 +182,177 @@ fun AurefinNavigationRail(
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             destinations.forEach { dest ->
-                val selected = dest.id == selectedId
-                val interactionSource = remember(dest.id) { MutableInteractionSource() }
-                val (hoveredState, mouseHoverModifier) = rememberMouseOnlyHoverState()
-                val hovered = hoveredState.value
-                val rawPressed by interactionSource.collectIsPressedAsState()
-                val pressed = rememberMinDurationPressed(rawPressed)
-                val rawFocused by interactionSource.collectIsFocusedAsState()
-                var focusedByPointer by remember(dest.id) { mutableStateOf(false) }
-                if (rawPressed) focusedByPointer = true
-                if (!rawFocused) focusedByPointer = false
-                val focused = rawFocused && !focusedByPointer
-
-                val pillCornerState = animateDpAsState(
-                    targetValue = if (pressed) 14.dp else 24.dp,
-                    animationSpec = AurefinMotion.fastSpatialSpring(),
-                    label = "railPillCorner",
+                AurefinNavigationRailItem(
+                    icon = dest.icon,
+                    label = dest.label,
+                    selected = dest.id == selectedId,
+                    expandProgress = expandProgress,
+                    onClick = { onSelect(dest.id) },
+                    key = dest.id,
                 )
-                val baseSurfaceColor by animateColorAsState(
-                    targetValue = when {
-                        pressed -> MaterialTheme.colorScheme.surfaceContainerHighest
-                        hovered -> MaterialTheme.colorScheme.surfaceContainerHigh
-                        else -> MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    animationSpec = AurefinMotion.fastEffectsSpring(),
-                    label = "railBaseBg",
-                )
-                val indicatorColor = MaterialTheme.colorScheme.secondaryContainer
-                val contentColor by animateColorAsState(
-                    targetValue = if (selected) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else if (hovered) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    animationSpec = AurefinMotion.fastEffectsSpring(),
-                    label = "railContent",
-                )
-                val iconScale = animateFloatAsState(
-                    targetValue = when {
-                        pressed -> 0.90f
-                        selected -> 1.09f
-                        hovered -> 1.06f
-                        else -> 1f
-                    },
-                    animationSpec = AurefinMotion.fastSpatialSpring(),
-                    label = "railIconScale",
-                )
-                val indicatorProgress = animateFloatAsState(
-                    targetValue = if (selected) 1f else 0f,
-                    animationSpec = AurefinMotion.defaultSpatialSpring(),
-                    label = "railIndicatorProgress",
-                )
-                val focusBorderColor = MaterialTheme.colorScheme.primary
-                val focusStrokePx = with(LocalDensity.current) { 1.8.dp.toPx() }
-
-                Box(
-                    contentAlignment = Alignment.CenterStart,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .then(mouseHoverModifier)
-                        .expressivePointerHand()
-                        .expressiveInteractiveScale(
-                            hovered = hovered,
-                            pressed = pressed,
-                            focused = focused,
-                            hoverScale = 1.015f,
-                            pressScale = 0.962f,
-                        )
-                        .drawWithContent {
-                            val cornerPx = pillCornerState.value.toPx().coerceAtMost(size.height / 2f)
-                            val cr = CornerRadius(cornerPx, cornerPx)
-                            drawRoundRect(color = baseSurfaceColor, cornerRadius = cr)
-                            val ind = indicatorProgress.value
-                            if (ind > 0.005f) {
-                                val widthFrac = (0.56f + 0.44f * ind).coerceIn(0.56f, 1f)
-                                val indW = size.width * widthFrac
-                                val left = (size.width - indW) / 2f
-                                drawRoundRect(
-                                    color = indicatorColor.copy(alpha = ind.coerceIn(0f, 1f)),
-                                    topLeft = Offset(left, 0f),
-                                    size = Size(indW, size.height),
-                                    cornerRadius = cr,
-                                )
-                            }
-                            drawContent()
-                            if (focused) {
-                                drawInsetRoundedBorder(
-                                    color = focusBorderColor,
-                                    widthPx = focusStrokePx,
-                                    cornerRadiusPx = cornerPx,
-                                )
-                            }
-                        }
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            onClick = { onSelect(dest.id) },
-                        ),
-                ) {
-                    // Constant 19dp start padding centers the 22dp icon inside the 60dp collapsed pill
-                    // and railFixedExpandedContent prevents any label ellipsis jump during transitions.
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .railFixedExpandedContent()
-                            .fillMaxHeight()
-                            .padding(start = 19.dp, end = 12.dp),
-                    ) {
-                        Icon(
-                            imageVector = dest.icon,
-                            contentDescription = dest.label,
-                            tint = contentColor,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .graphicsLayer {
-                                    val s = iconScale.value
-                                    scaleX = s
-                                    scaleY = s
-                                },
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = dest.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = contentColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.graphicsLayer {
-                                val a = NavRailMotionMath.contentAlpha(expandProgress(), revealStart = 0.22f)
-                                alpha = a
-                                translationX = NavRailMotionMath.contentTranslationXPx(a, 6.dp.toPx())
-                            },
-                        )
-                    }
-                }
             }
         }
 
         footer()
+    }
+}
+
+/**
+ * Single M3 Expressive Navigation Rail pill item shared by top destinations and compact footer actions.
+ * Keeps icons centered on the 60dp collapsed slot axis while smoothly fading/sliding the label in
+ * at constant expanded width so labels never wrap or jump mid-transition.
+ */
+@Composable
+fun AurefinNavigationRailItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    expandProgress: () -> Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    itemHeight: Dp = 48.dp,
+    iconSize: Dp = 22.dp,
+    unselectedContentColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    key: Any = label,
+) {
+    val interactionSource = remember(key) { MutableInteractionSource() }
+    val (hoveredState, mouseHoverModifier) = rememberMouseOnlyHoverState()
+    val hovered = hoveredState.value
+    val rawPressed by interactionSource.collectIsPressedAsState()
+    val pressed = rememberMinDurationPressed(rawPressed)
+    val rawFocused by interactionSource.collectIsFocusedAsState()
+    var focusedByPointer by remember(key) { mutableStateOf(false) }
+    if (rawPressed) focusedByPointer = true
+    if (!rawFocused) focusedByPointer = false
+    val focused = rawFocused && !focusedByPointer
+
+    val restingCorner = itemHeight / 2
+    val pillCornerState = animateDpAsState(
+        targetValue = if (pressed) 14.dp else restingCorner,
+        animationSpec = AurefinMotion.fastSpatialSpring(),
+        label = "railPillCorner",
+    )
+    val baseSurfaceColor by animateColorAsState(
+        targetValue = when {
+            pressed -> MaterialTheme.colorScheme.surfaceContainerHighest
+            hovered -> MaterialTheme.colorScheme.surfaceContainerHigh
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        animationSpec = AurefinMotion.fastEffectsSpring(),
+        label = "railBaseBg",
+    )
+    val indicatorColor = MaterialTheme.colorScheme.secondaryContainer
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else if (hovered) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            unselectedContentColor
+        },
+        animationSpec = AurefinMotion.fastEffectsSpring(),
+        label = "railContent",
+    )
+    val iconScale = animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.90f
+            selected -> 1.09f
+            hovered -> 1.06f
+            else -> 1f
+        },
+        animationSpec = AurefinMotion.fastSpatialSpring(),
+        label = "railIconScale",
+    )
+    val indicatorProgress = animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = AurefinMotion.defaultSpatialSpring(),
+        label = "railIndicatorProgress",
+    )
+    val focusBorderColor = MaterialTheme.colorScheme.primary
+    val focusStrokePx = with(LocalDensity.current) { 1.8.dp.toPx() }
+    val collapsedInnerWidth = NavRailCollapsedWidth - NavRailHorizontalPadding * 2
+    val iconStartPadding = ((collapsedInnerWidth - iconSize) / 2).coerceAtLeast(0.dp)
+    val labelGap = (53.dp - iconStartPadding - iconSize).coerceAtLeast(8.dp)
+
+    Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(itemHeight)
+            .then(mouseHoverModifier)
+            .expressivePointerHand()
+            .expressiveInteractiveScale(
+                hovered = hovered,
+                pressed = pressed,
+                focused = focused,
+                hoverScale = 1.015f,
+                pressScale = 0.962f,
+            )
+            .drawWithContent {
+                val cornerPx = pillCornerState.value.toPx().coerceAtMost(size.height / 2f)
+                val cr = CornerRadius(cornerPx, cornerPx)
+                drawRoundRect(color = baseSurfaceColor, cornerRadius = cr)
+                val ind = indicatorProgress.value
+                if (ind > 0.005f) {
+                    val widthFrac = (0.56f + 0.44f * ind).coerceIn(0.56f, 1f)
+                    val indW = size.width * widthFrac
+                    val left = (size.width - indW) / 2f
+                    drawRoundRect(
+                        color = indicatorColor.copy(alpha = ind.coerceIn(0f, 1f)),
+                        topLeft = Offset(left, 0f),
+                        size = Size(indW, size.height),
+                        cornerRadius = cr,
+                    )
+                }
+                drawContent()
+                if (focused) {
+                    drawInsetRoundedBorder(
+                        color = focusBorderColor,
+                        widthPx = focusStrokePx,
+                        cornerRadiusPx = cornerPx,
+                    )
+                }
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .railFixedExpandedContent()
+                .fillMaxHeight()
+                .padding(start = iconStartPadding, end = 12.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier
+                    .size(iconSize)
+                    .graphicsLayer {
+                        val s = iconScale.value
+                        scaleX = s
+                        scaleY = s
+                    },
+            )
+            Spacer(Modifier.width(labelGap))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.graphicsLayer {
+                    val a = NavRailMotionMath.contentAlpha(expandProgress(), revealStart = 0.22f)
+                    alpha = a
+                    translationX = NavRailMotionMath.contentTranslationXPx(a, 6.dp.toPx())
+                },
+            )
+        }
     }
 }
 

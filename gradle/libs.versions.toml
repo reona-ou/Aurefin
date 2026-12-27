@@ -4,7 +4,8 @@ compose = "1.13.0"
 agp = "9.5.3"
 androidx-activity = "1.13.1"
 androidx-work = "2.10.2"
-androidx-media3 = "1.6.1"
+androidx-media3 = "1.8.0"
+ass-media = "0.5.1"
 compose-material3 = "1.13.0"
 compose-material-icons = "1.7.3"
 material-kolor = "6.1.0"
@@ -37,6 +38,8 @@ androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", versi
 androidx-media3-exoplayer-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "androidx-media3" }
 androidx-media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.ref = "androidx-media3" }
 androidx-media3-session = { module = "androidx.media3:media3-session", version.ref = "androidx-media3" }
+ass-media = { module = "io.github.peerless2012:ass-media", version.ref = "ass-media" }
+ass-kt = { module = "io.github.peerless2012:ass-kt", version.ref = "ass-media" }
 
 coil3-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil3" }
 coil3-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil3" }

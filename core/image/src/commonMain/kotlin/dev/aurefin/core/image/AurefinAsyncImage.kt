@@ -32,17 +32,20 @@ fun prefetchDetailBackdropImage(
     itemId: String,
     imageTag: String?,
     density: Float = 1f,
+    fallbackPrimaryItemId: String? = null,
+    fallbackPrimaryTag: String? = null,
 ) {
-    if (imageTag.isNullOrBlank()) return
-    val fillWidth = JellyfinImageUrlBuilder.computeFillWidth(1280f, density, maxWidthPx = 1280)
-    val fillHeight = (fillWidth * 9f / 16f).roundToInt()
-    val url = JellyfinImageUrlBuilder.backdropUrl(
+    val url = JellyfinImageUrlBuilder.backdropOrFallbackUrl(
         serverUrl = serverUrl,
         itemId = itemId,
-        imageTag = imageTag,
+        backdropTag = imageTag,
+        fallbackPrimaryItemId = fallbackPrimaryItemId,
+        fallbackPrimaryTag = fallbackPrimaryTag,
         widthDp = 1280f,
         density = density,
     ) ?: return
+    val fillWidth = JellyfinImageUrlBuilder.computeFillWidth(1280f, density, maxWidthPx = 1280)
+    val fillHeight = (fillWidth * 9f / 16f).roundToInt()
     val request = ImageRequest.Builder(context)
         .data(url)
         .size(fillWidth, fillHeight)
@@ -61,6 +64,8 @@ fun prefetchDetailBackdropImage(
 data class BackdropImageRef(
     val itemId: String,
     val imageTag: String?,
+    val fallbackPrimaryItemId: String? = null,
+    val fallbackPrimaryTag: String? = null,
 )
 
 /**
@@ -79,17 +84,20 @@ fun prefetchBackdropImages(
     val fillHeight = (fillWidth * 9f / 16f).roundToInt()
     val loader = SingletonImageLoader.get(context)
     items.asSequence()
-        .filter { !it.imageTag.isNullOrBlank() }
-        .distinctBy { it.itemId to it.imageTag }
-        .take(maxCount)
-        .forEach { ref ->
-            val url = JellyfinImageUrlBuilder.backdropUrl(
+        .mapNotNull { ref ->
+            JellyfinImageUrlBuilder.backdropOrFallbackUrl(
                 serverUrl = serverUrl,
                 itemId = ref.itemId,
-                imageTag = ref.imageTag,
+                backdropTag = ref.imageTag,
+                fallbackPrimaryItemId = ref.fallbackPrimaryItemId,
+                fallbackPrimaryTag = ref.fallbackPrimaryTag,
                 widthDp = targetWidthDp,
                 density = density,
-            ) ?: return@forEach
+            )
+        }
+        .distinct()
+        .take(maxCount)
+        .forEach { url ->
             val request = ImageRequest.Builder(context)
                 .data(url)
                 .size(fillWidth, fillHeight)
@@ -207,6 +215,8 @@ fun AurefinBackdropImage(
     modifier: Modifier = Modifier,
     placeholderColor: Color = Color.Unspecified,
     crossfadeMillis: Int = 0,
+    fallbackPrimaryItemId: String? = null,
+    fallbackPrimaryTag: String? = null,
 ) {
     val resolvedPlaceholder = if (placeholderColor == Color.Unspecified) {
         MaterialTheme.colorScheme.surfaceContainerHigh
@@ -219,11 +229,13 @@ fun AurefinBackdropImage(
         JellyfinImageUrlBuilder.computeFillWidth(targetWidth.value, density, maxWidthPx = 1280)
     }
     val fillHeight = (fillWidth * 9f / 16f).roundToInt()
-    val url = remember(serverUrl, itemId, imageTag, fillWidth) {
-        JellyfinImageUrlBuilder.backdropUrl(
+    val url = remember(serverUrl, itemId, imageTag, fallbackPrimaryItemId, fallbackPrimaryTag, fillWidth) {
+        JellyfinImageUrlBuilder.backdropOrFallbackUrl(
             serverUrl = serverUrl,
             itemId = itemId,
-            imageTag = imageTag,
+            backdropTag = imageTag,
+            fallbackPrimaryItemId = fallbackPrimaryItemId,
+            fallbackPrimaryTag = fallbackPrimaryTag,
             widthDp = targetWidth.value,
             density = density,
         )

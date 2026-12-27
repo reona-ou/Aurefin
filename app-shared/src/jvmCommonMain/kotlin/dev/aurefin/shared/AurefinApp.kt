@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LightMode
@@ -94,6 +93,7 @@ import dev.aurefin.core.designsystem.LocalInputMode
 import dev.aurefin.core.designsystem.LocalItemTransitionSuspended
 import dev.aurefin.core.designsystem.LocalTouchKeyboardRequester
 import dev.aurefin.core.designsystem.AurefinNavigationRail
+import dev.aurefin.core.designsystem.AurefinNavigationRailItem
 import dev.aurefin.core.designsystem.AurefinTheme
 import dev.aurefin.core.designsystem.NavRailCollapsedWidth
 import dev.aurefin.core.designsystem.NavRailDestination
@@ -114,12 +114,6 @@ import dev.aurefin.feature.detail.DetailScreen
 import dev.aurefin.feature.detail.PlaybackLaunchRequest
 import dev.aurefin.feature.detail.SHUFFLE_QUEUE_LIMIT
 import dev.aurefin.feature.detail.buildShuffleLaunchRequest
-import dev.aurefin.feature.downloads.DownloadsScreen
-import dev.aurefin.feature.downloads.OfflineDownloadManager
-import dev.aurefin.feature.downloads.OfflineDownloadRequest
-import dev.aurefin.feature.downloads.OfflineSyncReplayer
-import dev.aurefin.feature.downloads.ResumableDownloadEngine
-import dev.aurefin.feature.downloads.buildJellyfinDownloadUrl
 import dev.aurefin.feature.favorites.FavoritesController
 import dev.aurefin.feature.favorites.FavoritesScreen
 import dev.aurefin.feature.home.HomeController
@@ -166,7 +160,6 @@ sealed interface AppRoute {
     data object Home : AppRoute
     data object Search : AppRoute
     data object Favorites : AppRoute
-    data object Downloads : AppRoute
     data class Library(val library: CachedLibraryView) : AppRoute
     data object Settings : AppRoute
     data class Detail(
@@ -189,7 +182,6 @@ fun baseTabKey(route: AppRoute): String = when (route) {
     AppRoute.Home -> "home"
     AppRoute.Search -> "search"
     AppRoute.Favorites -> "favorites"
-    AppRoute.Downloads -> "downloads"
     is AppRoute.Library -> "lib:${route.library.id}"
     AppRoute.Settings -> "settings"
     else -> "home"
@@ -251,8 +243,6 @@ fun AurefinApp(
     var activeSession by remember { mutableStateOf<CachedSession?>(null) }
     var isAddingAccount by remember { mutableStateOf(false) }
     var showAccountSwitcher by remember { mutableStateOf(false) }
-    var pinConfigTarget by remember { mutableStateOf<CachedSession?>(null) }
-    var unlockedSessionKey by remember { mutableStateOf<String?>(null) }
     val allSessions by remember(container) {
         container.localStore.observeAllSessions()
     }.collectAsState(initial = kotlinx.collections.immutable.persistentListOf())
@@ -298,6 +288,45 @@ fun AurefinApp(
         }
     }
 
+    suspend fun activateSessionRuntime(
+        target: CachedSession,
+        previousSession: CachedSession?,
+    ) {
+        if (previousSession != null &&
+            previousSession.serverId == target.serverId &&
+            previousSession.userId != target.userId
+        ) {
+            runCatching { container.localStore.clearServerContentCache(previousSession.serverId) }
+        }
+        container.jellyfinClient.restoreSession(
+            JellyfinAuthSession(
+                serverId = target.serverId,
+                serverName = target.serverName,
+                serverUrl = target.serverUrl,
+                userId = target.userId,
+                username = target.username,
+                accessToken = target.accessToken,
+                deviceId = target.deviceId,
+            ),
+        )
+        val savedAddresses = ServerAddressCodec.decode(
+            runCatching {
+                container.localStore.getPreference(AurefinLocalStore.serverAddressesKey(target.serverId))
+            }.getOrNull(),
+        )
+        val autoSwitch = runCatching {
+            container.localStore.getPreference(AurefinLocalStore.PREF_SERVER_AUTO_SWITCH)?.toBooleanStrictOrNull()
+        }.getOrNull() ?: true
+        container.serverAddressManager.configureSession(
+            serverId = target.serverId,
+            serverName = target.serverName,
+            currentUrl = target.serverUrl,
+            savedAddresses = savedAddresses,
+            autoSwitchEnabled = autoSwitch,
+        )
+        activeSession = target
+    }
+
     LaunchedEffect(Unit) {
         val savedAppearance = runCatching {
             container.localStore.getPreference(AurefinLocalStore.PREF_APPEARANCE_MODE)
@@ -311,10 +340,7 @@ fun AurefinApp(
             container.localStore.getPreference(AurefinLocalStore.PREF_TOUCH_MODE)
         }.getOrNull()
         touchModePreference = TouchModePreference.fromStorage(savedTouchMode)
-        val savedReduceMotion = runCatching {
-            container.localStore.getPreference(AurefinLocalStore.PREF_REDUCE_MOTION)?.toBooleanStrictOrNull()
-        }.getOrNull() ?: false
-        AurefinMotionRuntime.updateReduceMotion(savedReduceMotion)
+        AurefinMotionRuntime.updateReduceMotion(false)
         val saved = container.localStore.getActiveSession()
         if (saved != null) {
             val savedAddresses = ServerAddressCodec.decode(
@@ -409,24 +435,11 @@ fun AurefinApp(
                                 scope = scope,
                                 onAuthenticated = { newSession ->
                                     scope.launch {
-                                        val savedAddresses = ServerAddressCodec.decode(
-                                            runCatching {
-                                                container.localStore.getPreference(AurefinLocalStore.serverAddressesKey(newSession.serverId))
-                                            }.getOrNull(),
+                                        activateSessionRuntime(
+                                            target = newSession,
+                                            previousSession = activeSession,
                                         )
-                                        val autoSwitch = runCatching {
-                                            container.localStore.getPreference(AurefinLocalStore.PREF_SERVER_AUTO_SWITCH)?.toBooleanStrictOrNull()
-                                        }.getOrNull() ?: true
-                                        container.serverAddressManager.configureSession(
-                                            serverId = newSession.serverId,
-                                            serverName = newSession.serverName,
-                                            currentUrl = newSession.serverUrl,
-                                            savedAddresses = savedAddresses,
-                                            autoSwitchEnabled = autoSwitch,
-                                        )
-                                        activeSession = newSession
                                         isAddingAccount = false
-                                        unlockedSessionKey = "${newSession.serverId}:${newSession.userId}"
                                     }
                                 },
                             )
@@ -469,11 +482,11 @@ fun AurefinApp(
                                 onSignOut = {
                                     onSetFullscreen(false)
                                     scope.launch {
+                                        runCatching { container.localStore.clearServerContentCache(session.serverId) }
                                         container.serverAddressManager.clearSession()
                                         container.localStore.clearActiveSession()
                                         container.jellyfinClient.clearSession()
                                         activeSession = null
-                                        unlockedSessionKey = null
                                         isAddingAccount = false
                                     }
                                 },
@@ -483,120 +496,53 @@ fun AurefinApp(
                 }
             }
             val currentSession = activeSession
-            val currentKey = currentSession?.let { "${it.serverId}:${it.userId}" }
-            val needsPinUnlock = sessionLoaded &&
-                !isAddingAccount &&
-                currentSession != null &&
-                currentSession.hasPinLock &&
-                unlockedSessionKey != currentKey
 
-            if (needsPinUnlock && currentSession != null) {
-                PinUnlockOverlay(
-                    session = currentSession,
-                    onUnlocked = { unlockedSessionKey = currentKey },
-                    onSwitchAccount = { showAccountSwitcher = true },
-                )
-            }
-
-            if (showAccountSwitcher && currentSession != null) {
-                AccountSwitcherDialog(
-                    sessions = allSessions,
-                    activeSession = currentSession,
-                    onSwitchSession = { target ->
-                        showAccountSwitcher = false
-                        scope.launch {
-                            val switched = container.localStore.switchActiveSession(target.serverId, target.userId)
-                            if (switched != null) {
-                                container.jellyfinClient.restoreSession(
-                                    JellyfinAuthSession(
-                                        serverId = switched.serverId,
-                                        serverName = switched.serverName,
-                                        serverUrl = switched.serverUrl,
-                                        userId = switched.userId,
-                                        username = switched.username,
-                                        accessToken = switched.accessToken,
-                                        deviceId = switched.deviceId,
-                                    ),
-                                )
-                                val savedAddresses = ServerAddressCodec.decode(
-                                    runCatching {
-                                        container.localStore.getPreference(AurefinLocalStore.serverAddressesKey(switched.serverId))
-                                    }.getOrNull(),
-                                )
-                                val autoSwitch = runCatching {
-                                    container.localStore.getPreference(AurefinLocalStore.PREF_SERVER_AUTO_SWITCH)?.toBooleanStrictOrNull()
-                                }.getOrNull() ?: true
-                                container.serverAddressManager.configureSession(
-                                    serverId = switched.serverId,
-                                    serverName = switched.serverName,
-                                    currentUrl = switched.serverUrl,
-                                    savedAddresses = savedAddresses,
-                                    autoSwitchEnabled = autoSwitch,
-                                )
-                                val targetKey = "${switched.serverId}:${switched.userId}"
-                                unlockedSessionKey = if (switched.hasPinLock) null else targetKey
-                                activeSession = switched
-                            }
-                        }
-                    },
-                    onConfigurePin = { target ->
-                        pinConfigTarget = target
-                    },
-                    onRemoveSession = { target ->
-                        scope.launch {
-                            container.localStore.removeSession(target.serverId, target.userId)
-                            val remaining = container.localStore.getAllSessions()
-                            if (target.serverId == currentSession.serverId && target.userId == currentSession.userId) {
-                                showAccountSwitcher = false
-                                val next = remaining.firstOrNull()
-                                if (next != null) {
-                                    val switched = container.localStore.switchActiveSession(next.serverId, next.userId)
-                                    activeSession = switched
-                                    unlockedSessionKey = switched?.takeUnless { it.hasPinLock }?.let { "${it.serverId}:${it.userId}" }
-                                } else {
-                                    container.serverAddressManager.clearSession()
-                                    container.jellyfinClient.clearSession()
-                                    activeSession = null
-                                    unlockedSessionKey = null
-                                }
-                            }
-                        }
-                    },
-                    onAddAccount = {
-                        showAccountSwitcher = false
-                        isAddingAccount = true
-                    },
-                    onDismiss = { showAccountSwitcher = false },
-                )
-            }
-
-            val targetPinSession = pinConfigTarget
-            if (targetPinSession != null) {
-                PinSetupDialog(
-                    session = targetPinSession,
-                    onSavePin = { pinHash, timeoutMinutes ->
-                        scope.launch {
-                            container.localStore.updateSessionPin(
-                                serverId = targetPinSession.serverId,
-                                userId = targetPinSession.userId,
-                                pinHash = pinHash,
-                                timeoutMinutes = timeoutMinutes,
+            AccountSwitcherDialog(
+                visible = showAccountSwitcher && currentSession != null,
+                sessions = allSessions,
+                activeSession = currentSession,
+                onSwitchSession = { target ->
+                    val previous = activeSession ?: return@AccountSwitcherDialog
+                    showAccountSwitcher = false
+                    scope.launch {
+                        val switched = container.localStore.switchActiveSession(target.serverId, target.userId)
+                        if (switched != null) {
+                            activateSessionRuntime(
+                                target = switched,
+                                previousSession = previous,
                             )
-                            val refreshed = container.localStore.getAllSessions()
-                                .firstOrNull { it.serverId == targetPinSession.serverId && it.userId == targetPinSession.userId }
-                            if (refreshed != null &&
-                                activeSession?.serverId == refreshed.serverId &&
-                                activeSession?.userId == refreshed.userId
-                            ) {
-                                activeSession = refreshed
-                                unlockedSessionKey = "${refreshed.serverId}:${refreshed.userId}"
-                            }
-                            pinConfigTarget = null
                         }
-                    },
-                    onDismiss = { pinConfigTarget = null },
-                )
-            }
+                    }
+                },
+                onRemoveSession = { target ->
+                    val previous = activeSession ?: return@AccountSwitcherDialog
+                    scope.launch {
+                        container.localStore.removeSession(target.serverId, target.userId)
+                        val remaining = container.localStore.getAllSessions()
+                        if (target.serverId == previous.serverId && target.userId == previous.userId) {
+                            showAccountSwitcher = false
+                            val next = remaining.firstOrNull()
+                            val switched = next?.let { container.localStore.switchActiveSession(it.serverId, it.userId) }
+                            if (switched != null) {
+                                activateSessionRuntime(
+                                    target = switched,
+                                    previousSession = previous,
+                                )
+                            } else {
+                                runCatching { container.localStore.clearServerContentCache(previous.serverId) }
+                                container.serverAddressManager.clearSession()
+                                container.jellyfinClient.clearSession()
+                                activeSession = null
+                            }
+                        }
+                    }
+                },
+                onAddAccount = {
+                    showAccountSwitcher = false
+                    isAddingAccount = true
+                },
+                onDismiss = { showAccountSwitcher = false },
+            )
         }
         }
     }
@@ -633,54 +579,6 @@ private fun AuthenticatedShell(
     var settingsVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
     var favoritesVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
     var searchVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
-    var downloadsVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
-    val downloadManager = remember(session.serverId, session.userId) {
-        val baseDir = platformHost.offlineDownloadsDirPath
-            ?.takeIf { it.isNotBlank() }
-            ?.let { java.io.File(it) }
-            ?: java.io.File(System.getProperty("user.home"), ".aurefin/downloads")
-        OfflineDownloadManager(
-            localStore = container.localStore,
-            downloadDir = baseDir,
-            engine = ResumableDownloadEngine(),
-            scope = bgScope,
-        )
-    }
-    val offlineSyncReplayer = remember(session.serverId, session.userId) {
-        OfflineSyncReplayer(
-            localStore = container.localStore,
-            onReportProgress = { itemId, posTicks ->
-                container.jellyfinClient.reportPlaybackProgress(
-                    itemId = itemId,
-                    mediaSourceId = itemId,
-                    playSessionId = "offline-sync",
-                    playMethod = dev.aurefin.core.jellyfin.JellyfinPlayMethod.DIRECT_PLAY,
-                    positionTicks = posTicks,
-                    audioStreamIndex = null,
-                    subtitleStreamIndex = null,
-                    isPaused = true,
-                    isMuted = false,
-                    volumeLevel = 100,
-                )
-            },
-            onSetPlayed = { itemId, played ->
-                container.jellyfinClient.setItemPlayed(itemId, played).map { }
-            },
-            onSetFavorite = { itemId, isFav ->
-                container.jellyfinClient.setItemFavorite(itemId, isFav).map { }
-            },
-        )
-    }
-    val offlineDownloads by remember(session.serverId, session.userId) {
-        downloadManager.observeDownloads(session.serverId, session.userId)
-    }.collectAsState(initial = kotlinx.collections.immutable.persistentListOf())
-    val pendingSyncCount by remember(session.serverId, session.userId) {
-        container.localStore.observePendingSyncCount(session.serverId, session.userId)
-    }.collectAsState(initial = 0L)
-    var offlineStorageBytes by remember(session.serverId, session.userId) { mutableStateOf(0L) }
-    LaunchedEffect(offlineDownloads) {
-        offlineStorageBytes = container.localStore.totalOfflineStorageBytes(session.serverId, session.userId)
-    }
     var isAdministrator by remember(session.serverId, session.userId) { mutableStateOf(false) }
     LaunchedEffect(session.serverId, session.userId) {
         isAdministrator = container.jellyfinClient.fetchCurrentUserIsAdministrator().getOrDefault(false)
@@ -760,7 +658,10 @@ private fun AuthenticatedShell(
             if (tabProgress.value != 0f) tabProgress.snapTo(0f)
             tabProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = AurefinMotion.slowedTween(durationMillis = 260, easing = AurefinMotion.Curves.EmphasizedDecelerate),
+                animationSpec = AurefinMotion.slowedTween<Float>(
+                    durationMillis = 260,
+                    easing = AurefinMotion.Curves.EmphasizedDecelerate,
+                ),
             )
             outgoingTabKey = null
         }
@@ -774,7 +675,6 @@ private fun AuthenticatedShell(
             AppRoute.Home -> "Home"
             AppRoute.Search -> "Search"
             AppRoute.Favorites -> "Favorites"
-            AppRoute.Downloads -> "Downloads"
             is AppRoute.Library -> "Library(${activeRoute.library.name})"
             AppRoute.Settings -> "Settings"
             is AppRoute.Detail -> "Detail(${activeRoute.item.name})"
@@ -958,11 +858,6 @@ private fun AuthenticatedShell(
 
     val openFavoritesAction by rememberUpdatedState { switchBaseTab(AppRoute.Favorites) }
     val openFavoritesCallback = remember { { openFavoritesAction() } }
-    val openDownloadsAction by rememberUpdatedState {
-        downloadsVisited = true
-        switchBaseTab(AppRoute.Downloads)
-    }
-    val openDownloadsCallback = remember { { openDownloadsAction() } }
 
     val openSettingsAction by rememberUpdatedState { switchBaseTab(AppRoute.Settings) }
     val openSettingsCallback = remember { { openSettingsAction() } }
@@ -1319,46 +1214,6 @@ private fun AuthenticatedShell(
                             )
                         }
 
-                        if (downloadsVisited || baseTab is AppRoute.Downloads) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .parked { isBaseTabHidden("downloads") }
-                                    .applyTabCrossfade("downloads"),
-                            ) {
-                                DownloadsScreen(
-                                    downloads = offlineDownloads,
-                                    pendingSyncCount = pendingSyncCount,
-                                    storageUsedBytes = offlineStorageBytes,
-                                    onPlayOffline = { record ->
-                                        val localPath = record.localMediaPath
-                                        if (!localPath.isNullOrBlank()) {
-                                            openPlayCallback(
-                                                PlaybackLaunchRequest(
-                                                    itemId = record.itemId,
-                                                    title = record.title,
-                                                    subtitle = record.subtitle,
-                                                ),
-                                            )
-                                        }
-                                    },
-                                    onPauseDownload = { record ->
-                                        scope.launch {
-                                            downloadManager.pause(record.serverId, record.userId, record.itemId)
-                                        }
-                                    },
-                                    onRemoveDownload = { record ->
-                                        scope.launch {
-                                            downloadManager.remove(record.serverId, record.userId, record.itemId)
-                                        }
-                                    },
-                                    onSyncNow = {
-                                        offlineSyncReplayer.replayPending(session.serverId, session.userId)
-                                    },
-                                )
-                            }
-                        }
-
                         if (favoritesVisited || baseTab is AppRoute.Favorites) {
                             val favoritesController = remember(session.serverId, session.userId) {
                                 FavoritesController(
@@ -1456,8 +1311,6 @@ private fun AuthenticatedShell(
                                     touchModePreference = touchModePreference,
                                     onTouchModePreferenceChange = onTouchModePreferenceChange,
                                     showTouchModeSetting = platformHost.supportsTouchModeToggle,
-                                    railExpanded = railExpanded,
-                                    onRailExpandedChange = { next -> updateRailExpanded(next) },
                                     updateChecker = container.updateChecker,
                                     updateResult = updateCheckResult,
                                     isChecking = isCheckingUpdates,
@@ -1625,25 +1478,6 @@ private fun AuthenticatedShell(
                                             onOpenPerson = openPersonCallback,
                                             onPrefetchItem = prefetchItemCallback,
                                             isAdministrator = isAdministrator,
-                                            onDownloadItem = { id, title, subtitle ->
-                                                scope.launch {
-                                                    val url = buildJellyfinDownloadUrl(
-                                                        serverUrl = session.serverUrl,
-                                                        itemId = id,
-                                                        accessToken = session.accessToken,
-                                                    )
-                                                    downloadManager.enqueue(
-                                                        OfflineDownloadRequest(
-                                                            serverId = session.serverId,
-                                                            userId = session.userId,
-                                                            itemId = id,
-                                                            title = title,
-                                                            subtitle = subtitle,
-                                                            downloadUrl = url,
-                                                        ),
-                                                    )
-                                                }
-                                            },
                                             onRefreshMetadata = { id, mode ->
                                                 container.jellyfinClient.refreshItemMetadata(id, mode)
                                             },
@@ -1758,7 +1592,6 @@ private fun AuthenticatedShell(
                         onSelectHome = openHomeCallback,
                         onSelectSearch = openSearchCallback,
                         onSelectFavorites = openFavoritesCallback,
-                        onSelectDownloads = openDownloadsCallback,
                         onSelectLibrary = openLibraryCallback,
                         onOpenSettings = openSettingsCallback,
                         onOpenAccountSwitcher = onOpenAccountSwitcher,
@@ -1853,7 +1686,6 @@ private fun ShellNavigationRail(
     onSelectHome: () -> Unit,
     onSelectSearch: () -> Unit,
     onSelectFavorites: () -> Unit,
-    onSelectDownloads: () -> Unit = {},
     onSelectLibrary: (CachedLibraryView) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAccountSwitcher: () -> Unit = {},
@@ -1867,7 +1699,6 @@ private fun ShellNavigationRail(
             add(NavRailDestination(id = "home", label = strings.navHome, icon = Icons.Rounded.Home))
             add(NavRailDestination(id = "search", label = strings.navSearch, icon = Icons.Rounded.Search))
             add(NavRailDestination(id = "favorites", label = strings.navFavorites, icon = Icons.Rounded.Favorite))
-            add(NavRailDestination(id = "downloads", label = "离线下载", icon = Icons.Rounded.DownloadForOffline))
             libraries.forEach { lib ->
                 val icon = when (lib.collectionType.lowercase()) {
                     "movies" -> Icons.Rounded.Movie
@@ -1893,8 +1724,6 @@ private fun ShellNavigationRail(
                 onSelectSearch()
             } else if (destId == "favorites") {
                 onSelectFavorites()
-            } else if (destId == "downloads") {
-                onSelectDownloads()
             } else if (destId.startsWith("lib:")) {
                 val libId = destId.removePrefix("lib:")
                 libraries.firstOrNull { it.id == libId }?.let(onSelectLibrary)
@@ -1939,41 +1768,53 @@ private fun ShellNavigationRail(
         footer = {
             Column(
                 horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                AurefinExpressiveIconButton(
+                AurefinNavigationRailItem(
                     icon = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                    contentDescription = if (darkTheme) "切换到浅色模式" else "切换到深色模式",
+                    label = if (darkTheme) strings.appearanceLight else strings.appearanceDark,
+                    selected = false,
+                    expandProgress = expandProgress,
                     onClick = { onAppearanceModeChange(if (darkTheme) AppearanceMode.LIGHT else AppearanceMode.DARK) },
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 10.dp, bottom = 6.dp),
+                    itemHeight = 40.dp,
+                    iconSize = 20.dp,
+                    key = "footer_theme",
                 )
-                val settingsSelected = selectedId == "settings"
-                AurefinExpressiveIconButton(
+                AurefinNavigationRailItem(
                     icon = Icons.Rounded.Settings,
-                    contentDescription = if (hasUpdateAvailable) strings.navSettingsWithUpdate else strings.navSettings,
-                    selected = settingsSelected,
+                    label = if (hasUpdateAvailable) strings.navSettingsWithUpdate else strings.navSettings,
+                    selected = selectedId == "settings",
+                    expandProgress = expandProgress,
                     onClick = onOpenSettings,
-                    contentColor = if (hasUpdateAvailable) {
+                    itemHeight = 40.dp,
+                    iconSize = 20.dp,
+                    unselectedContentColor = if (hasUpdateAvailable) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    modifier = Modifier.padding(start = 10.dp, bottom = 6.dp),
+                    key = "footer_settings",
                 )
-                AurefinExpressiveIconButton(
+                AurefinNavigationRailItem(
                     icon = Icons.Rounded.AccountCircle,
-                    contentDescription = "切换账号 / 服务器",
+                    label = strings.navAccounts,
+                    selected = false,
+                    expandProgress = expandProgress,
                     onClick = onOpenAccountSwitcher,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 10.dp, bottom = 6.dp),
+                    itemHeight = 40.dp,
+                    iconSize = 20.dp,
+                    key = "footer_accounts",
                 )
-                AurefinExpressiveIconButton(
+                AurefinNavigationRailItem(
                     icon = Icons.AutoMirrored.Rounded.Logout,
-                    contentDescription = strings.signOut,
+                    label = strings.signOut,
+                    selected = false,
+                    expandProgress = expandProgress,
                     onClick = onSignOut,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 10.dp),
+                    itemHeight = 40.dp,
+                    iconSize = 20.dp,
+                    key = "footer_sign_out",
                 )
             }
         },

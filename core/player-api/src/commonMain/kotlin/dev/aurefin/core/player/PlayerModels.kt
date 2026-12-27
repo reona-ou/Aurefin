@@ -85,6 +85,72 @@ data class SubtitleStyle(
     }
 }
 
+/**
+ * Computed rectangle of the actual rendered video content inside an arbitrary container
+ * (covering letterbox on taller screens like 16:10/4:3/9:16 and pillarbox on wider screens
+ * like 20:9/21:9 phones or 4:3 content on 16:9 TVs).
+ */
+data class FittedVideoBounds(
+    val leftInset: Float,
+    val rightInset: Float,
+    val topInset: Float,
+    val bottomInset: Float,
+    val renderedWidth: Float,
+    val renderedHeight: Float,
+)
+
+fun computeFittedVideoBounds(
+    containerWidth: Float,
+    containerHeight: Float,
+    videoWidth: Int,
+    videoHeight: Int,
+    aspectMode: VideoAspectMode = VideoAspectMode.FIT,
+): FittedVideoBounds {
+    val safeW = containerWidth.coerceAtLeast(0f)
+    val safeH = containerHeight.coerceAtLeast(0f)
+    if (safeW <= 0f || safeH <= 0f ||
+        aspectMode == VideoAspectMode.STRETCH ||
+        aspectMode == VideoAspectMode.FILL ||
+        videoWidth <= 0 || videoHeight <= 0
+    ) {
+        return FittedVideoBounds(0f, 0f, 0f, 0f, safeW, safeH)
+    }
+    val targetAspect = when (aspectMode) {
+        VideoAspectMode.RATIO_16_9 -> 16f / 9f
+        VideoAspectMode.RATIO_4_3 -> 4f / 3f
+        VideoAspectMode.RATIO_21_9 -> 21f / 9f
+        else -> videoWidth.toFloat() / videoHeight.toFloat()
+    }
+    val containerAspect = safeW / safeH
+    return if (targetAspect > containerAspect) {
+        // Letterbox: top & bottom black bars
+        val renderedH = (safeW / targetAspect).coerceIn(0f, safeH)
+        val bar = ((safeH - renderedH) * 0.5f).coerceAtLeast(0f)
+        FittedVideoBounds(
+            leftInset = 0f,
+            rightInset = 0f,
+            topInset = bar,
+            bottomInset = bar,
+            renderedWidth = safeW,
+            renderedHeight = renderedH,
+        )
+    } else if (targetAspect < containerAspect) {
+        // Pillarbox: left & right black bars
+        val renderedW = (safeH * targetAspect).coerceIn(0f, safeW)
+        val bar = ((safeW - renderedW) * 0.5f).coerceAtLeast(0f)
+        FittedVideoBounds(
+            leftInset = bar,
+            rightInset = bar,
+            topInset = 0f,
+            bottomInset = 0f,
+            renderedWidth = renderedW,
+            renderedHeight = safeH,
+        )
+    } else {
+        FittedVideoBounds(0f, 0f, 0f, 0f, safeW, safeH)
+    }
+}
+
 enum class PlayerPlaybackStatus {
     IDLE,
     LOADING,
@@ -141,11 +207,17 @@ data class ExternalSubtitleSource(
     val isDefault: Boolean = false,
 )
 
+data class SubtitleFontAttachment(
+    val fileName: String,
+    val url: String,
+)
+
 data class MediaLoadOptions(
     val url: String,
     val startSeconds: Double = 0.0,
     val httpHeaders: Map<String, String> = emptyMap(),
     val externalSubtitles: List<ExternalSubtitleSource> = emptyList(),
+    val fontAttachments: List<SubtitleFontAttachment> = emptyList(),
     val preferredAudioTrackOrder: Int? = null,
     val preferredSubtitleTrackOrder: Int? = null,
     val disableSubtitles: Boolean = false,

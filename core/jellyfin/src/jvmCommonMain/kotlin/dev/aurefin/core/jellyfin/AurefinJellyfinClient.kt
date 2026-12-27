@@ -81,6 +81,13 @@ class AurefinJellyfinClient(
     private var activeAccessToken: String? = null
 
     @Volatile
+    private var preferMpegTsHls: Boolean = false
+
+    fun setPreferMpegTsHls(enabled: Boolean) {
+        preferMpegTsHls = enabled
+    }
+
+    @Volatile
     private var failoverHandler: (suspend (failedUrl: String) -> String?)? = null
 
     private val _activeServerUrl = MutableStateFlow("")
@@ -433,7 +440,7 @@ class AurefinJellyfinClient(
                     id = dto.id.toString(),
                     name = dto.name ?: "Library",
                     collectionType = dto.collectionType?.serialName ?: "unknown",
-                    imageTag = dto.imageTags?.get(ImageType.PRIMARY),
+                    imageTag = JellyfinImageFallbackResolver.resolvePosterTag(dto),
                 )
             }
             .toImmutableList()
@@ -797,7 +804,7 @@ class AurefinJellyfinClient(
                 id = dto.id.toString(),
                 name = dto.name ?: "Playlist",
                 itemCount = dto.childCount,
-                primaryImageTag = dto.imageTags?.get(ImageType.PRIMARY),
+                primaryImageTag = JellyfinImageFallbackResolver.resolvePosterTag(dto),
             )
         }.toImmutableList()
     }
@@ -875,7 +882,7 @@ class AurefinJellyfinClient(
                 name = dto.name ?: "Season ${dto.indexNumber ?: 1}",
                 seasonNumber = dto.indexNumber,
                 episodeCount = dto.childCount,
-                primaryImageTag = dto.imageTags?.get(ImageType.PRIMARY),
+                primaryImageTag = JellyfinImageFallbackResolver.resolvePosterTag(dto),
             )
         }.toImmutableList()
     }
@@ -890,7 +897,7 @@ class AurefinJellyfinClient(
             userId = userId,
             seasonId = seasonId?.let(UUID::fromString),
             fields = listOf(ItemFields.OVERVIEW, ItemFields.PRIMARY_IMAGE_ASPECT_RATIO),
-            enableImageTypes = listOf(ImageType.PRIMARY, ImageType.THUMB),
+            enableImageTypes = JellyfinSlimFields.LIST_IMAGE_TYPES,
         ).content
         response.items.map { dto ->
             JellyfinEpisodeSummary(
@@ -904,7 +911,7 @@ class AurefinJellyfinClient(
                 runtimeTicks = dto.runTimeTicks ?: 0L,
                 playbackPositionTicks = dto.userData?.playbackPositionTicks ?: 0L,
                 played = dto.userData?.played == true,
-                primaryImageTag = dto.imageTags?.get(ImageType.PRIMARY),
+                primaryImageTag = JellyfinImageFallbackResolver.resolveEpisodeImageTag(dto, fallbackSeriesId = seriesId),
             )
         }.toImmutableList()
     }
@@ -975,6 +982,7 @@ class AurefinJellyfinClient(
                 deviceProfile = AurefinDeviceProfileFactory.createForLibMpv(
                     capabilities = hwCaps,
                     qualityPreset = qualityPreset,
+                    preferMpegTsHls = preferMpegTsHls,
                 ),
                 enableDirectPlay = true,
                 enableDirectStream = true,
@@ -1067,6 +1075,33 @@ class AurefinJellyfinClient(
                 }
                 .toImmutableList()
 
+            val fontAttachments = chosen.mediaAttachments.orEmpty()
+                .filter { att ->
+                    val name = att.fileName.orEmpty().lowercase()
+                    val mime = att.mimeType.orEmpty().lowercase()
+                    val codec = att.codec.orEmpty().lowercase()
+                    name.endsWith(".ttf") || name.endsWith(".otf") || name.endsWith(".ttc") ||
+                        name.endsWith(".woff") || name.endsWith(".woff2") ||
+                        mime.contains("font") || mime.contains("truetype") || mime.contains("opentype") ||
+                        codec.contains("ttf") || codec.contains("otf")
+                }
+                .mapNotNull { att ->
+                    val fileName = att.fileName?.takeIf { it.isNotBlank() } ?: "font_${att.index}.ttf"
+                    val rawPath = att.deliveryUrl?.takeIf { it.isNotBlank() }
+                        ?: "/Videos/$itemId/$resolvedSourceId/Attachments/${att.index}"
+                    val url = JellyfinPlaybackUrlBuilder.resolveServerRelativeUrl(
+                        serverUrl = serverBase,
+                        relativeOrAbsoluteUrl = rawPath,
+                        accessToken = token,
+                    )
+                    if (url.isBlank()) null else JellyfinFontAttachment(
+                        fileName = fileName,
+                        mimeType = att.mimeType,
+                        deliveryUrl = url,
+                    )
+                }
+                .toImmutableList()
+
             val authHeader = token?.takeIf { it.isNotBlank() }?.let { t ->
                 """MediaBrowser Client="Aurefin", Device="Aurefin on $hostName", DeviceId="$activeDeviceId", Version="$clientVersion", Token="$t""""
             }
@@ -1091,6 +1126,7 @@ class AurefinJellyfinClient(
                 audioTracks = option.audioTracks,
                 subtitleTracks = option.subtitleTracks,
                 externalSubtitles = externalSubtitles,
+                fontAttachments = fontAttachments,
                 selectedAudioStreamIndex = audioStreamIndex ?: option.defaultAudioIndex,
                 selectedSubtitleStreamIndex = subtitleStreamIndex ?: option.defaultSubtitleIndex,
             transcodeReasons = transcodeReasons,
@@ -1243,14 +1279,9 @@ class AurefinJellyfinClient(
     }
 
     private fun BaseItemDto.toDetail(): JellyfinItemDetail {
-        val ownBackdrop = backdropImageTags?.firstOrNull()
-        val parentBackdrop = parentBackdropImageTags?.firstOrNull()
-        val resolvedBackdropTag = ownBackdrop ?: parentBackdrop
-        val resolvedBackdropItemId = when {
-            ownBackdrop != null -> id.toString()
-            parentBackdrop != null -> parentBackdropItemId?.toString() ?: seriesId?.toString()
-            else -> null
-        }
+        val resolvedBackdrop = JellyfinImageFallbackResolver.resolveBackdrop(this)
+        val resolvedBackdropTag = resolvedBackdrop.imageTag
+        val resolvedBackdropItemId = resolvedBackdrop.itemId
         val peopleList = people.orEmpty()
             .take(18)
             .map { p ->
@@ -1295,7 +1326,7 @@ class AurefinJellyfinClient(
             playbackPositionTicks = userData?.playbackPositionTicks ?: 0L,
             played = userData?.played == true,
             isFavorite = userData?.isFavorite == true,
-            primaryImageTag = imageTags?.get(ImageType.PRIMARY),
+            primaryImageTag = JellyfinImageFallbackResolver.resolvePosterTag(this),
             backdropImageTag = resolvedBackdropTag,
             backdropItemId = resolvedBackdropItemId,
             genres = genres.orEmpty().toImmutableList(),
@@ -1401,14 +1432,7 @@ class AurefinJellyfinClient(
         requireNotNull(activeUserId) { "Jellyfin userId is not initialized" }
 
     private fun BaseItemDto.toSummary(parentFallback: String?): JellyfinMediaSummary {
-        val ownBackdrop = backdropImageTags?.firstOrNull()
-        val parentBackdrop = parentBackdropImageTags?.firstOrNull()
-        val resolvedBackdropTag = ownBackdrop ?: parentBackdrop
-        val resolvedBackdropItemId = when {
-            ownBackdrop != null -> id.toString()
-            parentBackdrop != null -> parentBackdropItemId?.toString() ?: seriesId?.toString()
-            else -> null
-        }
+        val resolvedBackdrop = JellyfinImageFallbackResolver.resolveBackdrop(this)
         return JellyfinMediaSummary(
             id = id.toString(),
             parentId = parentFallback ?: parentId?.toString(),
@@ -1424,9 +1448,9 @@ class AurefinJellyfinClient(
             runtimeTicks = runTimeTicks ?: 0L,
             playbackPositionTicks = userData?.playbackPositionTicks ?: 0L,
             played = userData?.played == true,
-            primaryImageTag = imageTags?.get(ImageType.PRIMARY),
-            backdropImageTag = resolvedBackdropTag,
-            backdropItemId = resolvedBackdropItemId,
+            primaryImageTag = JellyfinImageFallbackResolver.resolvePosterTag(this),
+            backdropImageTag = resolvedBackdrop.imageTag,
+            backdropItemId = resolvedBackdrop.itemId,
             playlistItemId = playlistItemId?.toString(),
         )
     }

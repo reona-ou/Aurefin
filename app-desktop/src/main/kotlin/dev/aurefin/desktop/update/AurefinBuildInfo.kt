@@ -1,5 +1,6 @@
 package dev.aurefin.desktop.update
 
+import java.net.URI
 import java.util.Properties
 
 /**
@@ -24,11 +25,16 @@ object AurefinBuildInfo {
     val platformArch: String
         get() = detectPlatformArch()
 
+    const val DEFAULT_GITHUB_REPO: String = "reona-ou/Aurefin"
+
+    val defaultUpdateFeedUrl: String
+        get() = URI("https", "api.github.com", "/repos/$DEFAULT_GITHUB_REPO/releases/latest", null).toASCIIString()
+
     val updateFeedUrl: String
         get() = System.getProperty("aurefin.update.url")?.takeIf { it.isNotBlank() }
             ?: System.getenv("AUREFIN_UPDATE_URL")?.takeIf { it.isNotBlank() }
             ?: props.getProperty("update.feed.url")?.takeIf { it.isNotBlank() }
-            ?: ""
+            ?: defaultUpdateFeedUrl
 
     fun detectPlatformArch(
         osName: String = System.getProperty("os.name").orEmpty(),

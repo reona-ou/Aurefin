@@ -63,7 +63,9 @@ fun DetailPreviewScreen(
             AurefinBackdropImage(
                 serverUrl = serverUrl,
                 itemId = item.backdropItemId ?: item.id,
-                imageTag = item.backdropImageTag ?: item.primaryImageTag,
+                imageTag = item.backdropImageTag,
+                fallbackPrimaryItemId = item.id,
+                fallbackPrimaryTag = item.primaryImageTag,
                 targetWidth = 1280.dp,
                 contentDescription = item.name,
                 modifier = Modifier.fillMaxSize(),

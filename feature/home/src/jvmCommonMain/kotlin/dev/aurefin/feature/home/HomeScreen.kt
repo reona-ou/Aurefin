@@ -125,23 +125,37 @@ fun HomeScreen(
             items = state.latestItems.map { PosterImageRef(it.id, it.primaryImageTag) },
             targetWidthDp = 164f,
             density = homeImageDensity,
-            maxCount = 32,
-        )
-        prefetchBackdropImages(
-            context = platformContext,
-            serverUrl = state.serverUrl,
-            items = state.continueWatching.map { BackdropImageRef(it.backdropItemId ?: it.id, it.backdropImageTag ?: it.primaryImageTag) },
-            targetWidthDp = 300f,
-            density = homeImageDensity,
             maxCount = 16,
         )
         prefetchBackdropImages(
             context = platformContext,
             serverUrl = state.serverUrl,
-            items = state.nextUp.map { BackdropImageRef(it.backdropItemId ?: it.id, it.backdropImageTag ?: it.primaryImageTag) },
+            items = state.continueWatching.map {
+                BackdropImageRef(
+                    itemId = it.backdropItemId ?: it.id,
+                    imageTag = it.backdropImageTag,
+                    fallbackPrimaryItemId = it.id,
+                    fallbackPrimaryTag = it.primaryImageTag,
+                )
+            },
             targetWidthDp = 300f,
             density = homeImageDensity,
-            maxCount = 12,
+            maxCount = 8,
+        )
+        prefetchBackdropImages(
+            context = platformContext,
+            serverUrl = state.serverUrl,
+            items = state.nextUp.map {
+                BackdropImageRef(
+                    itemId = it.backdropItemId ?: it.id,
+                    imageTag = it.backdropImageTag,
+                    fallbackPrimaryItemId = it.id,
+                    fallbackPrimaryTag = it.primaryImageTag,
+                )
+            },
+            targetWidthDp = 300f,
+            density = homeImageDensity,
+            maxCount = 8,
         )
     }
 
@@ -271,7 +285,9 @@ fun HomeScreen(
                                     AurefinBackdropImage(
                                         serverUrl = state.serverUrl,
                                         itemId = item.backdropItemId ?: item.id,
-                                        imageTag = item.backdropImageTag ?: item.primaryImageTag,
+                                        imageTag = item.backdropImageTag,
+                                        fallbackPrimaryItemId = item.id,
+                                        fallbackPrimaryTag = item.primaryImageTag,
                                         targetWidth = 300.dp,
                                         contentDescription = item.name,
                                         modifier = Modifier.fillMaxSize(),
@@ -321,7 +337,9 @@ fun HomeScreen(
                                     AurefinBackdropImage(
                                         serverUrl = state.serverUrl,
                                         itemId = item.backdropItemId ?: item.id,
-                                        imageTag = item.backdropImageTag ?: item.primaryImageTag,
+                                        imageTag = item.backdropImageTag,
+                                        fallbackPrimaryItemId = item.id,
+                                        fallbackPrimaryTag = item.primaryImageTag,
                                         targetWidth = 300.dp,
                                         contentDescription = item.name,
                                         modifier = Modifier.fillMaxSize(),
@@ -497,7 +515,9 @@ private fun HomeHeroCarousel(
             AurefinBackdropImage(
                 serverUrl = serverUrl,
                 itemId = item.backdropItemId ?: item.id,
-                imageTag = item.backdropImageTag ?: item.primaryImageTag,
+                imageTag = item.backdropImageTag,
+                fallbackPrimaryItemId = item.id,
+                fallbackPrimaryTag = item.primaryImageTag,
                 targetWidth = 960.dp,
                 contentDescription = item.name,
                 crossfadeMillis = AurefinMotion.slowDurationMillis(240),

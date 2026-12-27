@@ -2,14 +2,13 @@ package dev.aurefin.core.database
 
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class ServerSessionMigrationTest {
 
@@ -33,6 +32,67 @@ class ServerSessionMigrationTest {
                         device_id TEXT NOT NULL,
                         is_active INTEGER NOT NULL DEFAULT 1,
                         updated_at INTEGER NOT NULL
+                    );
+                """.trimIndent(),
+                parameters = 0,
+            )
+            legacyDriver.execute(
+                identifier = null,
+                sql = """
+                    CREATE TABLE IF NOT EXISTS library_view (
+                        id TEXT NOT NULL,
+                        server_id TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        collection_type TEXT NOT NULL,
+                        image_tag TEXT,
+                        sort_order INTEGER NOT NULL,
+                        updated_at INTEGER NOT NULL,
+                        PRIMARY KEY (server_id, id)
+                    );
+                """.trimIndent(),
+                parameters = 0,
+            )
+            legacyDriver.execute(
+                identifier = null,
+                sql = """
+                    CREATE TABLE IF NOT EXISTS media_item (
+                        id TEXT NOT NULL,
+                        server_id TEXT NOT NULL,
+                        parent_id TEXT,
+                        item_type TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        series_name TEXT,
+                        series_id TEXT,
+                        season_number INTEGER,
+                        episode_number INTEGER,
+                        production_year INTEGER,
+                        community_rating REAL,
+                        official_rating TEXT,
+                        runtime_ticks INTEGER NOT NULL DEFAULT 0,
+                        playback_position_ticks INTEGER NOT NULL DEFAULT 0,
+                        played INTEGER NOT NULL DEFAULT 0,
+                        primary_image_tag TEXT,
+                        backdrop_image_tag TEXT,
+                        backdrop_item_id TEXT,
+                        video_resolution TEXT,
+                        video_range TEXT,
+                        audio_channels TEXT,
+                        updated_at INTEGER NOT NULL,
+                        PRIMARY KEY (server_id, id)
+                    );
+                """.trimIndent(),
+                parameters = 0,
+            )
+            legacyDriver.execute(
+                identifier = null,
+                sql = """
+                    CREATE TABLE IF NOT EXISTS home_section_item (
+                        server_id TEXT NOT NULL,
+                        section_key TEXT NOT NULL,
+                        item_id TEXT NOT NULL,
+                        position INTEGER NOT NULL,
+                        updated_at INTEGER NOT NULL,
+                        PRIMARY KEY (server_id, section_key, item_id)
                     );
                 """.trimIndent(),
                 parameters = 0,
@@ -66,8 +126,6 @@ class ServerSessionMigrationTest {
                 assertEquals(1, initial.size)
                 assertEquals("user-a", initial[0].userId)
                 assertEquals("alice", initial[0].username)
-                assertFalse(initial[0].hasPinLock)
-                assertEquals(0, initial[0].pinLockTimeoutMinutes)
 
                 // Add a second user under the SAME server_id -> composite PK keeps both.
                 store.saveActiveSession(
@@ -87,13 +145,23 @@ class ServerSessionMigrationTest {
                 assertEquals(2, both.size)
                 assertEquals("user-b", store.getActiveSession()?.userId)
 
-                // Set PIN lock on bob, switch back to alice, remove bob.
-                val hashed = SessionPinHasher.hash("2580")
-                store.updateSessionPin("srv-1", "user-b", hashed, timeoutMinutes = 15)
-                val bob = store.getAllSessions().first { it.userId == "user-b" }
-                assertTrue(bob.hasPinLock)
-                assertTrue(SessionPinHasher.verify("2580", bob.pinHash))
-                assertEquals(15, bob.pinLockTimeoutMinutes)
+                // Verify per-server content cache clears cleanly on user switch.
+                store.syncLibraries(
+                    serverId = "srv-1",
+                    libraries = listOf(
+                        CachedLibraryView(
+                            id = "lib-1",
+                            serverId = "srv-1",
+                            name = "Movies",
+                            collectionType = "movies",
+                            imageTag = null,
+                            sortOrder = 0,
+                        ),
+                    ),
+                )
+                assertEquals(1, store.observeLibraries("srv-1").first().size)
+                store.clearServerContentCache("srv-1")
+                assertEquals(0, store.observeLibraries("srv-1").first().size)
 
                 val switched = store.switchActiveSession("srv-1", "user-a")
                 assertNotNull(switched)

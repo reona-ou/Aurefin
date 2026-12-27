@@ -63,7 +63,9 @@ class AurefinUpdateCheckerTest {
     }
 
     @Test
-    fun `parses GitHub Releases API response and selects matching architecture MSI`() {
+    fun `parses GitHub Releases API response with native asset digest and selects matching architecture MSI`() {
+        val x64Sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val arm64Sha = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
         val ghJson = """
             {
               "tag_name": "v0.3.1",
@@ -72,15 +74,18 @@ class AurefinUpdateCheckerTest {
               "assets": [
                 {
                   "name": "Aurefin-0.3.1-win-x64-portable.zip",
-                  "browser_download_url": "https://github.com/example/aurefin/releases/download/v0.3.1/Aurefin-0.3.1-win-x64-portable.zip"
+                  "browser_download_url": "https://github.com/example/aurefin/releases/download/v0.3.1/Aurefin-0.3.1-win-x64-portable.zip",
+                  "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                 },
                 {
                   "name": "Aurefin-0.3.1-win-x64.msi",
-                  "browser_download_url": "https://github.com/example/aurefin/releases/download/v0.3.1/Aurefin-0.3.1-win-x64.msi"
+                  "browser_download_url": "https://github.com/example/aurefin/releases/download/v0.3.1/Aurefin-0.3.1-win-x64.msi",
+                  "digest": "sha256:${x64Sha.uppercase()}"
                 },
                 {
                   "name": "Aurefin-0.3.1-win-arm64.msi",
-                  "browser_download_url": "https://github.com/example/aurefin/releases/download/v0.3.1/Aurefin-0.3.1-win-arm64.msi"
+                  "browser_download_url": "https://github.com/example/aurefin/releases/download/v0.3.1/Aurefin-0.3.1-win-arm64.msi",
+                  "digest": "sha256:$arm64Sha"
                 }
               ]
             }
@@ -91,10 +96,93 @@ class AurefinUpdateCheckerTest {
         assertNotNull(x64)
         assertEquals("0.3.1", x64.version)
         assertEquals("Aurefin-0.3.1-win-x64.msi", x64.matchingAsset?.fileName)
+        assertEquals(x64Sha, x64.matchingAsset?.sha256)
 
         val arm64 = checker.parseReleasePayload(ghJson, "win-arm64")
         assertNotNull(arm64)
         assertEquals("Aurefin-0.3.1-win-arm64.msi", arm64.matchingAsset?.fileName)
+        assertEquals(arm64Sha, arm64.matchingAsset?.sha256)
+    }
+
+    @Test
+    fun `ignores invalid or non-sha256 GitHub asset digests`() {
+        val ghJson = """
+            {
+              "tag_name": "v0.3.1",
+              "assets": [
+                {
+                  "name": "Aurefin-0.3.1-win-x64.msi",
+                  "browser_download_url": "https://github.com/example/aurefin/releases/download/v0.3.1/Aurefin-0.3.1-win-x64.msi",
+                  "digest": "sha1:deadbeef"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val checker = AurefinUpdateChecker()
+        val x64 = checker.parseReleasePayload(ghJson, "win-x64")
+        assertNotNull(x64)
+        assertNull(x64.matchingAsset?.sha256)
+    }
+
+    @Test
+    fun `caches ETag and reuses cached GitHub release payload on HTTP 304 Not Modified`() = runBlocking {
+        val expectedSha = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        val ghJson = """
+            {
+              "tag_name": "v0.3.1",
+              "html_url": "https://github.com/example/aurefin/releases/tag/v0.3.1",
+              "body": "Local release via GitHub Releases API",
+              "assets": [
+                {
+                  "name": "Aurefin-0.3.1-win-x64.msi",
+                  "browser_download_url": "https://github.com/example/aurefin/releases/download/v0.3.1/Aurefin-0.3.1-win-x64.msi",
+                  "digest": "sha256:$expectedSha"
+                }
+              ]
+            }
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val expectedEtag = "\"aurefin-v0.3.1\""
+        var requestCount = 0
+        var secondIfNoneMatch: String? = null
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/releases/latest") { exchange ->
+            requestCount += 1
+            if (requestCount == 1) {
+                exchange.responseHeaders.add("ETag", expectedEtag)
+                exchange.sendResponseHeaders(200, ghJson.size.toLong())
+                exchange.responseBody.use { it.write(ghJson) }
+            } else {
+                secondIfNoneMatch = exchange.requestHeaders.getFirst("If-None-Match")
+                exchange.responseHeaders.add("ETag", expectedEtag)
+                exchange.sendResponseHeaders(304, -1)
+                exchange.close()
+            }
+        }
+        server.start()
+
+        try {
+            val feedUrl = "http://127.0.0.1:${server.address.port}/releases/latest"
+            val checker = AurefinUpdateChecker(
+                currentVersionProvider = { "0.1.0" },
+                platformArchProvider = { "win-x64" },
+                feedUrlProvider = { feedUrl },
+            )
+
+            val first = checker.checkForUpdates()
+            assertTrue(first is dev.aurefin.feature.settings.UpdateCheckResult.UpdateAvailable)
+            assertEquals("0.3.1", first.release.version)
+            assertEquals(expectedSha, first.release.matchingAsset?.sha256)
+
+            val second = checker.checkForUpdates()
+            assertEquals(expectedEtag, secondIfNoneMatch)
+            assertTrue(second is dev.aurefin.feature.settings.UpdateCheckResult.UpdateAvailable)
+            assertEquals("0.3.1", second.release.version)
+            assertEquals(expectedSha, second.release.matchingAsset?.sha256)
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test

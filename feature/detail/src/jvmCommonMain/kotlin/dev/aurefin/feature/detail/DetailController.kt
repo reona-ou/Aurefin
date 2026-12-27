@@ -30,7 +30,9 @@ class DetailController(
     private val scope: CoroutineScope,
     private val prefetchCache: DetailPrefetchCache? = null,
 ) {
-    private val initialTag = seedItem.primaryImageTag ?: seedItem.backdropImageTag
+    private val initialTag = seedItem.primaryImageTag ?: seedItem.backdropImageTag?.let { raw ->
+        if (raw.contains(':')) raw else JellyfinImageUrlBuilder.encodeImageRef("Backdrop", raw)
+    }
     private val initialTargetId = if (seedItem.primaryImageTag != null) seedItem.id else (seedItem.backdropItemId ?: seedItem.id)
     private val initialBundle = prefetchCache?.peekFreshBundle(seedItem.id)
     private val initialPrefetchedDetail = initialBundle?.detail

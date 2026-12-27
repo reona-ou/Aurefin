@@ -18,6 +18,8 @@ class PlayerTouchGestureEngineTest {
         var position = 120.0
         var duration = 600.0
         var volume = 80
+        var brightness = 50
+        var brightnessSupported = false
         var speed = 1.0
         var singleTapCount = 0
         var desktopSingleClickCount = 0
@@ -34,6 +36,8 @@ class PlayerTouchGestureEngineTest {
         override fun currentDurationSeconds(): Double = duration
         override fun currentVolumePercent(): Int = volume
         override fun currentSpeed(): Double = speed
+        override fun supportsBrightnessGesture(): Boolean = brightnessSupported
+        override fun currentBrightnessPercent(): Int = brightness
 
         override fun onLockedScreenTap() { lockedTapCount++ }
         override fun onSingleTap() { singleTapCount++ }
@@ -45,6 +49,7 @@ class PlayerTouchGestureEngineTest {
         }
         override fun onCommitSeek(targetSeconds: Double) { lastCommittedSeek = targetSeconds }
         override fun onGestureVolumeChange(percent: Int) { volume = percent }
+        override fun onGestureBrightnessChange(percent: Int) { brightness = percent }
         override fun onTempSpeedStart(boostSpeed: Double) { speed = boostSpeed }
         override fun onTempSpeedEnd(restoreSpeed: Double) { speed = restoreSpeed }
         override fun onHudUpdate(hud: PlayerGestureHud?) { lastHud = hud }
@@ -126,6 +131,33 @@ class PlayerTouchGestureEngineTest {
         engine.onPointerUp(500f, 300f, 1000f, 600f, nowMs = 3400L)
         assertEquals(1.25, actions.speed)
         assertNull(actions.lastHud)
+    }
+
+    @Test
+    fun tabletModeSplitsLeftBrightnessAndRightVolumeWhenSupported() = runTest {
+        val actions = FakeActions().apply {
+            tabletMode = true
+            brightnessSupported = true
+            brightness = 40
+            volume = 60
+        }
+        val engine = PlayerTouchGestureEngine(scope = this, actions = actions)
+
+        // Left-side vertical swipe upward increases brightness without changing volume
+        engine.onPointerDown(200f, 400f, 1000f, 600f, nowMs = 100L)
+        engine.onPointerMove(200f, 205f, 1000f, 600f, nowMs = 200L)
+        assertEquals(90, actions.brightness)
+        assertEquals(60, actions.volume)
+        assertIs<PlayerGestureHud.Brightness>(actions.lastHud)
+        engine.onPointerUp(200f, 205f, 1000f, 600f, nowMs = 240L)
+
+        // Right-side vertical swipe upward increases volume without changing brightness
+        engine.onPointerDown(800f, 400f, 1000f, 600f, nowMs = 1000L)
+        engine.onPointerMove(800f, 205f, 1000f, 600f, nowMs = 1100L)
+        assertEquals(110, actions.volume)
+        assertEquals(90, actions.brightness)
+        assertIs<PlayerGestureHud.Volume>(actions.lastHud)
+        engine.onPointerUp(800f, 205f, 1000f, 600f, nowMs = 1140L)
     }
 
     @Test

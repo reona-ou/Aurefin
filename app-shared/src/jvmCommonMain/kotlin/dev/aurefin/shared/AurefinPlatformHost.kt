@@ -43,10 +43,6 @@ interface AurefinPlatformHost {
     val updateFeedUrl: String
         get() = ""
 
-    /** Platform-specific directory path for offline media downloads; null uses `~/.aurefin/downloads`. */
-    val offlineDownloadsDirPath: String?
-        get() = null
-
     /** Requests the platform on-screen keyboard (no-op on platforms without one). */
     fun requestTouchKeyboard() {}
 

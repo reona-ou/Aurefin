@@ -42,6 +42,8 @@ import dev.aurefin.core.designsystem.AurefinExpressiveChip
 import dev.aurefin.core.designsystem.AurefinExpressiveIconButton
 import dev.aurefin.core.designsystem.AurefinFloatingToolbar
 import dev.aurefin.core.designsystem.AurefinMorphingLoadingIndicator
+import dev.aurefin.core.designsystem.AurefinMotion
+import dev.aurefin.core.designsystem.AurefinMotionRuntime
 import dev.aurefin.core.designsystem.AurefinPosterCard
 import dev.aurefin.core.designsystem.AurefinVerticalScrollbar
 import dev.aurefin.core.designsystem.Text
@@ -95,6 +97,14 @@ fun FavoritesScreen(
             maxCount = 36,
         )
     }
+
+    val motionRevision = AurefinMotionRuntime.revision
+    val reduceMotion = AurefinMotionRuntime.reduceMotion
+    val placementSpec = remember(motionRevision, reduceMotion) {
+        if (reduceMotion) null else AurefinMotion.spatialPlacementSpring()
+    }
+    val fadeInSpec = remember(motionRevision) { AurefinMotion.slowedTween<Float>(200) }
+    val fadeOutSpec = remember(motionRevision) { AurefinMotion.slowedTween<Float>(140) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -256,6 +266,11 @@ fun FavoritesScreen(
                                     played = item.played,
                                     onClick = onCardClick,
                                     onHoverIntent = onCardHoverIntent,
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = fadeInSpec,
+                                        placementSpec = placementSpec,
+                                        fadeOutSpec = fadeOutSpec,
+                                    ),
                                 ) {
                                     AurefinPosterImage(
                                         serverUrl = state.serverUrl,

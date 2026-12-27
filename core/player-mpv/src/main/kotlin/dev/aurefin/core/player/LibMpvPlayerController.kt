@@ -186,7 +186,13 @@ class LibMpvPlayerController(
             disableSubtitlesOnLoad = options.disableSubtitles
 
             if (options.httpHeaders.isNotEmpty()) {
-                val formattedHeaders = options.httpHeaders.entries.joinToString(",") { (k, v) -> "$k: $v" }
+                // Use libmpv's %<byteLen>%<entry> string-list syntax so commas inside Jellyfin's
+                // Authorization header do not split the header into malformed entries.
+                val formattedHeaders = options.httpHeaders.entries.joinToString(",") { (k, v) ->
+                    val entry = "$k: $v"
+                    val byteLen = entry.toByteArray(Charsets.UTF_8).size
+                    "%$byteLen%$entry"
+                }
                 mpv.mpv_set_property_string(handle, "http-header-fields", formattedHeaders)
             } else {
                 mpv.mpv_set_property_string(handle, "http-header-fields", "")

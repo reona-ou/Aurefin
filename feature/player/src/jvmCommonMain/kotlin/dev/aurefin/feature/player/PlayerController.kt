@@ -10,8 +10,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.database.CachedSession
-import dev.aurefin.core.database.OfflineDownloadRecord
-import dev.aurefin.core.database.OfflineDownloadStatus
 import dev.aurefin.core.database.PlayerPreferences
 import dev.aurefin.core.image.TrickplayTileCache
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
@@ -24,6 +22,7 @@ import dev.aurefin.core.player.AurefinPlayerController
 import dev.aurefin.core.player.ExternalSubtitleSource
 import dev.aurefin.core.player.HardwareDecodeMode
 import dev.aurefin.core.player.MediaLoadOptions
+import dev.aurefin.core.player.SubtitleFontAttachment
 import dev.aurefin.core.player.PlayerEngineState
 import dev.aurefin.core.player.NoOpSystemMediaControls
 import dev.aurefin.core.player.PlayerEvent
@@ -606,43 +605,6 @@ class PlayerSessionController(
         generation: Long = loadGeneration.get(),
     ) {
         val effectiveStartTicks = overrideStartTicks ?: launch.startPositionTicks
-        val offlineRecord = runCatching {
-            localStore.getOfflineDownload(session.serverId, session.userId, launch.itemId)
-        }.getOrNull()
-        val offlinePath = resolveOfflineMediaPath(offlineRecord)
-        if (offlinePath != null) {
-            val offlinePlan = JellyfinPlaybackPlan(
-                itemId = launch.itemId,
-                playSessionId = "offline-${launch.itemId}",
-                mediaSourceId = launch.itemId,
-                streamUrl = offlinePath,
-                authHeader = null,
-                playMethod = JellyfinPlayMethod.DIRECT_PLAY,
-                container = null,
-                videoResolution = null,
-                videoRange = null,
-                videoCodec = null,
-                runtimeTicks = 0L,
-                qualityPreset = preset,
-            )
-            _uiState.update {
-                it.copy(
-                    isLoadingPlan = false,
-                    plan = offlinePlan,
-                    errorMessage = null,
-                )
-            }
-            val startSeconds = (effectiveStartTicks / 10_000_000.0).coerceAtLeast(0.0)
-            mpvController.loadMedia(
-                MediaLoadOptions(
-                    url = offlinePath,
-                    startSeconds = startSeconds,
-                ),
-            )
-            showToast("正在播放本地离线文件")
-            scheduleOsdAutoHide()
-            return
-        }
         val result = jellyfinClient.resolvePlaybackPlan(
             itemId = launch.itemId,
             mediaSourceId = launch.mediaSourceId,
@@ -688,12 +650,21 @@ class PlayerSessionController(
             }
             val disableSubs = launch.subtitleStreamIndex == null && plan.selectedSubtitleStreamIndex == null
             val isDirectPlay = plan.playMethod == JellyfinPlayMethod.DIRECT_PLAY
+            val needsExternalFonts = !isDirectPlay && externalSubs.any {
+                it.url.contains(".ass", ignoreCase = true) || it.url.contains(".ssa", ignoreCase = true)
+            }
+            val fontAttachments = if (needsExternalFonts) {
+                plan.fontAttachments.map { f -> SubtitleFontAttachment(fileName = f.fileName, url = f.deliveryUrl) }
+            } else {
+                emptyList()
+            }
             mpvController.loadMedia(
                 MediaLoadOptions(
                     url = plan.streamUrl,
                     startSeconds = startSeconds,
                     httpHeaders = headers,
                     externalSubtitles = externalSubs,
+                    fontAttachments = fontAttachments,
                     preferredAudioTrackOrder = if (isDirectPlay) {
                         plan.audioOrderForStreamIndex(plan.selectedAudioStreamIndex)
                     } else {
@@ -1567,14 +1538,4 @@ fun resolvePlayerBackAction(
     isOsdVisible -> PlayerBackAction.HIDE_OSD
     isFullscreen -> PlayerBackAction.EXIT_FULLSCREEN
     else -> PlayerBackAction.EXIT_PLAYER
-}
-
-/**
- * Returns the local media file path when [record] is a completed offline download whose file
- * still exists on disk; otherwise returns `null` so playback falls back to network streaming.
- */
-fun resolveOfflineMediaPath(record: OfflineDownloadRecord?): String? {
-    if (record == null || record.status != OfflineDownloadStatus.COMPLETED) return null
-    val path = record.localMediaPath?.takeIf { it.isNotBlank() } ?: return null
-    return path.takeIf { java.io.File(it).exists() }
 }

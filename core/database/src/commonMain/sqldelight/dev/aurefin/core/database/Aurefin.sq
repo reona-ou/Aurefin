@@ -8,8 +8,6 @@ CREATE TABLE IF NOT EXISTS server_session (
     device_id TEXT NOT NULL,
     is_active INTEGER NOT NULL DEFAULT 1,
     updated_at INTEGER NOT NULL,
-    pin_hash TEXT,
-    pin_lock_timeout_minutes INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (server_id, user_id)
 );
 
@@ -91,47 +89,6 @@ CREATE TABLE IF NOT EXISTS app_preference (
     updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS offline_downloads (
-    server_id TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    item_id TEXT NOT NULL,
-    series_id TEXT,
-    season_id TEXT,
-    title TEXT NOT NULL,
-    subtitle TEXT,
-    status TEXT NOT NULL,
-    progress REAL NOT NULL DEFAULT 0.0,
-    file_size_bytes INTEGER NOT NULL DEFAULT 0,
-    downloaded_bytes INTEGER NOT NULL DEFAULT 0,
-    local_media_path TEXT,
-    local_subtitle_paths_json TEXT NOT NULL DEFAULT '[]',
-    media_source_json TEXT,
-    chapters_json TEXT,
-    segments_json TEXT,
-    error_message TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (server_id, user_id, item_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_offline_downloads_user_updated
-    ON offline_downloads(server_id, user_id, updated_at DESC);
-
-CREATE TABLE IF NOT EXISTS pending_playback_sync (
-    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-    server_id TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    item_id TEXT NOT NULL,
-    action_type TEXT NOT NULL,
-    position_ticks INTEGER NOT NULL DEFAULT 0,
-    played INTEGER,
-    is_favorite INTEGER,
-    recorded_at INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_pending_sync_user_time
-    ON pending_playback_sync(server_id, user_id, recorded_at ASC, id ASC);
-
 -- Server Session Queries
 selectActiveSession:
 SELECT * FROM server_session
@@ -149,17 +106,12 @@ UPDATE server_session SET is_active = 0;
 upsertSession:
 INSERT OR REPLACE INTO server_session (
     server_id, server_name, server_url, user_id, username, access_token, device_id,
-    is_active, updated_at, pin_hash, pin_lock_timeout_minutes
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    is_active, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 activateSessionByKey:
 UPDATE server_session
 SET is_active = 1, updated_at = ?
-WHERE server_id = ? AND user_id = ?;
-
-updateSessionPinByKey:
-UPDATE server_session
-SET pin_hash = ?, pin_lock_timeout_minutes = ?, updated_at = ?
 WHERE server_id = ? AND user_id = ?;
 
 deleteSessionByKey:
@@ -293,6 +245,9 @@ deleteMediaItemsByParentAndIds:
 DELETE FROM media_item
 WHERE server_id = ? AND parent_id = ? AND id IN ?;
 
+deleteAllMediaItemsForServer:
+DELETE FROM media_item WHERE server_id = ?;
+
 updateMediaItemPlayed:
 UPDATE media_item
 SET played = ?, playback_position_ticks = CASE WHEN ? = 1 THEN 0 ELSE playback_position_ticks END, updated_at = ?
@@ -331,6 +286,9 @@ clearHomeSection:
 DELETE FROM home_section_item
 WHERE server_id = ? AND section_key = ?;
 
+deleteAllHomeSectionsForServer:
+DELETE FROM home_section_item WHERE server_id = ?;
+
 -- Color Cache Queries
 selectSeedColor:
 SELECT seed_argb FROM color_cache
@@ -367,54 +325,3 @@ INSERT OR REPLACE INTO app_preference (
     pref_key, pref_value, updated_at
 ) VALUES (?, ?, ?);
 
--- Offline Downloads Queries
-selectOfflineDownloadsByUser:
-SELECT * FROM offline_downloads
-WHERE server_id = ? AND user_id = ?
-ORDER BY updated_at DESC;
-
-selectOfflineDownloadByKey:
-SELECT * FROM offline_downloads
-WHERE server_id = ? AND user_id = ? AND item_id = ?;
-
-upsertOfflineDownload:
-INSERT OR REPLACE INTO offline_downloads (
-    server_id, user_id, item_id, series_id, season_id, title, subtitle,
-    status, progress, file_size_bytes, downloaded_bytes,
-    local_media_path, local_subtitle_paths_json, media_source_json,
-    chapters_json, segments_json, error_message, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-
-updateOfflineDownloadProgress:
-UPDATE offline_downloads
-SET status = ?, progress = ?, downloaded_bytes = ?, file_size_bytes = ?,
-    local_media_path = COALESCE(?, local_media_path),
-    error_message = ?, updated_at = ?
-WHERE server_id = ? AND user_id = ? AND item_id = ?;
-
-deleteOfflineDownloadByKey:
-DELETE FROM offline_downloads
-WHERE server_id = ? AND user_id = ? AND item_id = ?;
-
-sumOfflineStorageByUser:
-SELECT COALESCE(SUM(file_size_bytes), 0) FROM offline_downloads
-WHERE server_id = ? AND user_id = ?;
-
--- Pending Playback Sync Queries
-insertPendingSync:
-INSERT INTO pending_playback_sync (
-    server_id, user_id, item_id, action_type, position_ticks, played, is_favorite, recorded_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
-
-selectPendingSyncsByUser:
-SELECT * FROM pending_playback_sync
-WHERE server_id = ? AND user_id = ?
-ORDER BY recorded_at ASC, id ASC;
-
-countPendingSyncsByUser:
-SELECT COUNT(*) FROM pending_playback_sync
-WHERE server_id = ? AND user_id = ?;
-
-deletePendingSyncById:
-DELETE FROM pending_playback_sync
-WHERE id = ?;

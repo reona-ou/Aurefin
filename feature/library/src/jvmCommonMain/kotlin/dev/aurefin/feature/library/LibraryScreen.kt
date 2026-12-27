@@ -112,7 +112,7 @@ fun LibraryScreen(
             items = state.items.map { PosterImageRef(it.id, it.primaryImageTag) },
             targetWidthDp = 176f,
             density = imageDensity,
-            maxCount = 60,
+            maxCount = 24,
         )
     }
 
@@ -122,7 +122,10 @@ fun LibraryScreen(
     // skip placement animation and snap cards straight to their new positions.
     val motionRevision = AurefinMotionRuntime.revision
     val isTouch = LocalInputMode.current.isTouchLike
-    val placementSpec = remember(motionRevision) { AurefinMotion.spatialPlacementSpring() }
+    val reduceMotion = AurefinMotionRuntime.reduceMotion
+    val placementSpec = remember(motionRevision, reduceMotion) {
+        if (reduceMotion) null else AurefinMotion.spatialPlacementSpring()
+    }
     val fadeInSpec = remember(motionRevision) { AurefinMotion.slowedTween<Float>(200) }
     val fadeOutSpec = remember(motionRevision) { AurefinMotion.slowedTween<Float>(140) }
     BoxWithConstraints(
@@ -386,15 +389,17 @@ fun LibraryScreen(
                     ) { item ->
                         val yearText = remember(item.productionYear) { item.productionYear?.toString() }
                         val ratingText = remember(item.communityRating) {
-                            item.communityRating?.let { "%.1f".format(it) }
+                            item.communityRating?.let { String.format(java.util.Locale.US, "%.1f", it) }
                         }
                         val onCardClick = remember(item, onOpenItem) { { onOpenItem(item) } }
                         val onCardHoverIntent = remember(item, onPrefetchItem) {
-                            onPrefetchItem?.let { prefetch -> { prefetch(item) } }
+                            if (isTouch) null else onPrefetchItem?.let { prefetch -> { prefetch(item) } }
                         }
-                        val itemScrollInProgress by remember(gridState) {
-                            derivedStateOf { gridState.isScrollInProgress }
-                        }
+                        val cardModifier = Modifier.animateItem(
+                            fadeInSpec = fadeInSpec,
+                            placementSpec = placementSpec,
+                            fadeOutSpec = fadeOutSpec,
+                        )
                         AurefinPosterCard(
                             title = item.name,
                             subtitle = yearText,
@@ -403,11 +408,7 @@ fun LibraryScreen(
                             badge = ratingText,
                             onClick = onCardClick,
                             onHoverIntent = onCardHoverIntent,
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = fadeInSpec,
-                                placementSpec = if (itemScrollInProgress) null else placementSpec,
-                                fadeOutSpec = fadeOutSpec,
-                            ),
+                            modifier = cardModifier,
                         ) {
                             AurefinPosterImage(
                                 serverUrl = state.serverUrl,

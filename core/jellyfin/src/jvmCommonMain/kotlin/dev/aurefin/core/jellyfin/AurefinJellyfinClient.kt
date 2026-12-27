@@ -17,6 +17,7 @@ import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.authenticationApi
 import org.jellyfin.sdk.api.client.extensions.filterApi
+import org.jellyfin.sdk.api.client.extensions.itemUpdateApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.playlistApi
 import org.jellyfin.sdk.api.client.extensions.mediaInfoApi
@@ -24,6 +25,7 @@ import org.jellyfin.sdk.api.client.extensions.personApi
 import org.jellyfin.sdk.api.client.extensions.sessionApi
 import org.jellyfin.sdk.api.client.extensions.showApi
 import org.jellyfin.sdk.api.client.extensions.systemApi
+import org.jellyfin.sdk.api.client.extensions.userApi
 import org.jellyfin.sdk.api.client.extensions.userDataApi
 import org.jellyfin.sdk.api.client.extensions.userViewApi
 import org.jellyfin.sdk.api.operations.MediaSegmentApi
@@ -290,9 +292,14 @@ class AurefinJellyfinClient(
         }
     }
 
+    private val adminGateCache = JellyfinAdminGateCache()
+
     fun restoreSession(session: JellyfinAuthSession) {
         val deviceInfo = DeviceInfo(id = session.deviceId, name = "Aurefin on $hostName")
         val normalized = session.serverUrl.trimEnd('/')
+        if (activeUserId?.toString() != session.userId || _activeServerUrl.value != normalized) {
+            adminGateCache.clear()
+        }
         activeDeviceId = session.deviceId
         activeUserId = UUID.fromString(session.userId)
         activeAccessToken = session.accessToken
@@ -305,10 +312,69 @@ class AurefinJellyfinClient(
     }
 
     fun clearSession() {
+        adminGateCache.clear()
         activeApi = null
         activeUserId = null
         activeAccessToken = null
         _activeServerUrl.value = ""
+    }
+
+    /**
+     * Checks `user.policy.isAdministrator` and caches the result per `(serverUrl, userId)` session.
+     */
+    suspend fun fetchCurrentUserIsAdministrator(): Result<Boolean> = executeWithFailover { api ->
+        val serverKey = api.baseUrl?.trimEnd('/').orEmpty()
+        val userKey = activeUserId?.toString().orEmpty()
+        adminGateCache.get(serverKey, userKey)?.let { return@executeWithFailover it }
+
+        val user = api.userApi.getCurrentUser().content
+        val isAdmin = user.policy?.isAdministrator == true
+        adminGateCache.put(serverKey, userKey, isAdmin)
+        isAdmin
+    }
+
+    suspend fun refreshItemMetadata(
+        itemId: String,
+        mode: JellyfinMetadataRefreshMode,
+    ): Result<Unit> = executeWithFailover { api ->
+        api.libraryApi.refreshItem(
+            itemId = UUID.fromString(itemId),
+            metadataRefreshMode = mode.sdkMode,
+            imageRefreshMode = if (mode.replaceAllImages) {
+                org.jellyfin.sdk.model.api.MetadataRefreshMode.FULL_REFRESH
+            } else {
+                org.jellyfin.sdk.model.api.MetadataRefreshMode.DEFAULT
+            },
+            replaceAllMetadata = mode.replaceAllMetadata,
+            replaceAllImages = mode.replaceAllImages,
+        )
+        Unit
+    }
+
+    suspend fun triggerLibraryScan(): Result<Unit> = executeWithFailover { api ->
+        api.libraryApi.refreshLibrary()
+        Unit
+    }
+
+    /**
+     * Safe partial metadata update: ALWAYS fetches the full [org.jellyfin.sdk.model.api.BaseItemDto]
+     * first and applies only non-null fields from [patch] via `copy(...)` before calling `updateItem`.
+     */
+    suspend fun updateItemMetadata(
+        itemId: String,
+        patch: JellyfinMetadataPatch,
+    ): Result<Unit> = executeWithFailover { api ->
+        val uuid = UUID.fromString(itemId)
+        val userId = requireUserId()
+        val existing = api.libraryApi.getItem(itemId = uuid, userId = userId).content
+        val merged = patch.applyTo(existing)
+        api.itemUpdateApi.updateItem(itemId = uuid, data = merged)
+        Unit
+    }
+
+    suspend fun deleteItem(itemId: String): Result<Unit> = executeWithFailover { api ->
+        api.libraryApi.deleteItem(itemId = UUID.fromString(itemId))
+        Unit
     }
 
     private suspend fun <T> executeWithFailover(

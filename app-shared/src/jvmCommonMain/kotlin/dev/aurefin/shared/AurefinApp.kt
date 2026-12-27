@@ -619,6 +619,10 @@ private fun AuthenticatedShell(
     var settingsVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
     var favoritesVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
     var searchVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
+    var isAdministrator by remember(session.serverId, session.userId) { mutableStateOf(false) }
+    LaunchedEffect(session.serverId, session.userId) {
+        isAdministrator = container.jellyfinClient.fetchCurrentUserIsAdministrator().getOrDefault(false)
+    }
     val globalSearchFocusRequester = remember { FocusRequester() }
     var searchFocusRequestToken by remember(session.serverId) { mutableIntStateOf(0) }
     var warmLibraryIds by remember(session.serverId) { mutableStateOf<List<String>>(emptyList()) }
@@ -1352,6 +1356,10 @@ private fun AuthenticatedShell(
                                     onCheckNow = triggerUpdateCheck,
                                     onExitForUpdate = onExitApplication,
                                     serverAddressManager = container.serverAddressManager,
+                                    isAdministrator = isAdministrator,
+                                    onTriggerLibraryScan = {
+                                        container.jellyfinClient.triggerLibraryScan()
+                                    },
                                     onSignOut = onSignOut,
                                 )
                             }
@@ -1507,6 +1515,16 @@ private fun AuthenticatedShell(
                                             onOpenSimilar = openSimilarCallback,
                                             onOpenPerson = openPersonCallback,
                                             onPrefetchItem = prefetchItemCallback,
+                                            isAdministrator = isAdministrator,
+                                            onRefreshMetadata = { id, mode ->
+                                                container.jellyfinClient.refreshItemMetadata(id, mode)
+                                            },
+                                            onUpdateMetadata = { id, patch ->
+                                                container.jellyfinClient.updateItemMetadata(id, patch)
+                                            },
+                                            onDeleteItem = { id ->
+                                                container.jellyfinClient.deleteItem(id)
+                                            },
                                         )
                                     }
                                     is AppRoute.Person -> {

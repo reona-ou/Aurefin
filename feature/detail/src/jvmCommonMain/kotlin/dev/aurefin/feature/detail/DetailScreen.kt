@@ -47,7 +47,13 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Subtitles
@@ -100,6 +106,8 @@ import dev.aurefin.core.image.PosterImageRef
 import dev.aurefin.core.image.prefetchPosterImages
 import dev.aurefin.core.jellyfin.JellyfinEpisodeSummary
 import dev.aurefin.core.jellyfin.JellyfinMediaSourceOption
+import dev.aurefin.core.jellyfin.JellyfinMetadataPatch
+import dev.aurefin.core.jellyfin.JellyfinMetadataRefreshMode
 import dev.aurefin.core.jellyfin.JellyfinPersonSummary
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.launch
@@ -118,12 +126,22 @@ fun DetailScreen(
     onOpenSimilar: (CachedMediaItem) -> Unit,
     onOpenPerson: (JellyfinPersonSummary) -> Unit = {},
     onPrefetchItem: ((CachedMediaItem) -> Unit)? = null,
+    isAdministrator: Boolean = false,
+    onRefreshMetadata: (suspend (itemId: String, mode: JellyfinMetadataRefreshMode) -> Result<Unit>)? = null,
+    onUpdateMetadata: (suspend (itemId: String, patch: JellyfinMetadataPatch) -> Result<Unit>)? = null,
+    onDeleteItem: (suspend (itemId: String) -> Result<Unit>)? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
     val playlistState by controller.playlistActions.state.collectAsState()
     val actionScope = rememberCoroutineScope()
     var showPlaylistDialog by remember { mutableStateOf(false) }
+    var showAdminMenu by remember { mutableStateOf(false) }
+    var showRefreshDialog by remember { mutableStateOf(false) }
+    var showEditDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var adminBusy by remember { mutableStateOf(false) }
+    var adminError by remember { mutableStateOf<String?>(null) }
 
     run {
         val listState = rememberLazyListState()
@@ -287,6 +305,61 @@ fun DetailScreen(
                                     size = 36.dp,
                                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if (isAdministrator) {
+                                    Box {
+                                        AurefinExpressiveIconButton(
+                                            icon = Icons.Rounded.AdminPanelSettings,
+                                            contentDescription = "管理",
+                                            onClick = { showAdminMenu = true },
+                                            size = 36.dp,
+                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        DropdownMenu(
+                                            expanded = showAdminMenu,
+                                            onDismissRequest = { showAdminMenu = false },
+                                        ) {
+                                            if (onRefreshMetadata != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(text = "刷新元数据") },
+                                                    leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                                    onClick = {
+                                                        showAdminMenu = false
+                                                        adminError = null
+                                                        showRefreshDialog = true
+                                                    },
+                                                )
+                                            }
+                                            if (onUpdateMetadata != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(text = "编辑元数据") },
+                                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                                    onClick = {
+                                                        showAdminMenu = false
+                                                        adminError = null
+                                                        showEditDialog = true
+                                                    },
+                                                )
+                                            }
+                                            if (onDeleteItem != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(text = "删除条目", color = MaterialTheme.colorScheme.error) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.DeleteOutline,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showAdminMenu = false
+                                                        adminError = null
+                                                        showDeleteDialog = true
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                         }
@@ -737,6 +810,82 @@ fun DetailScreen(
             onCreate = controller.playlistActions::createAndAdd,
             onRetry = controller.playlistActions::refresh,
             onDismiss = { showPlaylistDialog = false },
+        )
+    }
+
+    val currentItemId = state.detail?.id ?: state.seedItem.id
+    val currentItemTitle = state.detail?.name ?: state.seedItem.name
+
+    if (isAdministrator && showRefreshDialog && onRefreshMetadata != null) {
+        RefreshMetadataDialog(
+            itemTitle = currentItemTitle,
+            isBusy = adminBusy,
+            errorMessage = adminError,
+            onSelectMode = { mode ->
+                adminBusy = true
+                adminError = null
+                actionScope.launch {
+                    val result = onRefreshMetadata(currentItemId, mode)
+                    adminBusy = false
+                    if (result.isSuccess) {
+                        showRefreshDialog = false
+                    } else {
+                        adminError = result.exceptionOrNull()?.message ?: "刷新元数据失败"
+                    }
+                }
+            },
+            onDismiss = { if (!adminBusy) showRefreshDialog = false },
+        )
+    }
+
+    if (isAdministrator && showEditDialog && onUpdateMetadata != null) {
+        EditMetadataDialog(
+            initialName = currentItemTitle,
+            initialOriginalTitle = state.detail?.originalTitle.orEmpty(),
+            initialOverview = state.detail?.overview.orEmpty(),
+            initialYear = state.detail?.productionYear ?: state.seedItem.productionYear,
+            initialOfficialRating = state.detail?.officialRating ?: state.seedItem.officialRating.orEmpty(),
+            initialTags = emptyList(),
+            isBusy = adminBusy,
+            errorMessage = adminError,
+            onSave = { patch ->
+                adminBusy = true
+                adminError = null
+                actionScope.launch {
+                    val result = onUpdateMetadata(currentItemId, patch)
+                    adminBusy = false
+                    if (result.isSuccess) {
+                        showEditDialog = false
+                        controller.start()
+                    } else {
+                        adminError = result.exceptionOrNull()?.message ?: "保存元数据失败"
+                    }
+                }
+            },
+            onDismiss = { if (!adminBusy) showEditDialog = false },
+        )
+    }
+
+    if (isAdministrator && showDeleteDialog && onDeleteItem != null) {
+        DeleteItemConfirmDialog(
+            itemTitle = currentItemTitle,
+            isBusy = adminBusy,
+            errorMessage = adminError,
+            onConfirmDelete = {
+                adminBusy = true
+                adminError = null
+                actionScope.launch {
+                    val result = onDeleteItem(currentItemId)
+                    adminBusy = false
+                    if (result.isSuccess) {
+                        showDeleteDialog = false
+                        onBack()
+                    } else {
+                        adminError = result.exceptionOrNull()?.message ?: "删除失败"
+                    }
+                }
+            },
+            onDismiss = { if (!adminBusy) showDeleteDialog = false },
         )
     }
 }

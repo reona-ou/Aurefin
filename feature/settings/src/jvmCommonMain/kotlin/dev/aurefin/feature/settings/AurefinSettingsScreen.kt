@@ -199,6 +199,8 @@ fun AurefinSettingsScreen(
     touchModePreference: TouchModePreference = TouchModePreference.SYSTEM,
     onTouchModePreferenceChange: (TouchModePreference) -> Unit = {},
     serverAddressManager: ServerAddressManager? = null,
+    isAdministrator: Boolean = false,
+    onTriggerLibraryScan: (suspend () -> Result<Unit>)? = null,
     onSignOut: (() -> Unit)? = null,
     initialSection: SettingsSection = SettingsSection.GENERAL,
 ) {
@@ -321,6 +323,8 @@ fun AurefinSettingsScreen(
 
                     SettingsSection.SERVER -> ServerSettingsContent(
                         manager = serverAddressManager,
+                        isAdministrator = isAdministrator,
+                        onTriggerLibraryScan = onTriggerLibraryScan,
                     )
 
                     SettingsSection.ABOUT -> AboutAndUpdateContent(
@@ -727,6 +731,8 @@ private fun PlaybackSettingsContent(
 @Composable
 private fun ServerSettingsContent(
     manager: ServerAddressManager?,
+    isAdministrator: Boolean = false,
+    onTriggerLibraryScan: (suspend () -> Result<Unit>)? = null,
 ) {
     if (manager == null) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -787,6 +793,58 @@ private fun ServerSettingsContent(
                         checked = serverState.autoSwitchEnabled,
                         onCheckedChange = { manager.setAutoSwitchEnabled(it) },
                     )
+                }
+            }
+
+            if (isAdministrator && onTriggerLibraryScan != null) {
+                item(key = "adminLibraryScan", contentType = "card") {
+                    var scanning by remember { mutableStateOf(false) }
+                    var scanFeedback by remember { mutableStateOf<String?>(null) }
+                    var scanFailed by remember { mutableStateOf(false) }
+                    Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
+                        SettingsCard(
+                            title = "媒体库管理（管理员）",
+                            subtitle = "在 Jellyfin 服务端触发全库增量扫描",
+                            icon = Icons.Rounded.Refresh,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Button(
+                                    enabled = !scanning,
+                                    onClick = {
+                                        scanning = true
+                                        scanFeedback = null
+                                        scanFailed = false
+                                        scope.launch {
+                                            val result = onTriggerLibraryScan()
+                                            scanning = false
+                                            if (result.isSuccess) {
+                                                scanFeedback = "已提交全库扫描任务，服务端正在后台处理。"
+                                            } else {
+                                                scanFailed = true
+                                                scanFeedback = result.exceptionOrNull()?.message ?: "触发扫描失败"
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Text(text = if (scanning) "提交中..." else "扫描全部媒体库")
+                                }
+                                scanFeedback?.let { msg ->
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (scanFailed) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

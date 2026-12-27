@@ -224,6 +224,12 @@ Aurefin/
   - `triggerLibraryScan()`（全库扫描）
   - `updateItemMetadata(itemId, patch)`（编辑标题、原名、简介、年份、分级、标签）
   - `deleteItem(itemId)`（二次确认弹窗防误删）
+- **实施状态（阶段三 Batch 3 已完成）**：
+  - `:core:jellyfin`：新增 `JellyfinAdminModels.kt`（`JellyfinMetadataRefreshMode` 3 档、`JellyfinMetadataPatch`、`JellyfinMetadataSnapshot`、`mergeMetadataPatch`、`JellyfinAdminGateCache`）；`AurefinJellyfinClient` 新增 `fetchCurrentUserIsAdministrator()`（按 `(serverUrl, userId)` 缓存并在切换/登出时清理）、`refreshItemMetadata`（`api.libraryApi.refreshItem`）、`triggerLibraryScan`（`api.libraryApi.refreshLibrary`）、`updateItemMetadata`（先拉取完整 `BaseItemDto` 再通过 `copy(...)` 只覆盖非空修改字段后提交 `api.itemUpdateApi.updateItem`）、`deleteItem`（`api.libraryApi.deleteItem`）。
+  - `:feature:detail`：新增 `DetailAdminDialogs.kt`（`RefreshMetadataDialog` / `EditMetadataDialog` / `DeleteItemConfirmDialog`），`DetailScreen` 仅管理员可见「管理」菜单（刷新元数据 3 档、编辑元数据仅提交变更字段、删除强制二次确认弹窗并在成功后退出详情页）。
+  - `:feature:settings`：`AurefinSettingsScreen` 服务器页仅管理员可见「媒体库管理（管理员）」卡片与「扫描全部媒体库」按钮及反馈状态。
+  - `:app-shared`：`AurefinApp` 在会话激活/切换时查询 `fetchCurrentUserIsAdministrator()` 并接线到 `AurefinSettingsScreen` 与 `DetailScreen`。
+  - 测试：`JellyfinAdminModelsTest`（3：局部合并保留未修改字段及非编辑字段、空 patch 无变更、`JellyfinAdminGateCache` 按会话隔离与清理）；`core:jellyfin` 20/20，全仓 `./gradlew test allTests :app-android:assembleDebug` **135 项独立测试、0 失败**。
 
 ### 5.4 离线下载与进度双向同步（`:feature:downloads`）
 - **数据库新增表（`Aurefin.sq`）**：
@@ -239,7 +245,8 @@ Aurefin/
   - 进度：阶段三 Batch 1（§5.1）已完成（Desktop 系统 `FileDialog` 选字幕已接线；Android SAF `OpenDocument` 待阶段四接入）；`./gradlew test allTests :app-android:assembleDebug` 全绿（129 项独立测试、0 失败）。
 - [x] `server_session` 主键迁移完成且兼容老数据，支持多服务器/同服多账号无缝切换与可选 PIN 锁
   - 进度：阶段三 Batch 2（§5.2）已完成：`1.sqm` 迁移 + Desktop `AurefinDatabaseFactory` 版本迁移 + `SessionPinHasher` + 账号切换/PIN 设置/解锁键盘 UI；`core:database` 10/10，`./gradlew test allTests :app-android:assembleDebug` 132 项独立测试、0 失败。
-- [ ] 管理员可在详情页与服务器设置页刷新/编辑元数据及触发扫库
+- [x] 管理员可在详情页与服务器设置页刷新/编辑元数据及触发扫库
+  - 进度：阶段三 Batch 3（§5.3）已完成：管理员门控 + 全量 DTO 合并防字段覆盖 + 详情页管理菜单/3 档刷新/编辑/二次确认删除 + 设置页全库扫描；`core:jellyfin` 20/20，`./gradlew test allTests :app-android:assembleDebug` 135 项独立测试、0 失败。
 - [ ] 支持单集/整季下载、离线播放与联网后观看进度自动同步
 
 ---

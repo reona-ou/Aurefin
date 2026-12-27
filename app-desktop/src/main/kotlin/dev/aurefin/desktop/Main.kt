@@ -25,16 +25,22 @@ import coil3.SingletonImageLoader
 import dev.aurefin.core.designsystem.AurefinTextInputFocus
 import dev.aurefin.core.designsystem.createAurefinWindowIconPainter
 import dev.aurefin.core.image.AurefinImageLoaderFactory
+import dev.aurefin.core.image.MemoryTrimLevel
 import dev.aurefin.core.image.create
 import dev.aurefin.core.player.WindowsHwndHelper
 import dev.aurefin.core.player.WindowsTabletModeObserver
 import dev.aurefin.desktop.update.AurefinBuildInfo
 import dev.aurefin.shared.AurefinApp
 import org.jetbrains.skiko.SkikoProperties
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import java.awt.Dimension
 import java.awt.EventQueue
+import java.awt.Frame
 import java.awt.GraphicsEnvironment
+import java.awt.event.WindowStateListener
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -153,6 +159,31 @@ fun main() {
             },
         ) {
             window.minimumSize = Dimension(540, 600)
+            val windowScope = rememberCoroutineScope()
+            DisposableEffect(window, container) {
+                var minimizeTrimJob: Job? = null
+                val listener = WindowStateListener { event ->
+                    val isIconified = (event.newState and Frame.ICONIFIED) != 0
+                    if (isIconified) {
+                        minimizeTrimJob?.cancel()
+                        minimizeTrimJob = windowScope.launch {
+                            delay(10_000L)
+                            val stillIconified = (window.extendedState and Frame.ICONIFIED) != 0
+                            if (stillIconified && !container.isActivelyPlaying()) {
+                                container.dispatchMemoryTrim(MemoryTrimLevel.BACKGROUND)
+                            }
+                        }
+                    } else {
+                        minimizeTrimJob?.cancel()
+                        minimizeTrimJob = null
+                    }
+                }
+                window.addWindowStateListener(listener)
+                onDispose {
+                    minimizeTrimJob?.cancel()
+                    window.removeWindowStateListener(listener)
+                }
+            }
             LaunchedEffect(window) {
                 WindowsTabletModeObserver.startMonitoring()
                 WindowsHwndHelper.disableWindowsPressAndHold(window)

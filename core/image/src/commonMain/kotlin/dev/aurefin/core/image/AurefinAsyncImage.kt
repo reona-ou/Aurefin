@@ -34,23 +34,27 @@ fun prefetchDetailBackdropImage(
     density: Float = 1f,
     fallbackPrimaryItemId: String? = null,
     fallbackPrimaryTag: String? = null,
+    memoryProfile: AurefinMemoryProfile = AurefinMemoryProfile.DESKTOP,
 ) {
+    val maxBackdropPx = memoryProfile.maxBackdropWidthPx
     val url = JellyfinImageUrlBuilder.backdropOrFallbackUrl(
         serverUrl = serverUrl,
         itemId = itemId,
         backdropTag = imageTag,
         fallbackPrimaryItemId = fallbackPrimaryItemId,
         fallbackPrimaryTag = fallbackPrimaryTag,
-        widthDp = 1280f,
+        widthDp = maxBackdropPx.toFloat(),
         density = density,
+        maxWidthPx = maxBackdropPx,
     ) ?: return
-    val fillWidth = JellyfinImageUrlBuilder.computeFillWidth(1280f, density, maxWidthPx = 1280)
+    val fillWidth = JellyfinImageUrlBuilder.computeFillWidth(maxBackdropPx.toFloat(), density, maxWidthPx = maxBackdropPx)
     val fillHeight = (fillWidth * 9f / 16f).roundToInt()
     val request = ImageRequest.Builder(context)
         .data(url)
         .size(fillWidth, fillHeight)
         .precision(Precision.INEXACT)
         .crossfade(false)
+        .applyPlatformMemoryProfile(memoryProfile)
         .build()
     SingletonImageLoader.get(context).enqueue(request)
 }
@@ -78,9 +82,11 @@ fun prefetchBackdropImages(
     targetWidthDp: Float,
     density: Float,
     maxCount: Int = 60,
+    memoryProfile: AurefinMemoryProfile = AurefinMemoryProfile.DESKTOP,
 ) {
-    if (serverUrl.isBlank() || items.isEmpty() || density <= 0f) return
-    val fillWidth = JellyfinImageUrlBuilder.computeFillWidth(targetWidthDp, density, maxWidthPx = 1280)
+    if (serverUrl.isBlank() || items.isEmpty() || density <= 0f || maxCount <= 0) return
+    val maxBackdropPx = memoryProfile.maxBackdropWidthPx
+    val fillWidth = JellyfinImageUrlBuilder.computeFillWidth(targetWidthDp, density, maxWidthPx = maxBackdropPx)
     val fillHeight = (fillWidth * 9f / 16f).roundToInt()
     val loader = SingletonImageLoader.get(context)
     items.asSequence()
@@ -93,6 +99,7 @@ fun prefetchBackdropImages(
                 fallbackPrimaryTag = ref.fallbackPrimaryTag,
                 widthDp = targetWidthDp,
                 density = density,
+                maxWidthPx = maxBackdropPx,
             )
         }
         .distinct()
@@ -103,6 +110,7 @@ fun prefetchBackdropImages(
                 .size(fillWidth, fillHeight)
                 .precision(Precision.INEXACT)
                 .crossfade(false)
+                .applyPlatformMemoryProfile(memoryProfile)
                 .build()
             loader.enqueue(request)
         }
@@ -127,8 +135,9 @@ fun prefetchPosterImages(
     targetWidthDp: Float,
     density: Float,
     maxCount: Int = 300,
+    memoryProfile: AurefinMemoryProfile = AurefinMemoryProfile.DESKTOP,
 ) {
-    if (serverUrl.isBlank() || items.isEmpty() || density <= 0f) return
+    if (serverUrl.isBlank() || items.isEmpty() || density <= 0f || maxCount <= 0) return
     val fillWidth = JellyfinImageUrlBuilder.computeFillWidth(targetWidthDp, density)
     val fillHeight = (fillWidth * 1.5f).roundToInt()
     val loader = SingletonImageLoader.get(context)
@@ -149,6 +158,7 @@ fun prefetchPosterImages(
                 .size(fillWidth, fillHeight)
                 .precision(Precision.INEXACT)
                 .crossfade(false)
+                .applyPlatformMemoryProfile(memoryProfile)
                 .build()
             loader.enqueue(request)
         }
@@ -171,6 +181,7 @@ fun AurefinPosterImage(
     }
     val density = LocalDensity.current.density
     val context = LocalPlatformContext.current
+    val memoryProfile = LocalAurefinMemoryProfile.current
     val fillWidth = remember(targetWidth, density) {
         JellyfinImageUrlBuilder.computeFillWidth(targetWidth.value, density)
     }
@@ -188,12 +199,13 @@ fun AurefinPosterImage(
     if (url == null) {
         Box(modifier = modifier.background(resolvedPlaceholder))
     } else {
-        val request = remember(context, url, fillWidth, fillHeight) {
+        val request = remember(context, url, fillWidth, fillHeight, memoryProfile) {
             ImageRequest.Builder(context)
                 .data(url)
                 .size(fillWidth, fillHeight)
                 .precision(Precision.INEXACT)
                 .crossfade(false)
+                .applyPlatformMemoryProfile(memoryProfile)
                 .build()
         }
         AsyncImage(
@@ -225,11 +237,13 @@ fun AurefinBackdropImage(
     }
     val density = LocalDensity.current.density
     val context = LocalPlatformContext.current
-    val fillWidth = remember(targetWidth, density) {
-        JellyfinImageUrlBuilder.computeFillWidth(targetWidth.value, density, maxWidthPx = 1280)
+    val memoryProfile = LocalAurefinMemoryProfile.current
+    val maxBackdropPx = memoryProfile.maxBackdropWidthPx
+    val fillWidth = remember(targetWidth, density, maxBackdropPx) {
+        JellyfinImageUrlBuilder.computeFillWidth(targetWidth.value, density, maxWidthPx = maxBackdropPx)
     }
     val fillHeight = (fillWidth * 9f / 16f).roundToInt()
-    val url = remember(serverUrl, itemId, imageTag, fallbackPrimaryItemId, fallbackPrimaryTag, fillWidth) {
+    val url = remember(serverUrl, itemId, imageTag, fallbackPrimaryItemId, fallbackPrimaryTag, fillWidth, maxBackdropPx) {
         JellyfinImageUrlBuilder.backdropOrFallbackUrl(
             serverUrl = serverUrl,
             itemId = itemId,
@@ -238,13 +252,14 @@ fun AurefinBackdropImage(
             fallbackPrimaryTag = fallbackPrimaryTag,
             widthDp = targetWidth.value,
             density = density,
+            maxWidthPx = maxBackdropPx,
         )
     }
 
     if (url == null) {
         Box(modifier = modifier.background(resolvedPlaceholder))
     } else {
-        val request = remember(context, url, fillWidth, fillHeight, crossfadeMillis) {
+        val request = remember(context, url, fillWidth, fillHeight, crossfadeMillis, memoryProfile) {
             ImageRequest.Builder(context)
                 .data(url)
                 .size(fillWidth, fillHeight)
@@ -252,6 +267,7 @@ fun AurefinBackdropImage(
                 .apply {
                     if (crossfadeMillis > 0) crossfade(crossfadeMillis) else crossfade(false)
                 }
+                .applyPlatformMemoryProfile(memoryProfile)
                 .build()
         }
         AsyncImage(

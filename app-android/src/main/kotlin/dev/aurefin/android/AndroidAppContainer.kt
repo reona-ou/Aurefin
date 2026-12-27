@@ -8,7 +8,10 @@ import dev.aurefin.core.database.AurefinDatabase
 import dev.aurefin.core.database.AurefinDatabaseFactory
 import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.designsystem.warmUpAurefinTypography
+import dev.aurefin.core.image.AurefinMemoryProfile
+import dev.aurefin.core.image.AurefinMemoryTier
 import dev.aurefin.core.image.HctSeedColorExtractor
+import dev.aurefin.core.image.MemoryTrimLevel
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
 import dev.aurefin.core.jellyfin.ClientHardwareDecodeCapabilities
 import dev.aurefin.core.jellyfin.ServerAddressCodec
@@ -17,6 +20,7 @@ import dev.aurefin.core.player.AurefinPlayerController
 import dev.aurefin.core.player.SystemMediaControls
 import dev.aurefin.core.player.android.AndroidMediaCodecProbe
 import dev.aurefin.core.player.android.AndroidMediaSessionControls
+import dev.aurefin.core.player.android.Media3BufferConfig
 import dev.aurefin.core.player.android.Media3PlayerController
 import dev.aurefin.feature.settings.AppUpdateController
 import dev.aurefin.feature.settings.DownloadedUpdateArtifact
@@ -27,6 +31,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -45,6 +52,12 @@ class AndroidAppContainer(
 ) : AurefinAppContainer {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val closed = AtomicBoolean(false)
+    private val _memoryTrimEvents = MutableSharedFlow<MemoryTrimLevel>(extraBufferCapacity = 4)
+    override val memoryTrimEvents: SharedFlow<MemoryTrimLevel> = _memoryTrimEvents.asSharedFlow()
+
+    override fun dispatchMemoryTrim(level: MemoryTrimLevel) {
+        _memoryTrimEvents.tryEmit(level)
+    }
 
     private val managedDatabaseLazy = lazy { AurefinDatabaseFactory.createManaged(appContext) }
     val database: AurefinDatabase get() = managedDatabaseLazy.value.database
@@ -98,8 +111,21 @@ class AndroidAppContainer(
 
     override val colorExtractor: HctSeedColorExtractor by lazy { HctSeedColorExtractor() }
 
+    override val memoryProfile: AurefinMemoryProfile by lazy {
+        resolveAndroidMemoryProfile(appContext)
+    }
+
     private val media3Controller: Media3PlayerController by lazy {
-        Media3PlayerController(appContext)
+        Media3PlayerController(
+            appContext = appContext,
+            bufferConfig = Media3BufferConfig(
+                targetBufferBytes = memoryProfile.media3TargetBufferBytes,
+                minBufferMs = memoryProfile.media3MinBufferMs,
+                maxBufferMs = memoryProfile.media3MaxBufferMs,
+                bufferForPlaybackMs = memoryProfile.media3BufferForPlaybackMs,
+                bufferForPlaybackAfterRebufferMs = memoryProfile.media3BufferForPlaybackAfterRebufferMs,
+            ),
+        )
     }
 
     override val playerController: AurefinPlayerController get() = media3Controller
@@ -113,20 +139,26 @@ class AndroidAppContainer(
     val isTelevision: Boolean by lazy { isTelevisionUiMode(appContext) }
 
     /**
-     * Coil 3 memory-cache budget aligned with roadmap §6.4 (desktop uses 96 MB):
-     * - 32-bit `armeabi-v7a` TV boxes: 40 MB (tight virtual address space).
-     * - Low-RAM / <= 192 MB memory-class devices: 48 MB.
-     * - 64-bit tablets: 64 MB.
+     * Coil 3 memory-cache budget sourced from [memoryProfile] (see `docs/MEMORY_OPTIMIZATION_PLAN.md`).
      */
-    fun imageMemoryCacheBudgetBytes(): Long {
-        val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    fun imageMemoryCacheBudgetBytes(): Long = memoryProfile.imageMemoryCacheMaxBytes
+
+    private fun resolveAndroidMemoryProfile(context: Context): AurefinMemoryProfile {
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val lowRamDevice = activityManager?.isLowRamDevice == true
         val memoryClassMb = activityManager?.memoryClass ?: 0
-        return when {
-            !Process.is64Bit() -> 40L * 1024L * 1024L
-            lowRamDevice || memoryClassMb in 1..192 -> 48L * 1024L * 1024L
-            else -> 64L * 1024L * 1024L
+        val totalRamBytes = runCatching {
+            val info = ActivityManager.MemoryInfo()
+            activityManager?.getMemoryInfo(info)
+            info.totalMem
+        }.getOrDefault(0L)
+        val isLowRamByTotal = totalRamBytes in 1L..(3L * 1024L * 1024L * 1024L)
+        val tier = if (!Process.is64Bit() || lowRamDevice || memoryClassMb in 1..192 || isLowRamByTotal) {
+            AurefinMemoryTier.LOW
+        } else {
+            AurefinMemoryTier.STANDARD
         }
+        return AurefinMemoryProfile.forTier(tier)
     }
 
     private fun androidHardwareCapabilities(): ClientHardwareDecodeCapabilities =

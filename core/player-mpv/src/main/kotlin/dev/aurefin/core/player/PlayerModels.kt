@@ -1,3 +1,5 @@
+@file:JvmName("MpvPlayerModelsKt")
+
 package dev.aurefin.core.player
 
 /**

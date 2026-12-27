@@ -2,6 +2,7 @@ package dev.aurefin.core.designsystem
 
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
+import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
@@ -153,5 +154,46 @@ class MotionMathTest {
         assertEquals(0.85f, s.dampingRatio, 1e-4f)
         val effects = AurefinMotion.effectsSpring<Float>() as SpringSpec
         assertEquals(1f, effects.dampingRatio, 1e-4f)
+    }
+
+    @Test
+    fun gridBottomReflowBufferScalesOnlyOnTallNarrowWindowsAndRespectsMaxRows() {
+        // Landscape tablet (6 cols, 2 rows): 1 extra row suffices
+        assertEquals(
+            360.dp,
+            computeGridBottomReflowBuffer(
+                viewportWidth = 1150.dp,
+                viewportHeight = 620.dp,
+                cellWidth = 168.dp,
+            ),
+        )
+        // Landscape desktop 1440p (7 cols, 4 rows): still 1 extra row
+        assertEquals(
+            360.dp,
+            computeGridBottomReflowBuffer(
+                viewportWidth = 1360.dp,
+                viewportHeight = 1100.dp,
+                cellWidth = 168.dp,
+            ),
+        )
+        // Tall narrow desktop / portrait monitor (4 cols -> 3 cols, 4 rows): expands to 2 rows
+        assertEquals(
+            720.dp,
+            computeGridBottomReflowBuffer(
+                viewportWidth = 760.dp,
+                viewportHeight = 1400.dp,
+                cellWidth = 168.dp,
+            ),
+        )
+        // Low-memory cap stays at 1 row even on tall narrow viewports
+        assertEquals(
+            360.dp,
+            computeGridBottomReflowBuffer(
+                viewportWidth = 760.dp,
+                viewportHeight = 1400.dp,
+                cellWidth = 168.dp,
+                maxExtraRows = 1,
+            ),
+        )
     }
 }

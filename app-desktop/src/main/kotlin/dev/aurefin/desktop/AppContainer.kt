@@ -6,8 +6,10 @@ import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.designsystem.AurefinColorSchemeCache
 import dev.aurefin.core.designsystem.warmUpAurefinTypography
 import dev.aurefin.core.image.AurefinImageLoaderFactory
-import dev.aurefin.core.image.warmUp
+import dev.aurefin.core.image.AurefinMemoryProfile
 import dev.aurefin.core.image.HctSeedColorExtractor
+import dev.aurefin.core.image.MemoryTrimLevel
+import dev.aurefin.core.image.warmUp
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
 import dev.aurefin.core.jellyfin.ClientHardwareDecodeCapabilities
 import dev.aurefin.core.jellyfin.ServerAddressCodec
@@ -27,10 +29,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import java.lang.management.ManagementFactory
 
 class AppContainer : AurefinAppContainer {
+    override val memoryProfile: AurefinMemoryProfile = AurefinMemoryProfile.DESKTOP
+    private val _memoryTrimEvents = MutableSharedFlow<MemoryTrimLevel>(extraBufferCapacity = 4)
+    override val memoryTrimEvents: SharedFlow<MemoryTrimLevel> = _memoryTrimEvents.asSharedFlow()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun dispatchMemoryTrim(level: MemoryTrimLevel) {
+        _memoryTrimEvents.tryEmit(level)
+    }
+
+    fun isActivelyPlaying(): Boolean =
+        playerControllerLazy.isInitialized() && playerController.state.value.isPlaying
 
     private val managedDatabaseLazy = lazy { AurefinDatabaseFactory.createManaged() }
     val database: AurefinDatabase get() = managedDatabaseLazy.value.database
@@ -70,7 +86,12 @@ class AppContainer : AurefinAppContainer {
         }
     }
     override val colorExtractor: HctSeedColorExtractor by lazy { HctSeedColorExtractor() }
-    private val playerControllerLazy = lazy { LibMpvPlayerController.createOrFallback() }
+    private val playerControllerLazy = lazy {
+        LibMpvPlayerController.createOrFallback(
+            demuxerMaxBytesMiB = memoryProfile.mpvDemuxerMaxBytesMiB,
+            demuxerMaxBackBytesMiB = memoryProfile.mpvDemuxerMaxBackBytesMiB,
+        )
+    }
     override val playerController: AurefinPlayerController by playerControllerLazy
     private val systemMediaControlsLazy = lazy { createDesktopSystemMediaControls() }
     override val systemMediaControls: SystemMediaControls by systemMediaControlsLazy
@@ -114,11 +135,22 @@ class AppContainer : AurefinAppContainer {
             delay(650L)
             if (closed.get()) return@launch
             runCatching { jellyfinClient.currentHardwareCapabilities() }
-            // Defer native libmpv DLL load until initial Home paint & JIT warmup have settled
-            delay(2_200L)
-            if (closed.get()) return@launch
-            runCatching { playerController }
+            // Eagerly warm libmpv-2.dll only on >=16 GiB RAM desktops; smaller-RAM machines load on first play.
+            if (shouldEagerlyWarmNativePlayer()) {
+                delay(2_200L)
+                if (closed.get()) return@launch
+                runCatching { playerController }
+            }
         }
+    }
+
+    private fun shouldEagerlyWarmNativePlayer(): Boolean {
+        val totalRamBytes = runCatching {
+            val osBean = ManagementFactory.getOperatingSystemMXBean()
+            val method = osBean.javaClass.getMethod("getTotalMemorySize")
+            (method.invoke(osBean) as? Long) ?: 0L
+        }.getOrDefault(0L)
+        return totalRamBytes >= 16L * 1024L * 1024L * 1024L
     }
 
     fun close() {

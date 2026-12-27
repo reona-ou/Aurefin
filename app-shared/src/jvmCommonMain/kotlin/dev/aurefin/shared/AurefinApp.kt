@@ -104,7 +104,10 @@ import dev.aurefin.core.designsystem.TouchModePreference
 import dev.aurefin.core.designsystem.resolveEffectiveInputMode
 import dev.aurefin.core.designsystem.expressivePointerHand
 import dev.aurefin.core.designsystem.railCollapsibleHeight
+import coil3.SingletonImageLoader
 import dev.aurefin.core.designsystem.railFixedExpandedContent
+import dev.aurefin.core.image.LocalAurefinMemoryProfile
+import dev.aurefin.core.image.MemoryTrimLevel
 import dev.aurefin.core.jellyfin.JellyfinAuthSession
 import dev.aurefin.core.jellyfin.JellyfinPersonSummary
 import dev.aurefin.core.jellyfin.ServerAddressCodec
@@ -388,6 +391,7 @@ fun AurefinApp(
     AurefinTheme(darkTheme = darkTheme, appLanguage = appLanguage) {
         CompositionLocalProvider(
             LocalInputMode provides effectiveInputMode,
+            LocalAurefinMemoryProfile provides container.memoryProfile,
             LocalTouchKeyboardRequester provides { platformHost.requestTouchKeyboard() },
         ) {
         val rootStateKey = when {
@@ -727,18 +731,38 @@ private fun AuthenticatedShell(
         LinkedHashMap<String, LibraryController>()
     }
     val platformContext = LocalPlatformContext.current
-    val detailPrefetchCache = remember(session.serverId, session.userId, platformContext) {
+    val memoryProfile = container.memoryProfile
+    val detailPrefetchCache = remember(session.serverId, session.userId, platformContext, memoryProfile) {
         DetailPrefetchCache(
             jellyfinClient = container.jellyfinClient,
             localStore = container.localStore,
             colorExtractor = container.colorExtractor,
             scope = bgScope,
             platformContext = platformContext,
+            memoryProfile = memoryProfile,
         )
     }
 
     LaunchedEffect(homeController) {
         homeController.start()
+    }
+    LaunchedEffect(container, platformContext, detailPrefetchCache, libraryControllers) {
+        container.memoryTrimEvents.collect { level ->
+            val activeLibId = baseTabKey(baseTab).takeIf { it.startsWith("lib:") }?.removePrefix("lib:")
+            val keepIds = if (activeLibId != null) setOf(activeLibId) else emptySet()
+            val evictedIds = libraryControllers.keys.filterNot { it in keepIds }
+            evictedIds.forEach { id ->
+                libraryControllers.remove(id)?.cancelJobs()
+            }
+            warmLibraryIds = warmLibraryIds.filter { it in keepIds }
+            when (level) {
+                MemoryTrimLevel.MODERATE -> detailPrefetchCache.trimToHalf()
+                MemoryTrimLevel.BACKGROUND, MemoryTrimLevel.CRITICAL -> {
+                    detailPrefetchCache.clear()
+                    runCatching { SingletonImageLoader.get(platformContext).memoryCache?.clear() }
+                }
+            }
+        }
     }
     DisposableEffect(homeController, libraryControllers, detailPrefetchCache, bgScope) {
         onDispose {
@@ -838,7 +862,8 @@ private fun AuthenticatedShell(
         ctrl.openLibrary(lib)
 
         val protectedLibId = baseTabKey(baseTab).takeIf { it.startsWith("lib:") }?.removePrefix("lib:")
-        val nextWarm = (warmLibraryIds.filterNot { it == lib.id } + lib.id).takeLast(MAX_WARM_LIBRARIES)
+        val maxWarmLibs = memoryProfile.maxWarmLibraries.coerceAtLeast(1)
+        val nextWarm = (warmLibraryIds.filterNot { it == lib.id } + lib.id).takeLast(maxWarmLibs)
         val finalWarm = if (protectedLibId != null && protectedLibId !in nextWarm && libraryControllers.containsKey(protectedLibId)) {
             listOf(protectedLibId) + nextWarm
         } else {
@@ -1518,6 +1543,10 @@ private fun AuthenticatedShell(
                     }
 
                     if (activePlayer != null) {
+                        // Yield UI bitmap memory to video decoding & demuxer buffers while fullscreen player is active.
+                        LaunchedEffect(activePlayer) {
+                            runCatching { SingletonImageLoader.get(platformContext).memoryCache?.clear() }
+                        }
                         Box(modifier = Modifier.fillMaxSize()) {
                             val req = activePlayer.request
                             val playerSessionController = remember(
@@ -1527,6 +1556,7 @@ private fun AuthenticatedShell(
                                 req.audioStreamIndex,
                                 req.subtitleStreamIndex,
                                 req.startPositionTicks,
+                                memoryProfile.trickplayMaxEntries,
                             ) {
                                 PlayerSessionController(
                                     session = session,
@@ -1557,6 +1587,7 @@ private fun AuthenticatedShell(
                                     scope = bgScope,
                                     systemMediaControls = container.systemMediaControls,
                                     onRequestExit = exitPlayerCallback,
+                                    trickplayMaxEntries = memoryProfile.trickplayMaxEntries,
                                 )
                             }
                             platformHost.PlayerHost(

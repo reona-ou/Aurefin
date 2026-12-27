@@ -13,11 +13,42 @@ import java.util.Properties
  */
 object AurefinDatabaseFactory {
     fun defaultDatabasePath(): Path {
-        val localAppData = System.getenv("LOCALAPPDATA")
-            ?: System.getProperty("user.home")
-        val dir = Path.of(localAppData, "Aurefin")
+        val roamingAppData = System.getenv("APPDATA")?.takeIf { it.isNotBlank() }
+        val dir = if (roamingAppData != null) {
+            Path.of(roamingAppData, "Aurefin")
+        } else {
+            Path.of(System.getProperty("user.home"), ".aurefin")
+        }
         Files.createDirectories(dir)
-        return dir.resolve("aurefin.db")
+        val targetDb = dir.resolve("aurefin.db")
+        migrateLegacyDatabaseIfNeeded(targetDb)
+        return targetDb
+    }
+
+    /**
+     * One-time migration from `%LOCALAPPDATA%\Aurefin\aurefin.db` (which collides with
+     * jpackage `perUserInstall = true` MSI install dir and can be wiped on MSI upgrade)
+     * into `%APPDATA%\Aurefin\aurefin.db`.
+     */
+    private fun migrateLegacyDatabaseIfNeeded(targetDb: Path) {
+        if (Files.exists(targetDb)) return
+        val localAppData = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() } ?: return
+        val legacyDir = Path.of(localAppData, "Aurefin")
+        val legacyDb = legacyDir.resolve("aurefin.db")
+        if (!Files.exists(legacyDb) || legacyDb.toAbsolutePath().normalize() == targetDb.toAbsolutePath().normalize()) {
+            return
+        }
+        runCatching {
+            val targetDir = targetDb.parent ?: return
+            Files.createDirectories(targetDir)
+            listOf("aurefin.db", "aurefin.db-wal", "aurefin.db-shm").forEach { fileName ->
+                val src = legacyDir.resolve(fileName)
+                val dst = targetDir.resolve(fileName)
+                if (Files.exists(src) && !Files.exists(dst)) {
+                    Files.copy(src, dst)
+                }
+            }
+        }
     }
 
     fun createManaged(path: Path? = defaultDatabasePath()): ManagedDatabase {

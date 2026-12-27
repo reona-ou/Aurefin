@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
  * - `androidMain` (`app-android`): pass the Android `Context` as [PlatformContext] and a cache `okio.Path`.
  */
 object AurefinImageLoaderFactory {
-    const val MEMORY_CACHE_MAX_BYTES: Long = 96L * 1024L * 1024L
+    const val MEMORY_CACHE_MAX_BYTES: Long = 64L * 1024L * 1024L
     const val DISK_CACHE_MAX_BYTES: Long = 512L * 1024L * 1024L
 
     /**
@@ -61,6 +61,7 @@ object AurefinImageLoaderFactory {
         diskCacheMaxBytes: Long = DISK_CACHE_MAX_BYTES,
         decoderParallelism: Int = 8,
         fetcherParallelism: Int = 16,
+        weakMemoryCacheEnabled: Boolean = false,
     ): ImageLoader = ImageLoader.Builder(context)
         .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(decoderParallelism.coerceAtLeast(1)))
         .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(fetcherParallelism.coerceAtLeast(1)))
@@ -70,6 +71,7 @@ object AurefinImageLoaderFactory {
         .memoryCache {
             MemoryCache.Builder()
                 .maxSizeBytes(memoryCacheMaxBytes)
+                .weakReferencesEnabled(weakMemoryCacheEnabled)
                 .build()
         }
         .diskCache {

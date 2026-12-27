@@ -1,3 +1,5 @@
+@file:JvmName("DesktopSystemMediaControlsKt")
+
 package dev.aurefin.core.player
 
 /**

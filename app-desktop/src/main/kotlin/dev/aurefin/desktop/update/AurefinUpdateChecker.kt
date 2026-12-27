@@ -191,7 +191,9 @@ class AurefinUpdateChecker(
     }
 
     /**
-     * Streams the update asset to `%LOCALAPPDATA%/Aurefin/updates/` and verifies SHA-256 when provided.
+     * Streams the update asset to `%LOCALAPPDATA%/AurefinCache/updates/` (kept outside the
+     * `%LOCALAPPDATA%/Aurefin/` per-user MSI install dir so self-updating never locks or wipes it)
+     * and verifies SHA-256 when provided.
      */
     suspend fun downloadAndVerifyAsset(
         asset: UpdateReleaseAsset,
@@ -201,7 +203,7 @@ class AurefinUpdateChecker(
         try {
             val updatesDir = targetDirOverride ?: run {
                 val localAppData = System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home")
-                Path.of(localAppData, "Aurefin", "updates")
+                Path.of(localAppData, "AurefinCache", "updates")
             }
             Files.createDirectories(updatesDir)
 

@@ -3,6 +3,7 @@ package dev.aurefin.feature.detail
 import coil3.PlatformContext
 import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.database.CachedMediaItem
+import dev.aurefin.core.image.AurefinMemoryProfile
 import dev.aurefin.core.image.HctSeedColorExtractor
 import dev.aurefin.core.image.PosterImageRef
 import dev.aurefin.core.image.prefetchDetailBackdropImage
@@ -38,16 +39,18 @@ class DetailPrefetchCache(
     private val colorExtractor: HctSeedColorExtractor,
     private val scope: CoroutineScope,
     private val platformContext: PlatformContext,
+    private val memoryProfile: AurefinMemoryProfile = AurefinMemoryProfile.DESKTOP,
 ) {
     private data class CachedEntry(
         val bundle: CachedDetailBundle,
         val fetchedAtMs: Long,
     )
 
+    private val maxEntries: Int = memoryProfile.detailPrefetchMaxEntries.coerceAtLeast(1)
     private val lock = Any()
-    private val cache = object : LinkedHashMap<String, CachedEntry>(32, 0.75f, true) {
+    private val cache = object : LinkedHashMap<String, CachedEntry>(maxEntries + 8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedEntry>?): Boolean {
-            return size > MAX_ENTRIES
+            return size > maxEntries
         }
     }
     private val inFlight = ConcurrentHashMap<String, Job>()
@@ -115,24 +118,28 @@ class DetailPrefetchCache(
     }
 
     fun prefetch(serverUrl: String, item: CachedMediaItem, density: Float = 1f) {
-        val backdropId = item.backdropItemId ?: item.id
-        prefetchDetailBackdropImage(
-            context = platformContext,
-            serverUrl = serverUrl,
-            itemId = backdropId,
-            imageTag = item.backdropImageTag,
-            density = density,
-            fallbackPrimaryItemId = item.id,
-            fallbackPrimaryTag = item.primaryImageTag,
-        )
-        prefetchPosterImages(
-            context = platformContext,
-            serverUrl = serverUrl,
-            items = listOf(PosterImageRef(item.id, item.primaryImageTag)),
-            targetWidthDp = 204f,
-            density = density,
-            maxCount = 1,
-        )
+        if (memoryProfile.hoverDetailBackdropPrefetchEnabled) {
+            val backdropId = item.backdropItemId ?: item.id
+            prefetchDetailBackdropImage(
+                context = platformContext,
+                serverUrl = serverUrl,
+                itemId = backdropId,
+                imageTag = item.backdropImageTag,
+                density = density,
+                fallbackPrimaryItemId = item.id,
+                fallbackPrimaryTag = item.primaryImageTag,
+                memoryProfile = memoryProfile,
+            )
+            prefetchPosterImages(
+                context = platformContext,
+                serverUrl = serverUrl,
+                items = listOf(PosterImageRef(item.id, item.primaryImageTag)),
+                targetWidthDp = 204f,
+                density = density,
+                maxCount = 1,
+                memoryProfile = memoryProfile,
+            )
+        }
 
         val itemId = item.id
         val alreadyHasDetail = peekFresh(itemId) != null
@@ -160,6 +167,17 @@ class DetailPrefetchCache(
         inFlight[itemId] = job
     }
 
+    fun trimToHalf() {
+        synchronized(lock) {
+            val targetSize = (cache.size / 2).coerceAtLeast(0)
+            val iterator = cache.entries.iterator()
+            while (cache.size > targetSize && iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            }
+        }
+    }
+
     fun clear() {
         inFlight.values.forEach { it.cancel() }
         inFlight.clear()
@@ -167,7 +185,6 @@ class DetailPrefetchCache(
     }
 
     companion object {
-        private const val MAX_ENTRIES = 24
         private const val TTL_MS = 180_000L
     }
 }

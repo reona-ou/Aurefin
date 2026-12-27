@@ -32,8 +32,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -68,9 +68,12 @@ import dev.aurefin.core.designsystem.AurefinMotionRuntime
 import dev.aurefin.core.designsystem.AurefinPosterCard
 import dev.aurefin.core.designsystem.AurefinToolbarDivider
 import dev.aurefin.core.designsystem.AurefinVerticalScrollbar
+import dev.aurefin.core.designsystem.computeGridBottomReflowBuffer
 import dev.aurefin.core.designsystem.hoverBleed
 import dev.aurefin.core.designsystem.smoothDesktopVerticalScroll
+import dev.aurefin.core.image.AurefinMemoryProfile
 import dev.aurefin.core.image.AurefinPosterImage
+import dev.aurefin.core.image.LocalAurefinMemoryProfile
 import dev.aurefin.core.image.PosterImageRef
 import dev.aurefin.core.image.prefetchPosterImages
 
@@ -105,14 +108,16 @@ fun LibraryScreen(
     // (~45MB decoded at 2x) so the 96MB memory cache is not thrashed by a full-library prefetch.
     val imageDensity = LocalDensity.current.density
     val platformContext = LocalPlatformContext.current
-    LaunchedEffect(state.serverUrl, state.items, imageDensity) {
+    val memoryProfile = LocalAurefinMemoryProfile.current
+    LaunchedEffect(state.serverUrl, state.items, imageDensity, memoryProfile) {
         prefetchPosterImages(
             context = platformContext,
             serverUrl = state.serverUrl,
             items = state.items.map { PosterImageRef(it.id, it.primaryImageTag) },
             targetWidthDp = 176f,
             density = imageDensity,
-            maxCount = 24,
+            maxCount = memoryProfile.libraryPosterPrefetchCount,
+            memoryProfile = memoryProfile,
         )
     }
 
@@ -135,6 +140,8 @@ fun LibraryScreen(
     ) {
         val isCompact = maxWidth < 680.dp
         val hPad = if (isCompact) 16.dp else 28.dp
+        val containerWidth = maxWidth
+        val containerHeight = maxHeight
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -256,7 +263,7 @@ fun LibraryScreen(
                         AurefinExpressiveChip(
                             label = "排序：${librarySortLabel(state.sortOrder)}",
                             selected = false,
-                            icon = Icons.Rounded.Sort,
+                            icon = Icons.AutoMirrored.Rounded.Sort,
                             onClick = { sortMenuOpen = true },
                         )
                         DropdownMenu(
@@ -370,16 +377,33 @@ fun LibraryScreen(
                 )
             }
         } else {
+            val cellWidth = if (isCompact) 142.dp else 168.dp
+            val bottomReflowBuffer = computeGridBottomReflowBuffer(
+                viewportWidth = (containerWidth - hPad * 2).coerceAtLeast(cellWidth),
+                viewportHeight = (containerHeight - 160.dp).coerceAtLeast(310.dp),
+                cellWidth = cellWidth,
+                rowPitch = if (isCompact) 310.dp else 360.dp,
+                maxExtraRows = if (memoryProfile == AurefinMemoryProfile.LOW) 1 else 2,
+            )
             Box(modifier = Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.FixedSize(if (isCompact) 142.dp else 168.dp),
-                    contentPadding = PaddingValues(start = 8.dp, top = 12.dp, end = 22.dp, bottom = 40.dp),
+                    columns = GridCells.FixedSize(cellWidth),
+                    contentPadding = PaddingValues(
+                        start = 8.dp,
+                        top = 12.dp,
+                        end = 22.dp,
+                        bottom = 40.dp + bottomReflowBuffer,
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .hoverBleed(verticalBleed = 12.dp, horizontalBleed = 8.dp)
+                        .hoverBleed(
+                            verticalBleed = 12.dp,
+                            horizontalBleed = 8.dp,
+                            bottomReflowBuffer = bottomReflowBuffer,
+                        )
                         .smoothDesktopVerticalScroll(gridState),
                 ) {
                     items(
@@ -435,6 +459,7 @@ fun LibraryScreen(
 
                 AurefinVerticalScrollbar(
                     gridState = gridState,
+                    extraBottomViewport = bottomReflowBuffer,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .fillMaxHeight()

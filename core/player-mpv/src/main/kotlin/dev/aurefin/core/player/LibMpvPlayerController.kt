@@ -27,6 +27,8 @@ import kotlin.math.roundToInt
 class LibMpvPlayerController(
     private val mpv: LibMpvLibrary,
     private val resolvedLibraryPath: String,
+    private val demuxerMaxBytesMiB: Int = DEFAULT_DEMUXER_MAX_BYTES_MIB,
+    private val demuxerMaxBackBytesMiB: Int = DEFAULT_DEMUXER_MAX_BACK_BYTES_MIB,
 ) : DesktopHwndPlayerController {
 
     private val lock = Any()
@@ -476,8 +478,8 @@ class LibMpvPlayerController(
         setOption(handle, "sub-auto", "no")
         setOption(handle, "audio-file-auto", "no")
         setOption(handle, "cache", "yes")
-        setOption(handle, "demuxer-max-bytes", "96MiB")
-        setOption(handle, "demuxer-max-back-bytes", "24MiB")
+        setOption(handle, "demuxer-max-bytes", "${demuxerMaxBytesMiB.coerceAtLeast(16)}MiB")
+        setOption(handle, "demuxer-max-back-bytes", "${demuxerMaxBackBytesMiB.coerceAtLeast(4)}MiB")
         setOption(handle, "network-timeout", "15")
 
         // Audio pipeline: prevent 5.1/7.1 -> stereo downmix loudness drop on laptop/tablet speakers
@@ -1095,8 +1097,13 @@ class LibMpvPlayerController(
         private const val CACHE_THROTTLE_NS = 1_000_000_000L // 1 Hz max for buffer bar
         private const val STATS_THROTTLE_NS = 1_000_000_000L // 1 Hz max for bitrate / estimated-vf-fps
         private const val EVENT_THREAD_JOIN_TIMEOUT_NS = 5_000_000_000L // max wait before abandoning native teardown
+        const val DEFAULT_DEMUXER_MAX_BYTES_MIB = 48
+        const val DEFAULT_DEMUXER_MAX_BACK_BYTES_MIB = 12
 
-        fun createOrFallback(): AurefinPlayerController {
+        fun createOrFallback(
+            demuxerMaxBytesMiB: Int = DEFAULT_DEMUXER_MAX_BYTES_MIB,
+            demuxerMaxBackBytesMiB: Int = DEFAULT_DEMUXER_MAX_BACK_BYTES_MIB,
+        ): AurefinPlayerController {
             return when (val result = LibMpvLocator.load()) {
                 is LibMpvLoadResult.Loaded -> {
                     val apiVer = runCatching { result.library.mpv_client_api_version() }.getOrDefault(0L)
@@ -1106,6 +1113,8 @@ class LibMpvPlayerController(
                     LibMpvPlayerController(
                         mpv = result.library,
                         resolvedLibraryPath = result.resolvedPath,
+                        demuxerMaxBytesMiB = demuxerMaxBytesMiB,
+                        demuxerMaxBackBytesMiB = demuxerMaxBackBytesMiB,
                     )
                 }
 

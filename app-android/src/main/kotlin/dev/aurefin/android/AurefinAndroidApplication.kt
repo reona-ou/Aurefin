@@ -1,8 +1,10 @@
 package dev.aurefin.android
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import coil3.SingletonImageLoader
 import dev.aurefin.core.image.AurefinImageLoaderFactory
+import dev.aurefin.core.image.MemoryTrimLevel
 import okio.Path.Companion.toPath
 import java.io.File
 
@@ -17,9 +19,32 @@ class AurefinAndroidApplication : Application() {
         container.warmUpAsync()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!::container.isInitialized) return
+        val mapped = when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> MemoryTrimLevel.CRITICAL
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> MemoryTrimLevel.BACKGROUND
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> MemoryTrimLevel.MODERATE
+            else -> return
+        }
+        if (mapped == MemoryTrimLevel.BACKGROUND || mapped == MemoryTrimLevel.CRITICAL) {
+            runCatching { SingletonImageLoader.get(applicationContext).memoryCache?.clear() }
+        }
+        container.dispatchMemoryTrim(mapped)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (!::container.isInitialized) return
+        runCatching { SingletonImageLoader.get(applicationContext).memoryCache?.clear() }
+        container.dispatchMemoryTrim(MemoryTrimLevel.CRITICAL)
+    }
+
     /**
      * Process-wide Coil 3 singleton backed by the shared OkHttp client from [AurefinImageLoaderFactory]
-     * with an ABI / RAM-aware memory budget (32-bit TV = 40MB, low-RAM = 48MB, 64-bit tablet = 64MB).
+     * with an ABI / RAM-aware memory budget (LOW = 32MB, STANDARD = 56MB).
      */
     private fun initImageLoader() {
         val diskCacheDir = File(cacheDir, "aurefin-images").apply { mkdirs() }
@@ -36,6 +61,7 @@ class AurefinAndroidApplication : Application() {
                 diskCacheMaxBytes = AurefinImageLoaderFactory.DISK_CACHE_MAX_BYTES,
                 decoderParallelism = decoderParallelism,
                 fetcherParallelism = fetcherParallelism,
+                weakMemoryCacheEnabled = container.memoryProfile.weakMemoryCacheEnabled,
             )
         }
     }

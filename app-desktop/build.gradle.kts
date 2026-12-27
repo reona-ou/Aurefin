@@ -97,17 +97,20 @@ tasks.named("processResources") {
 
 // Packaged JVM args (clean, zero build-machine paths)
 val aurefinPackagedJvmArgs = buildList {
-    add("-Xms128m")
-    add("-Xmx512m")
-    add("-XX:+UseZGC")
-    add("-XX:SoftMaxHeapSize=320m")
-    if (JavaVersion.current().majorVersion.toIntOrNull()?.let { it < 24 } == true) {
-        add("-XX:+ZGenerational")
+    val javaMajor = JavaVersion.current().majorVersion.toIntOrNull() ?: 25
+    add("-Xms64m")
+    add("-Xmx384m")
+    add("-XX:+UseG1GC")
+    add("-XX:MaxGCPauseMillis=20")
+    add("-XX:G1PeriodicGCInterval=30000")
+    add("-XX:MinHeapFreeRatio=15")
+    add("-XX:MaxHeapFreeRatio=30")
+    if (javaMajor >= 25) {
+        add("-XX:+UseCompactObjectHeaders")
     }
-    add("-XX:ZUncommitDelay=15")
     add("-Dskiko.renderApi=DIRECT3D")
     add("-Dskiko.vsync.enabled=true")
-    if (JavaVersion.current().majorVersion.toIntOrNull()?.let { it >= 24 } == true) {
+    if (javaMajor >= 24) {
         add("--enable-native-access=ALL-UNNAMED")
     }
 }
@@ -253,15 +256,15 @@ val stagePortableDist = tasks.register<Sync>("stagePortableDist") {
             del /f /q "%JVER_TMP%" 2>nul
             set "JMAJOR=25"
             if defined JVER for /f "tokens=1 delims=." %%m in ("!JVER!") do set "JMAJOR=%%m"
-            set "ZGEN="
-            if !JMAJOR! LSS 24 set "ZGEN=-XX:+ZGenerational"
+            set "COMPACT_HEADERS="
+            if !JMAJOR! GEQ 25 set "COMPACT_HEADERS=-XX:+UseCompactObjectHeaders"
             set "NATIVE_ACCESS="
             if !JMAJOR! GEQ 24 set "NATIVE_ACCESS=--enable-native-access=ALL-UNNAMED"
             set "AOT_OPT="
             if !JMAJOR! GEQ 25 if exist "%APP_DIR%aurefin.aot" set "AOT_OPT=-XX:AOTMode=auto -XX:AOTCache=%APP_DIR%aurefin.aot"
 
             echo [%DATE% %TIME%] Launching Aurefin with %JAVA_BIN% (!JVER!, major=!JMAJOR!, aot=!AOT_OPT!) > "%LOG_FILE%"
-            "%JAVA_BIN%" -Xms128m -Xmx512m -XX:+UseZGC -XX:SoftMaxHeapSize=320m !ZGEN! -XX:ZUncommitDelay=15 !AOT_OPT! -Dskiko.renderApi=DIRECT3D -Dskiko.vsync.enabled=true -Daurefin.native.dir="%APP_DIR%native" !NATIVE_ACCESS! -cp "%APP_DIR%lib\*" dev.aurefin.desktop.MainKt >> "%LOG_FILE%" 2>&1
+            "%JAVA_BIN%" -Xms64m -Xmx384m -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:G1PeriodicGCInterval=30000 -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=30 !COMPACT_HEADERS! !AOT_OPT! -Dskiko.renderApi=DIRECT3D -Dskiko.vsync.enabled=true -Daurefin.native.dir="%APP_DIR%native" !NATIVE_ACCESS! -cp "%APP_DIR%lib\*" dev.aurefin.desktop.MainKt >> "%LOG_FILE%" 2>&1
             """.trimIndent() + "\r\n",
             Charsets.UTF_8,
         )
@@ -290,7 +293,7 @@ val stagePortableDist = tasks.register<Sync>("stagePortableDist") {
 
             if exist "%AOT_FILE%" del /f /q "%AOT_FILE%"
             echo [%DATE% %TIME%] Recording JDK 25 AOT Cache to %AOT_FILE%... > "%LOG_FILE%"
-            "%JAVA_BIN%" -Xms128m -Xmx512m -XX:+UseZGC -XX:SoftMaxHeapSize=320m -XX:ZUncommitDelay=15 -XX:AOTCacheOutput="%AOT_FILE%" -Dskiko.renderApi=DIRECT3D -Dskiko.vsync.enabled=true -Daurefin.native.dir="%APP_DIR%native" -Daurefin.aot.trainingExitMs=9000 --enable-native-access=ALL-UNNAMED -cp "%APP_DIR%lib\*" dev.aurefin.desktop.MainKt >> "%LOG_FILE%" 2>&1
+            "%JAVA_BIN%" -Xms64m -Xmx384m -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:G1PeriodicGCInterval=30000 -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=30 -XX:+UseCompactObjectHeaders -XX:AOTCacheOutput="%AOT_FILE%" -Dskiko.renderApi=DIRECT3D -Dskiko.vsync.enabled=true -Daurefin.native.dir="%APP_DIR%native" -Daurefin.aot.trainingExitMs=9000 --enable-native-access=ALL-UNNAMED -cp "%APP_DIR%lib\*" dev.aurefin.desktop.MainKt >> "%LOG_FILE%" 2>&1
             """.trimIndent() + "\r\n",
             Charsets.UTF_8,
         )

@@ -22,7 +22,7 @@ Natively supports **Windows x64** and **Windows ARM64** with hardware-accelerate
 
 - **Native `libmpv` Hardware Playback**: Zero-copy `vo=gpu-next` + `gpu-api=d3d11` + `hwdec=d3d11va` video output with a synchronized transparent Material 3 Expressive OSD overlay (0fps UI overhead when hidden) and automatic D3D11VA codec capability negotiation.
 - **120Hz Material 3 Expressive UI**: Powered by Skiko Direct3D 12, expressive spring physics, dynamic HCT detail-page color theming, and Windows 11 native dark titlebar.
-- **Instant Local-First Startup**: SQLDelight (SQLite + Kotlin Flow) stale-while-revalidate caching, slim Jellyfin field queries, and bounded Coil 3 WebP thumbnail caching on Generational ZGC.
+- **Instant Local-First Startup**: SQLDelight (SQLite + Kotlin Flow) stale-while-revalidate caching, slim Jellyfin field queries, and bounded Coil 3 WebP thumbnail caching on tuned G1GC.
 - **Windows Native Integration**:
   - **System Media Transport Controls (SMTC)**: Pure JNA WinRT COM integration (x64 & ARM64, no extra native DLL) supporting hardware media keys, Bluetooth headsets, poster artwork, and timeline scrubbing.
   - **MediaSegments & Auto-Next**: Intro/Outro markers on the seek bar, floating one-click skip (`Enter`), persistent auto-skip toggles, and 5-second next-episode countdown.

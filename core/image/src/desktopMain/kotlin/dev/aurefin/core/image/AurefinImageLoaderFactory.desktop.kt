@@ -15,7 +15,8 @@ import java.nio.file.Path
 fun AurefinImageLoaderFactory.defaultCacheDir(): Path {
     val localAppData = System.getenv("LOCALAPPDATA")
         ?: System.getProperty("user.home")
-    val dir = Path.of(localAppData, "Aurefin", "cache", "images")
+    // Keep cache outside `%LOCALAPPDATA%\Aurefin` (the per-user MSI install directory).
+    val dir = Path.of(localAppData, "AurefinCache", "images")
     Files.createDirectories(dir)
     return dir
 }

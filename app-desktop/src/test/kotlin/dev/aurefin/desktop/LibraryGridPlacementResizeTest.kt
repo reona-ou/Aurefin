@@ -27,9 +27,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.aurefin.core.designsystem.AurefinMotion
 import dev.aurefin.core.designsystem.AurefinTheme
+import dev.aurefin.core.designsystem.hoverBleed
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.test.Test
@@ -44,7 +46,12 @@ import kotlin.test.assertTrue
 class LibraryGridPlacementResizeTest {
 
     @Composable
-    private fun Harness(railExpanded: Boolean, placementSpecNonNull: Boolean) {
+    private fun Harness(
+        railExpanded: Boolean,
+        placementSpecNonNull: Boolean,
+        trackedIndex: Int = 5,
+        bottomReflowBuffer: Dp = 0.dp,
+    ) {
         val railProgress = remember { Animatable(1f) }
         LaunchedEffect(railExpanded) {
             railProgress.animateTo(if (railExpanded) 1f else 0f, AurefinMotion.railExpandSpring())
@@ -71,14 +78,25 @@ class LibraryGridPlacementResizeTest {
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.FixedSize(if (isCompact) 142.dp else 168.dp),
-                            contentPadding = PaddingValues(start = 8.dp, top = 12.dp, end = 22.dp, bottom = 40.dp),
+                            contentPadding = PaddingValues(
+                                start = 8.dp,
+                                top = 12.dp,
+                                end = 22.dp,
+                                bottom = 40.dp + bottomReflowBuffer,
+                            ),
                             horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                             verticalArrangement = Arrangement.spacedBy(22.dp),
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .hoverBleed(
+                                    verticalBleed = 12.dp,
+                                    horizontalBleed = 8.dp,
+                                    bottomReflowBuffer = bottomReflowBuffer,
+                                ),
                         ) {
                             items(items = (0 until 38).toList(), key = { it }) { idx ->
-                                // Item #5 wraps from row 2 col 1 (5 cols) to row 1 col 6 (6 cols).
-                                val color = if (idx == 5) Color(0xFF00CC00) else Color(0xFF888888)
+                                // Item #5 wraps row 2 col 1 <-> row 1 col 6; item #10 wraps offscreen row 3 col 1 <-> row 2 col 5.
+                                val color = if (idx == trackedIndex) Color(0xFF00CC00) else Color(0xFF888888)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -100,14 +118,21 @@ class LibraryGridPlacementResizeTest {
 
     private class FrameStats(val maxStepPx: Double, val distinctPositions: Int, val minSaturation: Float)
 
-    private fun measureTransition(name: String, placementSpecNonNull: Boolean): FrameStats {
+    private fun measureTransition(
+        name: String,
+        placementSpecNonNull: Boolean,
+        height: Int = 800,
+        trackedIndex: Int = 5,
+        bottomReflowBuffer: Dp = 0.dp,
+    ): FrameStats {
         val width = 1360
-        val height = 800
         var railExpanded by mutableStateOf(true)
         val info = org.jetbrains.skia.ImageInfo(width, height, org.jetbrains.skia.ColorType.BGRA_8888, org.jetbrains.skia.ColorAlphaType.UNPREMUL)
         val bitmap = org.jetbrains.skia.Bitmap().apply { allocPixels(info) }
         val scene = ImageComposeScene(width = width, height = height) {
-            AurefinTheme(darkTheme = false) { Harness(railExpanded, placementSpecNonNull) }
+            AurefinTheme(darkTheme = false) {
+                Harness(railExpanded, placementSpecNonNull, trackedIndex, bottomReflowBuffer)
+            }
         }
         val centers = mutableListOf<Pair<Float, Float>>()
         val saturations = mutableListOf<Float>()
@@ -171,5 +196,22 @@ class LibraryGridPlacementResizeTest {
         assertTrue(stats.distinctPositions >= 6, "expected multi-frame glide on reflow, got ${stats.distinctPositions} buckets")
         assertTrue(stats.maxStepPx < 120.0, "expected no single-frame teleport on reflow, got maxFrameStep=${stats.maxStepPx}")
         assertTrue(stats.minSaturation >= 0.85f, "card should not fade out during rail reflow, minSat=${stats.minSaturation}")
+    }
+
+    @Test
+    fun bottomRowOffscreenItemGlidesInInsteadOfPoppingWhenBuffered() {
+        // 600px viewport shows 2 rows: at 5 cols, item #10 sits in off-screen row 3 col 1;
+        // collapsing rail to 6 cols pulls item #10 into row 2 col 5. With bottomReflowBuffer,
+        // row 3 stays in positionedItems so #10 glides diagonally up-right without fade-in pop.
+        val stats = measureTransition(
+            name = "bottom_row_buffered",
+            placementSpecNonNull = true,
+            height = 600,
+            trackedIndex = 10,
+            bottomReflowBuffer = 360.dp,
+        )
+        println("[LibraryGridPlacementResizeTest] bottomRowBuffered: maxFrameStep=${stats.maxStepPx} distinct=${stats.distinctPositions} minSat=${stats.minSaturation}")
+        assertTrue(stats.distinctPositions >= 5, "expected multi-frame glide from offscreen row, got ${stats.distinctPositions} buckets")
+        assertTrue(stats.minSaturation >= 0.85f, "bottom-row card should glide in at full opacity instead of fading in, minSat=${stats.minSaturation}")
     }
 }

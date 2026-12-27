@@ -70,6 +70,7 @@ class PlayerSessionController(
     private val scope: CoroutineScope,
     private val systemMediaControls: SystemMediaControls = NoOpSystemMediaControls,
     private val onRequestExit: (() -> Unit)? = null,
+    trickplayMaxEntries: Int = TrickplayTileCache.DEFAULT_MAX_ENTRIES,
 ) {
     private val _uiState = MutableStateFlow(
         PlayerUiState(
@@ -93,7 +94,7 @@ class PlayerSessionController(
     val statsState: StateFlow<PlayerStatsState> get() = mpvController.statsState
 
     val trickplayCache: TrickplayTileCache = TrickplayTileCache(
-        maxEntries = TrickplayTileCache.DEFAULT_MAX_ENTRIES,
+        maxEntries = trickplayMaxEntries,
     )
 
     private val started = AtomicBoolean(false)

@@ -128,12 +128,14 @@ private val NotoWeightMap = listOf(
 internal actual fun platformDefaultFontCacheDir(): File {
     val os = System.getProperty("os.name").lowercase(Locale.ROOT)
     val userHome = System.getProperty("user.home") ?: "."
+    val isWindows = os.contains("win")
     val base = when {
-        os.contains("win") -> System.getenv("LOCALAPPDATA")?.let { File(it) } ?: File(userHome, "AppData/Local")
+        isWindows -> System.getenv("LOCALAPPDATA")?.let { File(it) } ?: File(userHome, "AppData/Local")
         os.contains("mac") -> File(userHome, "Library/Caches")
         else -> System.getenv("XDG_CACHE_HOME")?.let { File(it) } ?: File(userHome, ".cache")
     }
-    return File(base, "Aurefin/fonts")
+    // Keep Windows cache outside `%LOCALAPPDATA%\Aurefin` (the per-user MSI install directory).
+    return File(base, if (isWindows) "AurefinCache/fonts" else "Aurefin/fonts")
 }
 
 internal actual fun loadPlatformFontSet(

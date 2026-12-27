@@ -38,6 +38,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -47,6 +48,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -120,19 +122,23 @@ fun AurefinVerticalScrollbar(
 fun AurefinVerticalScrollbar(
     gridState: LazyGridState,
     modifier: Modifier = Modifier,
+    extraBottomViewport: Dp = 0.dp,
 ) {
     val scope = rememberCoroutineScope()
+    val extraBottomPx = with(LocalDensity.current) { extraBottomViewport.roundToPx().coerceAtLeast(0) }
     AurefinDrawOnlyScrollbar(
         computeThumb = {
             val info = gridState.layoutInfo
             val total = info.totalItemsCount
             val visible = info.visibleItemsInfo
             if (total <= 0 || visible.isEmpty()) return@AurefinDrawOnlyScrollbar null
+            val effectiveViewportHeight = (info.viewportSize.height - extraBottomPx).coerceAtLeast(1)
+            val effectiveViewportEnd = info.viewportEndOffset - extraBottomPx
             val visibleCount = visible.size
             if (visibleCount >= total &&
                 visible.first().index == 0 &&
                 visible.first().offset.y >= 0 &&
-                visible.last().offset.y + visible.last().size.height <= info.viewportEndOffset
+                visible.last().offset.y + visible.last().size.height <= effectiveViewportEnd
             ) {
                 return@AurefinDrawOnlyScrollbar null
             }
@@ -145,7 +151,7 @@ fun AurefinVerticalScrollbar(
             }
             val safeCols = cols.coerceAtLeast(1)
             val totalRows = ((total + safeCols - 1) / safeCols).coerceAtLeast(1)
-            val visibleRows = (info.viewportSize.height.toFloat() / rowHeight.toFloat()).coerceAtLeast(1f)
+            val visibleRows = (effectiveViewportHeight.toFloat() / rowHeight.toFloat()).coerceAtLeast(1f)
             val partialRow = (-first.offset.y).coerceAtLeast(0).toFloat() / rowHeight.toFloat()
             val exactRow = firstRow + partialRow
             val thumbFrac = (visibleRows / totalRows.toFloat()).coerceIn(0.06f, 1f)
@@ -167,7 +173,8 @@ fun AurefinVerticalScrollbar(
                 val safeCols = cols.coerceAtLeast(1)
                 val totalRows = ((total + safeCols - 1) / safeCols).coerceAtLeast(1)
                 val rowHeight = first.size.height.coerceAtLeast(1)
-                val visibleRows = (info.viewportSize.height.toFloat() / rowHeight.toFloat()).coerceAtLeast(1f)
+                val effectiveViewportHeight = (info.viewportSize.height - extraBottomPx).coerceAtLeast(1)
+                val visibleRows = (effectiveViewportHeight.toFloat() / rowHeight.toFloat()).coerceAtLeast(1f)
                 val maxStartRow = (totalRows - visibleRows).coerceAtLeast(0f)
                 val exactRow = (fraction * maxStartRow).coerceIn(0f, (totalRows - 1).toFloat())
                 val targetRow = exactRow.toInt()
@@ -424,36 +431,97 @@ private class TouchFlingController(
  * viewport without changing the outer layout size or the visual item positions (pair with matching
  * contentPadding on the list). Prevents hover scale (1.028x) on the first row/column from being sliced
  * by the scroll container's top edge clip.
+ *
+ * When [bottomReflowBuffer] > 0.dp, the grid's measured viewport is further extended downward inside
+ * a non-negative [clipToBounds] boundary so one off-screen row below the visual bottom edge stays in
+ * `positionedItems`. This lets `LazyLayoutItemAnimator` smoothly glide bottom-row cards to/from the
+ * next row during column-count reflows instead of fading them out in place or popping them on top of
+ * shifting cards. Pair with `contentPadding(bottom = original + bottomReflowBuffer)` and pass the same
+ * value as `extraBottomViewport` to [AurefinVerticalScrollbar] to keep scroll range and thumb math exact.
  */
 fun Modifier.hoverBleed(
     verticalBleed: Dp = 12.dp,
     horizontalBleed: Dp = 8.dp,
-): Modifier = this.layout { measurable, constraints ->
-    val vPad = verticalBleed.roundToPx()
-    val hPad = horizontalBleed.roundToPx()
-    val childMaxW = (constraints.maxWidth + 2 * hPad).coerceAtLeast(constraints.minWidth)
-    val childMaxH = if (constraints.maxHeight != Constraints.Infinity) {
-        (constraints.maxHeight + 2 * vPad).coerceAtLeast(constraints.minHeight)
-    } else {
-        Constraints.Infinity
+    bottomReflowBuffer: Dp = 0.dp,
+): Modifier {
+    val bleedLayout = this.layout { measurable, constraints ->
+        val vPad = verticalBleed.roundToPx()
+        val hPad = horizontalBleed.roundToPx()
+        val childMaxW = (constraints.maxWidth + 2 * hPad).coerceAtLeast(constraints.minWidth)
+        val childMaxH = if (constraints.maxHeight != Constraints.Infinity) {
+            (constraints.maxHeight + 2 * vPad).coerceAtLeast(constraints.minHeight)
+        } else {
+            Constraints.Infinity
+        }
+        val placeable = measurable.measure(
+            constraints.copy(
+                minWidth = (constraints.minWidth + 2 * hPad).coerceAtLeast(0),
+                maxWidth = childMaxW,
+                minHeight = (constraints.minHeight + 2 * vPad).coerceAtLeast(0),
+                maxHeight = childMaxH,
+            ),
+        )
+        val outerW = (placeable.width - 2 * hPad).coerceIn(constraints.minWidth, constraints.maxWidth)
+        val outerH = if (constraints.maxHeight != Constraints.Infinity) {
+            (placeable.height - 2 * vPad).coerceIn(constraints.minHeight, constraints.maxHeight)
+        } else {
+            (placeable.height - 2 * vPad).coerceAtLeast(constraints.minHeight)
+        }
+        layout(outerW, outerH) {
+            placeable.placeRelative(-hPad, -vPad)
+        }
     }
-    val placeable = measurable.measure(
-        constraints.copy(
-            minWidth = (constraints.minWidth + 2 * hPad).coerceAtLeast(0),
-            maxWidth = childMaxW,
-            minHeight = (constraints.minHeight + 2 * vPad).coerceAtLeast(0),
-            maxHeight = childMaxH,
-        ),
-    )
-    val outerW = (placeable.width - 2 * hPad).coerceIn(constraints.minWidth, constraints.maxWidth)
-    val outerH = if (constraints.maxHeight != Constraints.Infinity) {
-        (placeable.height - 2 * vPad).coerceIn(constraints.minHeight, constraints.maxHeight)
-    } else {
-        (placeable.height - 2 * vPad).coerceAtLeast(constraints.minHeight)
-    }
-    layout(outerW, outerH) {
-        placeable.placeRelative(-hPad, -vPad)
-    }
+    if (bottomReflowBuffer <= 0.dp) return bleedLayout
+    return bleedLayout
+        .clipToBounds()
+        .layout { measurable, constraints ->
+            val extraBottom = bottomReflowBuffer.roundToPx().coerceAtLeast(0)
+            val childMaxH = if (constraints.maxHeight != Constraints.Infinity) {
+                (constraints.maxHeight + extraBottom).coerceAtLeast(constraints.minHeight)
+            } else {
+                Constraints.Infinity
+            }
+            val placeable = measurable.measure(
+                constraints.copy(
+                    minHeight = (constraints.minHeight + extraBottom).coerceAtLeast(0),
+                    maxHeight = childMaxH,
+                ),
+            )
+            val outerH = if (constraints.maxHeight != Constraints.Infinity) {
+                (placeable.height - extraBottom).coerceIn(constraints.minHeight, constraints.maxHeight)
+            } else {
+                (placeable.height - extraBottom).coerceAtLeast(constraints.minHeight)
+            }
+            layout(placeable.width, outerH) {
+                placeable.placeRelative(0, 0)
+            }
+        }
+}
+
+/**
+ * Computes the off-screen bottom viewport buffer height so bottom-row cards stay inside
+ * `LazyVerticalGrid`'s `positionedItems` during rail expand/collapse column reflows.
+ *
+ * When columns shrink by 1 (`C -> C - 1`), the last item of `visibleRows` shifts down by
+ * `ceil(visibleRows / (C - 1))` rows (at least 1). Normal landscape tablet/desktop windows
+ * stay at 1 row; tall/narrow windows where `visibleRows > C - 1` expand up to [maxExtraRows].
+ */
+fun computeGridBottomReflowBuffer(
+    viewportWidth: Dp,
+    viewportHeight: Dp,
+    cellWidth: Dp,
+    horizontalSpacing: Dp = 16.dp,
+    rowPitch: Dp = 360.dp,
+    maxExtraRows: Int = 2,
+): Dp {
+    val safeMaxRows = maxExtraRows.coerceAtLeast(1)
+    val safeRowPitch = rowPitch.coerceAtLeast(1.dp)
+    if (safeMaxRows == 1) return safeRowPitch
+    val cols = (((viewportWidth + horizontalSpacing) / (cellWidth + horizontalSpacing)).toInt()).coerceAtLeast(1)
+    val narrowedCols = (cols - 1).coerceAtLeast(1)
+    val visibleRows = kotlin.math.ceil((viewportHeight / safeRowPitch).toDouble()).toInt().coerceAtLeast(1)
+    val neededRows = ((visibleRows + narrowedCols - 1) / narrowedCols).coerceIn(1, safeMaxRows)
+    return safeRowPitch * neededRows
 }
 
 @OptIn(ExperimentalComposeUiApi::class)

@@ -45,9 +45,12 @@ import dev.aurefin.core.designsystem.AurefinPosterCard
 import dev.aurefin.core.designsystem.AurefinVerticalScrollbar
 import dev.aurefin.core.designsystem.Text
 import dev.aurefin.core.designsystem.aurefinStrings
+import dev.aurefin.core.designsystem.computeGridBottomReflowBuffer
 import dev.aurefin.core.designsystem.hoverBleed
 import dev.aurefin.core.designsystem.smoothDesktopVerticalScroll
+import dev.aurefin.core.image.AurefinMemoryProfile
 import dev.aurefin.core.image.AurefinPosterImage
+import dev.aurefin.core.image.LocalAurefinMemoryProfile
 import dev.aurefin.core.image.PosterImageRef
 import dev.aurefin.core.image.prefetchPosterImages
 
@@ -95,21 +98,34 @@ fun PersonScreen(
     ) {
         val isCompact = maxWidth < 720.dp
         val hPad = if (isCompact) 16.dp else 30.dp
+        val memoryProfile = LocalAurefinMemoryProfile.current
+        val cellWidth = if (isCompact) 142.dp else 168.dp
+        val bottomReflowBuffer = computeGridBottomReflowBuffer(
+            viewportWidth = (maxWidth - hPad * 2).coerceAtLeast(cellWidth),
+            viewportHeight = maxHeight,
+            cellWidth = cellWidth,
+            rowPitch = if (isCompact) 310.dp else 360.dp,
+            maxExtraRows = if (memoryProfile == AurefinMemoryProfile.LOW) 1 else 2,
+        )
         Box(modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.FixedSize(if (isCompact) 142.dp else 168.dp),
+                columns = GridCells.FixedSize(cellWidth),
                 contentPadding = PaddingValues(
                     start = hPad,
                     end = hPad + 10.dp,
                     top = 16.dp,
-                    bottom = 44.dp,
+                    bottom = 44.dp + bottomReflowBuffer,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.Start),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
                 modifier = Modifier
                     .fillMaxSize()
-                    .hoverBleed(verticalBleed = 12.dp, horizontalBleed = 8.dp)
+                    .hoverBleed(
+                        verticalBleed = 12.dp,
+                        horizontalBleed = 8.dp,
+                        bottomReflowBuffer = bottomReflowBuffer,
+                    )
                     .smoothDesktopVerticalScroll(gridState),
             ) {
                 item(
@@ -234,6 +250,7 @@ fun PersonScreen(
 
             AurefinVerticalScrollbar(
                 gridState = gridState,
+                extraBottomViewport = bottomReflowBuffer,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()

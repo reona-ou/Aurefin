@@ -91,6 +91,7 @@ import dev.aurefin.core.designsystem.smoothDesktopVerticalScroll
 import dev.aurefin.core.image.AurefinBackdropImage
 import dev.aurefin.core.image.AurefinPosterImage
 import dev.aurefin.core.image.BackdropImageRef
+import dev.aurefin.core.image.LocalAurefinMemoryProfile
 import dev.aurefin.core.image.PosterImageRef
 import dev.aurefin.core.image.prefetchBackdropImages
 import dev.aurefin.core.image.prefetchPosterImages
@@ -111,6 +112,7 @@ fun HomeScreen(
     val strings = aurefinStrings()
     val homeImageDensity = LocalDensity.current.density
     val platformContext = LocalPlatformContext.current
+    val memoryProfile = LocalAurefinMemoryProfile.current
     LaunchedEffect(
         state.serverUrl,
         state.heroItems,
@@ -118,6 +120,7 @@ fun HomeScreen(
         state.nextUp,
         state.latestItems,
         homeImageDensity,
+        memoryProfile,
     ) {
         prefetchPosterImages(
             context = platformContext,
@@ -125,7 +128,8 @@ fun HomeScreen(
             items = state.latestItems.map { PosterImageRef(it.id, it.primaryImageTag) },
             targetWidthDp = 164f,
             density = homeImageDensity,
-            maxCount = 16,
+            maxCount = memoryProfile.homePosterPrefetchCount,
+            memoryProfile = memoryProfile,
         )
         prefetchBackdropImages(
             context = platformContext,
@@ -140,7 +144,8 @@ fun HomeScreen(
             },
             targetWidthDp = 300f,
             density = homeImageDensity,
-            maxCount = 8,
+            maxCount = memoryProfile.homeBackdropPrefetchCount,
+            memoryProfile = memoryProfile,
         )
         prefetchBackdropImages(
             context = platformContext,
@@ -155,7 +160,8 @@ fun HomeScreen(
             },
             targetWidthDp = 300f,
             density = homeImageDensity,
-            maxCount = 8,
+            maxCount = memoryProfile.homeBackdropPrefetchCount,
+            memoryProfile = memoryProfile,
         )
     }
 

@@ -48,9 +48,12 @@ import dev.aurefin.core.designsystem.AurefinPosterCard
 import dev.aurefin.core.designsystem.AurefinVerticalScrollbar
 import dev.aurefin.core.designsystem.Text
 import dev.aurefin.core.designsystem.aurefinStrings
+import dev.aurefin.core.designsystem.computeGridBottomReflowBuffer
 import dev.aurefin.core.designsystem.hoverBleed
 import dev.aurefin.core.designsystem.smoothDesktopVerticalScroll
+import dev.aurefin.core.image.AurefinMemoryProfile
 import dev.aurefin.core.image.AurefinPosterImage
+import dev.aurefin.core.image.LocalAurefinMemoryProfile
 import dev.aurefin.core.image.PosterImageRef
 import dev.aurefin.core.image.prefetchPosterImages
 
@@ -113,6 +116,8 @@ fun FavoritesScreen(
     ) {
         val isCompact = maxWidth < 680.dp
         val hPad = if (isCompact) 16.dp else 28.dp
+        val containerWidth = maxWidth
+        val containerHeight = maxHeight
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -237,16 +242,34 @@ fun FavoritesScreen(
                 }
 
                 else -> {
+                    val memoryProfile = LocalAurefinMemoryProfile.current
+                    val cellWidth = if (isCompact) 142.dp else 168.dp
+                    val bottomReflowBuffer = computeGridBottomReflowBuffer(
+                        viewportWidth = (containerWidth - hPad * 2).coerceAtLeast(cellWidth),
+                        viewportHeight = (containerHeight - 150.dp).coerceAtLeast(310.dp),
+                        cellWidth = cellWidth,
+                        rowPitch = if (isCompact) 310.dp else 360.dp,
+                        maxExtraRows = if (memoryProfile == AurefinMemoryProfile.LOW) 1 else 2,
+                    )
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyVerticalGrid(
                             state = gridState,
-                            columns = GridCells.FixedSize(if (isCompact) 142.dp else 168.dp),
-                            contentPadding = PaddingValues(start = 8.dp, top = 12.dp, end = 22.dp, bottom = 40.dp),
+                            columns = GridCells.FixedSize(cellWidth),
+                            contentPadding = PaddingValues(
+                                start = 8.dp,
+                                top = 12.dp,
+                                end = 22.dp,
+                                bottom = 40.dp + bottomReflowBuffer,
+                            ),
                             horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                             verticalArrangement = Arrangement.spacedBy(22.dp),
                             modifier = Modifier
                                 .fillMaxSize()
-                                .hoverBleed(verticalBleed = 12.dp, horizontalBleed = 8.dp)
+                                .hoverBleed(
+                                    verticalBleed = 12.dp,
+                                    horizontalBleed = 8.dp,
+                                    bottomReflowBuffer = bottomReflowBuffer,
+                                )
                                 .smoothDesktopVerticalScroll(gridState),
                         ) {
                             items(
@@ -297,6 +320,7 @@ fun FavoritesScreen(
 
                         AurefinVerticalScrollbar(
                             gridState = gridState,
+                            extraBottomViewport = bottomReflowBuffer,
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .fillMaxHeight()

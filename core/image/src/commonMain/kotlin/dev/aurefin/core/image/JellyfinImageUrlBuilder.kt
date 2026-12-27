@@ -109,9 +109,10 @@ object JellyfinImageUrlBuilder {
         imageTag: String?,
         widthDp: Float,
         density: Float,
+        maxWidthPx: Int = MAX_BACKDROP_WIDTH,
     ): String? {
         val resolved = resolveImageRef(itemId, "Backdrop", imageTag) ?: return null
-        val fillWidth = computeFillWidth(widthDp, density, MAX_BACKDROP_WIDTH)
+        val fillWidth = computeFillWidth(widthDp, density, maxWidthPx)
         return buildUrl(
             serverUrl = serverUrl,
             itemId = resolved.itemId,
@@ -134,11 +135,12 @@ object JellyfinImageUrlBuilder {
         fallbackPrimaryTag: String? = null,
         widthDp: Float,
         density: Float,
+        maxWidthPx: Int = MAX_BACKDROP_WIDTH,
     ): String? {
         val resolved = resolveImageRef(itemId, "Backdrop", backdropTag)
             ?: resolveImageRef(fallbackPrimaryItemId ?: itemId, "Primary", fallbackPrimaryTag)
             ?: return null
-        val fillWidth = computeFillWidth(widthDp, density, MAX_BACKDROP_WIDTH)
+        val fillWidth = computeFillWidth(widthDp, density, maxWidthPx)
         return buildUrl(
             serverUrl = serverUrl,
             itemId = resolved.itemId,

@@ -33,6 +33,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -236,9 +237,18 @@ private fun extractSpans(text: CharSequence): List<AndroidSubtitleSpan> {
  * - Supports HTTP headers, external subtitles, audio/subtitle track switching, speed, volume,
  *   and [VideoAspectMode] layout scaling.
  */
+data class Media3BufferConfig(
+    val targetBufferBytes: Int = 64 * 1024 * 1024,
+    val minBufferMs: Int = 20_000,
+    val maxBufferMs: Int = 45_000,
+    val bufferForPlaybackMs: Int = 2_000,
+    val bufferForPlaybackAfterRebufferMs: Int = 4_000,
+)
+
 class Media3PlayerController(
     private val appContext: Context,
     private val httpClient: OkHttpClient = OkHttpClient(),
+    private val bufferConfig: Media3BufferConfig = Media3BufferConfig(),
 ) : AurefinPlayerController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -858,7 +868,18 @@ class Media3PlayerController(
             .setEnableDecoderFallback(true)
             .withAssSupport(handler)
         val mediaSourceFactory = createAssMediaSourceFactory(currentHeaders)
+        val loadControl = DefaultLoadControl.Builder()
+            .setTargetBufferBytes(bufferConfig.targetBufferBytes)
+            .setBufferDurationsMs(
+                bufferConfig.minBufferMs,
+                bufferConfig.maxBufferMs,
+                bufferConfig.bufferForPlaybackMs,
+                bufferConfig.bufferForPlaybackAfterRebufferMs,
+            )
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
         val player = ExoPlayer.Builder(appContext, renderersFactory)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
         handler.init(player)

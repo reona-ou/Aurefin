@@ -50,7 +50,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -299,7 +299,7 @@ fun DetailScreen(
                                     },
                                 )
                                 AurefinExpressiveIconButton(
-                                    icon = Icons.Rounded.PlaylistAdd,
+                                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                                     contentDescription = "添加到播放列表",
                                     onClick = {
                                         controller.playlistActions.refresh()

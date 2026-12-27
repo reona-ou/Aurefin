@@ -811,6 +811,9 @@ fun PlayerOsdContent(
                 mpvState = mpvState,
                 trackState = trackState,
                 plan = uiState.plan,
+                chapters = uiState.chapters,
+                episodeQueue = uiState.launch.episodeQueue,
+                currentQueueIndex = uiState.launch.currentQueueIndex,
                 qualityPreset = uiState.qualityPreset,
                 hardwareCapabilitiesSummary = uiState.hardwareCapabilitiesSummary,
                 autoSkipIntro = uiState.autoSkipIntro,
@@ -819,7 +822,17 @@ fun PlayerOsdContent(
                 onSelectTab = { tab -> controller.toggleDrawer(tab) },
                 onSelectAudio = { id -> controller.selectAudioTrack(id) },
                 onSelectSubtitle = { id -> controller.selectSubtitleTrack(id) },
+                onAdjustSubtitleDelay = { delta -> controller.adjustSubtitleDelay(delta) },
+                onResetSubtitleDelay = { controller.resetSubtitleDelay() },
+                onApplySubtitleStyle = { style, label -> controller.applySubtitleStyle(style, label) },
+                onLoadLocalSubtitle = { controller.pickAndLoadLocalSubtitle() },
+                onSeekToChapter = { sec ->
+                    controller.seekAbsolute(sec)
+                    controller.closeDrawer()
+                },
+                onJumpToQueueIndex = { idx -> controller.jumpToQueueIndex(idx) },
                 onSelectSpeed = { spd -> controller.setSpeed(spd) },
+                onSelectAspectRatio = { mode -> controller.setAspectRatioMode(mode) },
                 onSelectQualityPreset = { preset -> controller.selectQualityPreset(preset) },
                 onSelectHwdec = { mode -> controller.setHardwareDecodeMode(mode) },
                 onToggleLoudnessBoost = { controller.toggleLoudnessBoost() },

@@ -80,6 +80,12 @@ class LibMpvPlayerController(
     @Volatile
     private var desiredSpeed: Double = 1.0
     @Volatile
+    private var desiredSubtitleDelaySeconds: Double = 0.0
+    @Volatile
+    private var desiredSubtitleStyle: SubtitleStyle = SubtitleStyle.STANDARD
+    @Volatile
+    private var desiredAspectRatioMode: VideoAspectMode = VideoAspectMode.FIT
+    @Volatile
     private var desiredHwdec: HardwareDecodeMode = HardwareDecodeMode.HARDWARE_DIRECT
     @Volatile
     private var statsObservingEnabled: Boolean = false
@@ -355,6 +361,45 @@ class LibMpvPlayerController(
         }
     }
 
+    override fun setSubtitleDelay(seconds: Double) {
+        val clamped = (seconds.coerceIn(-30.0, 30.0) * 10.0).roundToInt() / 10.0
+        desiredSubtitleDelaySeconds = clamped
+        synchronized(lock) {
+            val handle = ctx
+            if (handle != null) {
+                mpv.mpv_set_property_string(handle, "sub-delay", String.format(Locale.US, "%.2f", clamped))
+            }
+        }
+        _state.update { it.copy(subtitleDelaySeconds = clamped) }
+    }
+
+    override fun setSubtitleStyle(scale: Float, verticalPosition: Int, backgroundAlpha: Float) {
+        val style = SubtitleStyle(scale, verticalPosition, backgroundAlpha).normalized()
+        desiredSubtitleStyle = style
+        synchronized(lock) {
+            val handle = ctx
+            if (handle != null) {
+                mpv.mpv_set_property_string(handle, "sub-scale", String.format(Locale.US, "%.2f", style.scale))
+                mpv.mpv_set_property_string(handle, "sub-pos", style.verticalPosition.toString())
+                mpv.mpv_set_property_string(handle, "sub-back-color", style.toMpvBackColor())
+            }
+        }
+        _state.update { it.copy(subtitleStyle = style) }
+    }
+
+    override fun setAspectRatioMode(mode: VideoAspectMode) {
+        desiredAspectRatioMode = mode
+        synchronized(lock) {
+            val handle = ctx
+            if (handle != null) {
+                mpv.mpv_set_property_string(handle, "keepaspect", if (mode.mpvKeepAspect) "yes" else "no")
+                mpv.mpv_set_property_string(handle, "video-aspect-override", mode.mpvAspectOverride)
+                mpv.mpv_set_property_string(handle, "panscan", String.format(Locale.US, "%.2f", mode.mpvPanscan))
+            }
+        }
+        _state.update { it.copy(aspectRatioMode = mode) }
+    }
+
     override fun setHardwareDecodeMode(mode: HardwareDecodeMode) {
         desiredHwdec = mode
         synchronized(lock) {
@@ -442,6 +487,13 @@ class LibMpvPlayerController(
         setOption(handle, "volume", desiredVolume.toString())
         setOption(handle, "mute", if (desiredMuted) "yes" else "no")
         setOption(handle, "speed", String.format(Locale.US, "%.2f", desiredSpeed))
+        setOption(handle, "sub-delay", String.format(Locale.US, "%.2f", desiredSubtitleDelaySeconds))
+        setOption(handle, "sub-scale", String.format(Locale.US, "%.2f", desiredSubtitleStyle.scale))
+        setOption(handle, "sub-pos", desiredSubtitleStyle.verticalPosition.toString())
+        setOption(handle, "sub-back-color", desiredSubtitleStyle.toMpvBackColor())
+        setOption(handle, "keepaspect", if (desiredAspectRatioMode.mpvKeepAspect) "yes" else "no")
+        setOption(handle, "video-aspect-override", desiredAspectRatioMode.mpvAspectOverride)
+        setOption(handle, "panscan", String.format(Locale.US, "%.2f", desiredAspectRatioMode.mpvPanscan))
 
         val rc = mpv.mpv_initialize(handle)
         if (rc < 0) {

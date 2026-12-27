@@ -29,11 +29,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
@@ -65,13 +69,19 @@ import dev.aurefin.core.designsystem.drawRoundedFill
 import dev.aurefin.core.designsystem.expressiveInteractiveScale
 import dev.aurefin.core.designsystem.expressivePointerHand
 import dev.aurefin.core.designsystem.smoothDesktopVerticalScroll
+import dev.aurefin.core.jellyfin.JellyfinChapterMarker
 import dev.aurefin.core.jellyfin.JellyfinPlaybackPlan
 import dev.aurefin.core.jellyfin.PlaybackQualityPreset
 import dev.aurefin.core.player.HardwareDecodeMode
 import dev.aurefin.core.player.PlayerEngineState
 import dev.aurefin.core.player.PlayerTrack
 import dev.aurefin.core.player.PlayerTrackState
+import dev.aurefin.core.player.SubtitleStyle
+import dev.aurefin.core.player.VideoAspectMode
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Side tonal drawer (DESIGN_M3E.md #13):
@@ -85,6 +95,9 @@ fun PlayerTrackDrawer(
     mpvState: PlayerEngineState,
     trackState: PlayerTrackState,
     plan: JellyfinPlaybackPlan?,
+    chapters: ImmutableList<JellyfinChapterMarker> = persistentListOf(),
+    episodeQueue: ImmutableList<PlayerQueueEntry> = persistentListOf(),
+    currentQueueIndex: Int = -1,
     qualityPreset: PlaybackQualityPreset = PlaybackQualityPreset.AUTO_HARDWARE,
     hardwareCapabilitiesSummary: String = "",
     autoSkipIntro: Boolean = false,
@@ -93,7 +106,14 @@ fun PlayerTrackDrawer(
     onSelectTab: (PlayerDrawerTab) -> Unit,
     onSelectAudio: (Int) -> Unit,
     onSelectSubtitle: (Int?) -> Unit,
+    onAdjustSubtitleDelay: (Double) -> Unit = {},
+    onResetSubtitleDelay: () -> Unit = {},
+    onApplySubtitleStyle: (SubtitleStyle, String) -> Unit = { _, _ -> },
+    onLoadLocalSubtitle: () -> Unit = {},
+    onSeekToChapter: (Double) -> Unit = {},
+    onJumpToQueueIndex: (Int) -> Unit = {},
     onSelectSpeed: (Double) -> Unit,
+    onSelectAspectRatio: (VideoAspectMode) -> Unit = {},
     onSelectQualityPreset: (PlaybackQualityPreset) -> Unit = {},
     onSelectHwdec: (HardwareDecodeMode) -> Unit,
     onToggleLoudnessBoost: () -> Unit,
@@ -138,20 +158,37 @@ fun PlayerTrackDrawer(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
                     AurefinExpressiveChip(
-                        label = "音轨与字幕",
+                        label = "音轨",
                         selected = activeTab == PlayerDrawerTab.TRACKS,
                         icon = Icons.Rounded.Subtitles,
                         onClick = { onSelectTab(PlayerDrawerTab.TRACKS) },
                     )
                     AurefinExpressiveChip(
-                        label = "播放设置",
+                        label = "章节",
+                        selected = activeTab == PlayerDrawerTab.CHAPTERS,
+                        icon = Icons.Rounded.Bookmarks,
+                        onClick = { onSelectTab(PlayerDrawerTab.CHAPTERS) },
+                    )
+                    AurefinExpressiveChip(
+                        label = "队列",
+                        selected = activeTab == PlayerDrawerTab.QUEUE,
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                        onClick = { onSelectTab(PlayerDrawerTab.QUEUE) },
+                    )
+                    AurefinExpressiveChip(
+                        label = "设置",
                         selected = activeTab == PlayerDrawerTab.SETTINGS,
                         icon = Icons.Rounded.Tune,
                         onClick = { onSelectTab(PlayerDrawerTab.SETTINGS) },
                     )
                 }
+                Spacer(Modifier.width(6.dp))
                 AurefinExpressiveIconButton(
                     icon = Icons.Rounded.Close,
                     contentDescription = "关闭面板",
@@ -227,9 +264,142 @@ fun PlayerTrackDrawer(
                                 )
                             }
                         }
+
+                        AurefinExpressiveChip(
+                            label = "加载本地字幕 (.ass / .srt / .vtt)",
+                            selected = false,
+                            icon = Icons.Rounded.FolderOpen,
+                            onClick = onLoadLocalSubtitle,
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+
+                        val delayLabel = if (mpvState.subtitleDelaySeconds >= 0.0) {
+                            String.format(Locale.US, "+%.1fs", mpvState.subtitleDelaySeconds)
+                        } else {
+                            String.format(Locale.US, "%.1fs", mpvState.subtitleDelaySeconds)
+                        }
+                        DrawerSectionHeader(
+                            icon = Icons.Rounded.Subtitles,
+                            title = "字幕微调 ($delayLabel)",
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AurefinExpressiveChip(
+                                label = "-0.1s",
+                                selected = false,
+                                onClick = { onAdjustSubtitleDelay(-0.1) },
+                            )
+                            AurefinExpressiveChip(
+                                label = "重置 0.0s",
+                                selected = abs(mpvState.subtitleDelaySeconds) < 0.01,
+                                onClick = onResetSubtitleDelay,
+                            )
+                            AurefinExpressiveChip(
+                                label = "+0.1s",
+                                selected = false,
+                                onClick = { onAdjustSubtitleDelay(+0.1) },
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val currentStyle = mpvState.subtitleStyle
+                            AurefinExpressiveChip(
+                                label = "标准",
+                                selected = abs(currentStyle.scale - SubtitleStyle.STANDARD.scale) < 0.02f &&
+                                    currentStyle.backgroundAlpha < 0.05f,
+                                onClick = { onApplySubtitleStyle(SubtitleStyle.STANDARD, "标准") },
+                            )
+                            AurefinExpressiveChip(
+                                label = "大字",
+                                selected = abs(currentStyle.scale - SubtitleStyle.LARGE.scale) < 0.02f &&
+                                    currentStyle.backgroundAlpha < 0.05f,
+                                onClick = { onApplySubtitleStyle(SubtitleStyle.LARGE, "大字") },
+                            )
+                            AurefinExpressiveChip(
+                                label = "黑底高对比",
+                                selected = currentStyle.backgroundAlpha >= 0.3f,
+                                onClick = { onApplySubtitleStyle(SubtitleStyle.BOXED, "黑底高对比") },
+                            )
+                        }
+                    }
+
+                    PlayerDrawerTab.CHAPTERS -> {
+                        DrawerSectionHeader(
+                            icon = Icons.Rounded.Bookmarks,
+                            title = "章节 (${chapters.size})",
+                        )
+                        if (chapters.isEmpty()) {
+                            Text(
+                                text = "当前影片暂无章节标记",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                chapters.forEachIndexed { idx, chapter ->
+                                    SimpleTrackOptionRow(
+                                        title = chapter.name.ifBlank { "章节 ${idx + 1}" },
+                                        subtitle = null,
+                                        badge = formatPlaybackTime(chapter.startSeconds),
+                                        selected = false,
+                                        onClick = { onSeekToChapter(chapter.startSeconds) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    PlayerDrawerTab.QUEUE -> {
+                        DrawerSectionHeader(
+                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                            title = "待播队列 (${episodeQueue.size})",
+                        )
+                        if (episodeQueue.isEmpty()) {
+                            Text(
+                                text = "当前为单视频播放，暂无待播队列",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                episodeQueue.forEachIndexed { idx, entry ->
+                                    SimpleTrackOptionRow(
+                                        title = entry.title,
+                                        subtitle = entry.subtitle,
+                                        badge = if (idx == currentQueueIndex) "正在播放" else "#${idx + 1}",
+                                        selected = idx == currentQueueIndex,
+                                        onClick = { onJumpToQueueIndex(idx) },
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     PlayerDrawerTab.SETTINGS -> {
+                        DrawerSectionHeader(
+                            icon = Icons.Rounded.AspectRatio,
+                            title = "画面比例",
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            for (mode in VideoAspectMode.entries) {
+                                AurefinExpressiveChip(
+                                    label = mode.displayLabel,
+                                    selected = mpvState.aspectRatioMode == mode,
+                                    onClick = { onSelectAspectRatio(mode) },
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+
                         DrawerSectionHeader(
                             icon = Icons.Rounded.Speed,
                             title = "播放倍速",

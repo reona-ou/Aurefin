@@ -45,6 +45,9 @@ interface AurefinPlayerController {
     fun selectAudioTrack(trackId: Int)
     fun selectSubtitleTrack(trackId: Int?)
     fun addExternalSubtitle(source: ExternalSubtitleSource, select: Boolean = false)
+    fun setSubtitleDelay(seconds: Double) = Unit
+    fun setSubtitleStyle(scale: Float, verticalPosition: Int, backgroundAlpha: Float) = Unit
+    fun setAspectRatioMode(mode: VideoAspectMode) = Unit
     fun setHardwareDecodeMode(mode: HardwareDecodeMode)
     fun setStatsObservingEnabled(enabled: Boolean) = Unit
 
@@ -128,6 +131,19 @@ class StubPlayerController(
     override fun selectAudioTrack(trackId: Int) = Unit
     override fun selectSubtitleTrack(trackId: Int?) = Unit
     override fun addExternalSubtitle(source: ExternalSubtitleSource, select: Boolean) = Unit
+    override fun setSubtitleDelay(seconds: Double) {
+        _state.update { it.copy(subtitleDelaySeconds = seconds.coerceIn(-30.0, 30.0)) }
+    }
+
+    override fun setSubtitleStyle(scale: Float, verticalPosition: Int, backgroundAlpha: Float) {
+        val style = SubtitleStyle(scale, verticalPosition, backgroundAlpha).normalized()
+        _state.update { it.copy(subtitleStyle = style) }
+    }
+
+    override fun setAspectRatioMode(mode: VideoAspectMode) {
+        _state.update { it.copy(aspectRatioMode = mode) }
+    }
+
     override fun setHardwareDecodeMode(mode: HardwareDecodeMode) {
         _state.update { it.copy(configuredHwdec = mode, hardwareDecoder = mode.shortCode) }
     }

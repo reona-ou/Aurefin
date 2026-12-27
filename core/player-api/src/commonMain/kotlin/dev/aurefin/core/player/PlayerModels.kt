@@ -2,6 +2,88 @@ package dev.aurefin.core.player
 
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlin.math.roundToInt
+
+enum class VideoAspectMode(
+    val shortCode: String,
+    val displayLabel: String,
+    val mpvAspectOverride: String,
+    val mpvPanscan: Double,
+    val mpvKeepAspect: Boolean = true,
+) {
+    FIT(
+        shortCode = "fit",
+        displayLabel = "适应",
+        mpvAspectOverride = "-1",
+        mpvPanscan = 0.0,
+    ),
+    FILL(
+        shortCode = "fill",
+        displayLabel = "铺满裁剪",
+        mpvAspectOverride = "-1",
+        mpvPanscan = 1.0,
+    ),
+    STRETCH(
+        shortCode = "stretch",
+        displayLabel = "拉伸",
+        mpvAspectOverride = "-1",
+        mpvPanscan = 0.0,
+        mpvKeepAspect = false,
+    ),
+    RATIO_16_9(
+        shortCode = "16:9",
+        displayLabel = "16:9",
+        mpvAspectOverride = "16:9",
+        mpvPanscan = 0.0,
+    ),
+    RATIO_4_3(
+        shortCode = "4:3",
+        displayLabel = "4:3",
+        mpvAspectOverride = "4:3",
+        mpvPanscan = 0.0,
+    ),
+    RATIO_21_9(
+        shortCode = "21:9",
+        displayLabel = "21:9",
+        mpvAspectOverride = "21:9",
+        mpvPanscan = 0.0,
+    ),
+    ;
+
+    companion object {
+        fun fromShortCode(raw: String?): VideoAspectMode {
+            val normalized = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.shortCode == normalized } ?: FIT
+        }
+    }
+}
+
+data class SubtitleStyle(
+    val scale: Float = 1.0f,
+    val verticalPosition: Int = 95,
+    val backgroundAlpha: Float = 0.0f,
+) {
+    fun normalized(): SubtitleStyle = SubtitleStyle(
+        scale = scale.coerceIn(0.5f, 2.5f),
+        verticalPosition = verticalPosition.coerceIn(10, 100),
+        backgroundAlpha = backgroundAlpha.coerceIn(0f, 1f),
+    )
+
+    /**
+     * Converts [backgroundAlpha] to mpv's `#AARRGGBB` hex string for `sub-back-color`.
+     */
+    fun toMpvBackColor(): String {
+        val alphaByte = (backgroundAlpha.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+        val hex = alphaByte.toString(16).uppercase().padStart(2, '0')
+        return "#${hex}000000"
+    }
+
+    companion object {
+        val STANDARD = SubtitleStyle(scale = 1.0f, verticalPosition = 95, backgroundAlpha = 0.0f)
+        val LARGE = SubtitleStyle(scale = 1.25f, verticalPosition = 92, backgroundAlpha = 0.0f)
+        val BOXED = SubtitleStyle(scale = 1.05f, verticalPosition = 94, backgroundAlpha = 0.65f)
+    }
+}
 
 enum class PlayerPlaybackStatus {
     IDLE,
@@ -108,6 +190,9 @@ data class PlayerEngineState(
     val speed: Double = 1.0,
     val hardwareDecoder: String = "auto",
     val configuredHwdec: HardwareDecodeMode = HardwareDecodeMode.HARDWARE_DIRECT,
+    val subtitleDelaySeconds: Double = 0.0,
+    val subtitleStyle: SubtitleStyle = SubtitleStyle.STANDARD,
+    val aspectRatioMode: VideoAspectMode = VideoAspectMode.FIT,
     val videoCodec: String? = null,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,

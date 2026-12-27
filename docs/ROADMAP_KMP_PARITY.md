@@ -199,6 +199,12 @@ Aurefin/
   - 新增「**章节**」与「**待播队列**」Tab，支持直接点击跳转章节或切集。
   - 字幕区块新增延迟微调（`±0.1s`）、样式预设和「**加载本地字幕**」入口（Desktop 调系统文件选择器，Android 调 SAF `OpenDocument`，接入 `addExternalSubtitle`）。
   - 偏好设置持久化至 `PlayerPreferences`。
+- **实施状态（阶段三 Batch 1 已完成）**：
+  - `:core:player-api`：新增 `VideoAspectMode`（6 种比例 + `mpvKeepAspect` / `mpvAspectOverride` / `mpvPanscan`）、`SubtitleStyle`（`normalized()` / `toMpvBackColor()` / `STANDARD` / `LARGE` / `BOXED`），扩展 `PlayerEngineState` 与 `AurefinPlayerController`（含默认 no-op 与 `StubPlayerController` 实现）。
+  - `:core:player-mpv`：`LibMpvPlayerController` 接入 `sub-delay` / `sub-scale` / `sub-pos` / `sub-back-color` / `keepaspect` / `video-aspect-override` / `panscan`，并在 `initializeContextLocked` 启动时恢复已保存偏好。
+  - `:core:database`：`PlayerPreferences` 与 `AurefinLocalStore` 新增并持久化 `subtitleDelaySeconds`、`subtitleScale`、`subtitleVerticalPosition`、`subtitleBackgroundAlpha`、`aspectRatioModeCode`。
+  - `:feature:player`：`PlayerDrawerTab` 新增 `CHAPTERS` / `QUEUE`；新增 `expect/actual` `pickLocalSubtitleFile()`（Desktop Swing `FileDialog`，Android 占位返回 `null` 待阶段四接 SAF `OpenDocument`）；`PlayerTrackDrawer` 增加「章节」「队列」Tab、字幕延迟 `±0.1s`/重置、3 套样式预设、「加载本地字幕」与「画面比例」芯片组；`PlayerSessionController` 接线并在启动时回放偏好。
+  - 测试：`PlayerAdvancedControlsTest`（3：比例映射、字幕样式归一化与 hex、`StubPlayerController` 状态更新），`AurefinLocalStoreTest` 扩展新偏好读写断言；`./gradlew test allTests :app-android:assembleDebug` 全绿（累计 129 项独立测试、0 失败）。
 
 ### 5.2 多账号 / 多服务器切换与 PIN 锁
 - **数据层（含 Schema 迁移）**：
@@ -224,7 +230,8 @@ Aurefin/
 - **离线播放与重连回放**：断网或进入离线库时直接加载本地媒体与元数据；`ServerAddressManager` 探测到服务器恢复可达后自动按时间戳回放 `pending_playback_sync`。
 
 ### 5.5 阶段三验收清单
-- [ ] 播放器支持字幕延迟/样式、本地字幕加载、画面宽高比切换、章节与待播队列抽屉
+- [x] 播放器支持字幕延迟/样式、本地字幕加载、画面宽高比切换、章节与待播队列抽屉
+  - 进度：阶段三 Batch 1（§5.1）已完成（Desktop 系统 `FileDialog` 选字幕已接线；Android SAF `OpenDocument` 待阶段四接入）；`./gradlew test allTests :app-android:assembleDebug` 全绿（129 项独立测试、0 失败）。
 - [ ] `server_session` 主键迁移完成且兼容老数据，支持多服务器/同服多账号无缝切换与可选 PIN 锁
 - [ ] 管理员可在详情页与服务器设置页刷新/编辑元数据及触发扫库
 - [ ] 支持单集/整季下载、离线播放与联网后观看进度自动同步

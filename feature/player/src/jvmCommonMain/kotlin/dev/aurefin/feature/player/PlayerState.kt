@@ -35,6 +35,8 @@ data class PlayerLaunchInput(
 
 enum class PlayerDrawerTab {
     TRACKS,
+    CHAPTERS,
+    QUEUE,
     SETTINGS,
 }
 

@@ -74,4 +74,9 @@ data class PlayerPreferences(
     val autoSkipIntro: Boolean = false,
     val autoSkipOutro: Boolean = false,
     val autoPlayNextEpisode: Boolean = true,
+    val subtitleDelaySeconds: Double = 0.0,
+    val subtitleScale: Float = 1.0f,
+    val subtitleVerticalPosition: Int = 95,
+    val subtitleBackgroundAlpha: Float = 0.0f,
+    val aspectRatioModeCode: String = "fit",
 )

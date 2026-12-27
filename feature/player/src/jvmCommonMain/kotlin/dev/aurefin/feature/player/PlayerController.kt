@@ -29,6 +29,8 @@ import dev.aurefin.core.player.PlayerPlaybackStatus
 import dev.aurefin.core.player.PlayerStatsState
 import dev.aurefin.core.player.PlayerTimeState
 import dev.aurefin.core.player.PlayerTrackState
+import dev.aurefin.core.player.SubtitleStyle
+import dev.aurefin.core.player.VideoAspectMode
 import dev.aurefin.core.player.SmtcCommand
 import dev.aurefin.core.player.SmtcMetadata
 import dev.aurefin.core.player.SmtcPlaybackState
@@ -191,6 +193,13 @@ class PlayerSessionController(
         val initial = currentLaunch
         scope.launch {
             val prefs = runCatching { localStore.loadPlayerPreferences() }.getOrDefault(PlayerPreferences())
+            mpvController.setSubtitleDelay(prefs.subtitleDelaySeconds)
+            mpvController.setSubtitleStyle(
+                scale = prefs.subtitleScale,
+                verticalPosition = prefs.subtitleVerticalPosition,
+                backgroundAlpha = prefs.subtitleBackgroundAlpha,
+            )
+            mpvController.setAspectRatioMode(VideoAspectMode.fromShortCode(prefs.aspectRatioModeCode))
             _uiState.update {
                 it.copy(
                     autoSkipIntro = prefs.autoSkipIntro,
@@ -325,6 +334,17 @@ class PlayerSessionController(
         val state = _uiState.value
         if (!state.hasPreviousEpisode) return false
         switchToQueueIndex(state.launch.currentQueueIndex - 1)
+        return true
+    }
+
+    fun jumpToQueueIndex(targetIndex: Int): Boolean {
+        val state = _uiState.value
+        if (targetIndex !in state.launch.episodeQueue.indices) return false
+        if (targetIndex == state.launch.currentQueueIndex) {
+            closeDrawer()
+            return true
+        }
+        switchToQueueIndex(targetIndex)
         return true
     }
 
@@ -497,13 +517,83 @@ class PlayerSessionController(
 
     private fun persistPlayerPreferences() {
         val ui = _uiState.value
+        val mpv = mpvController.state.value
         val prefs = PlayerPreferences(
             autoSkipIntro = ui.autoSkipIntro,
             autoSkipOutro = ui.autoSkipOutro,
             autoPlayNextEpisode = ui.autoPlayNextEpisode,
+            subtitleDelaySeconds = mpv.subtitleDelaySeconds,
+            subtitleScale = mpv.subtitleStyle.scale,
+            subtitleVerticalPosition = mpv.subtitleStyle.verticalPosition,
+            subtitleBackgroundAlpha = mpv.subtitleStyle.backgroundAlpha,
+            aspectRatioModeCode = mpv.aspectRatioMode.shortCode,
         )
         scope.launch {
             runCatching { localStore.savePlayerPreferences(prefs) }
+        }
+    }
+
+    fun adjustSubtitleDelay(deltaSeconds: Double) {
+        val current = mpvController.state.value.subtitleDelaySeconds
+        val next = ((current + deltaSeconds).coerceIn(-30.0, 30.0) * 10.0).roundToLong() / 10.0
+        mpvController.setSubtitleDelay(next)
+        persistPlayerPreferences()
+        val label = if (next >= 0.0) String.format(Locale.US, "+%.1fs", next) else String.format(Locale.US, "%.1fs", next)
+        showToast("字幕延迟：$label")
+        pokeOsd()
+    }
+
+    fun resetSubtitleDelay() {
+        mpvController.setSubtitleDelay(0.0)
+        persistPlayerPreferences()
+        showToast("字幕延迟：已重置 (0.0s)")
+        pokeOsd()
+    }
+
+    fun applySubtitleStyle(style: SubtitleStyle, label: String? = null) {
+        val normalized = style.normalized()
+        mpvController.setSubtitleStyle(
+            scale = normalized.scale,
+            verticalPosition = normalized.verticalPosition,
+            backgroundAlpha = normalized.backgroundAlpha,
+        )
+        persistPlayerPreferences()
+        if (!label.isNullOrBlank()) {
+            showToast("字幕样式：$label")
+        }
+        pokeOsd()
+    }
+
+    fun setAspectRatioMode(mode: VideoAspectMode) {
+        mpvController.setAspectRatioMode(mode)
+        persistPlayerPreferences()
+        showToast("画面比例：${mode.displayLabel}")
+        pokeOsd()
+    }
+
+    fun loadLocalSubtitle(path: String) {
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return
+        val fileName = trimmed.substringAfterLast('/').substringAfterLast('\\').ifBlank { "本地字幕" }
+        mpvController.addExternalSubtitle(
+            source = ExternalSubtitleSource(
+                url = trimmed,
+                title = fileName,
+                language = null,
+                isDefault = true,
+            ),
+            select = true,
+        )
+        showToast("已加载字幕：$fileName")
+        pokeOsd()
+    }
+
+    fun pickAndLoadLocalSubtitle() {
+        scope.launch {
+            val selected = pickLocalSubtitleFile()
+            if (selected != null) {
+                loadLocalSubtitle(selected)
+            }
         }
     }
 

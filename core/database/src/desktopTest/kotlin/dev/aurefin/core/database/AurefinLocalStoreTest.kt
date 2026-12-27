@@ -122,18 +122,33 @@ class AurefinLocalStoreTest {
         assertEquals(false, defaults.autoSkipIntro)
         assertEquals(false, defaults.autoSkipOutro)
         assertEquals(true, defaults.autoPlayNextEpisode)
+        assertEquals(0.0, defaults.subtitleDelaySeconds)
+        assertEquals(1.0f, defaults.subtitleScale)
+        assertEquals(95, defaults.subtitleVerticalPosition)
+        assertEquals(0.0f, defaults.subtitleBackgroundAlpha)
+        assertEquals("fit", defaults.aspectRatioModeCode)
 
         store.savePlayerPreferences(
             PlayerPreferences(
                 autoSkipIntro = true,
                 autoSkipOutro = true,
                 autoPlayNextEpisode = false,
+                subtitleDelaySeconds = -0.3,
+                subtitleScale = 1.25f,
+                subtitleVerticalPosition = 90,
+                subtitleBackgroundAlpha = 0.65f,
+                aspectRatioModeCode = "fill",
             ),
         )
         val reloaded = store.loadPlayerPreferences()
         assertEquals(true, reloaded.autoSkipIntro)
         assertEquals(true, reloaded.autoSkipOutro)
         assertEquals(false, reloaded.autoPlayNextEpisode)
+        assertEquals(-0.3, reloaded.subtitleDelaySeconds)
+        assertEquals(1.25f, reloaded.subtitleScale)
+        assertEquals(90, reloaded.subtitleVerticalPosition)
+        assertEquals(0.65f, reloaded.subtitleBackgroundAlpha)
+        assertEquals("fill", reloaded.aspectRatioModeCode)
 
         store.setPreference(AurefinLocalStore.PREF_APPEARANCE_MODE, "system")
         assertEquals("system", store.getPreference(AurefinLocalStore.PREF_APPEARANCE_MODE))

@@ -293,6 +293,11 @@ class AurefinLocalStore(
             autoSkipIntro = all[PREF_AUTO_SKIP_INTRO]?.toBooleanStrictOrNull() ?: false,
             autoSkipOutro = all[PREF_AUTO_SKIP_OUTRO]?.toBooleanStrictOrNull() ?: false,
             autoPlayNextEpisode = all[PREF_AUTO_PLAY_NEXT]?.toBooleanStrictOrNull() ?: true,
+            subtitleDelaySeconds = all[PREF_SUBTITLE_DELAY]?.toDoubleOrNull() ?: 0.0,
+            subtitleScale = all[PREF_SUBTITLE_SCALE]?.toFloatOrNull() ?: 1.0f,
+            subtitleVerticalPosition = all[PREF_SUBTITLE_POS]?.toIntOrNull() ?: 95,
+            subtitleBackgroundAlpha = all[PREF_SUBTITLE_BG_ALPHA]?.toFloatOrNull() ?: 0.0f,
+            aspectRatioModeCode = all[PREF_ASPECT_RATIO_MODE] ?: "fit",
         )
     }
 
@@ -303,6 +308,11 @@ class AurefinLocalStore(
                 queries.upsertPreference(PREF_AUTO_SKIP_INTRO, prefs.autoSkipIntro.toString(), now)
                 queries.upsertPreference(PREF_AUTO_SKIP_OUTRO, prefs.autoSkipOutro.toString(), now)
                 queries.upsertPreference(PREF_AUTO_PLAY_NEXT, prefs.autoPlayNextEpisode.toString(), now)
+                queries.upsertPreference(PREF_SUBTITLE_DELAY, prefs.subtitleDelaySeconds.toString(), now)
+                queries.upsertPreference(PREF_SUBTITLE_SCALE, prefs.subtitleScale.toString(), now)
+                queries.upsertPreference(PREF_SUBTITLE_POS, prefs.subtitleVerticalPosition.toString(), now)
+                queries.upsertPreference(PREF_SUBTITLE_BG_ALPHA, prefs.subtitleBackgroundAlpha.toString(), now)
+                queries.upsertPreference(PREF_ASPECT_RATIO_MODE, prefs.aspectRatioModeCode, now)
             }
         }
     }
@@ -314,6 +324,11 @@ class AurefinLocalStore(
         const val PREF_AUTO_SKIP_INTRO = "player.auto_skip_intro"
         const val PREF_AUTO_SKIP_OUTRO = "player.auto_skip_outro"
         const val PREF_AUTO_PLAY_NEXT = "player.auto_play_next_episode"
+        const val PREF_SUBTITLE_DELAY = "player.subtitle_delay_seconds"
+        const val PREF_SUBTITLE_SCALE = "player.subtitle_scale"
+        const val PREF_SUBTITLE_POS = "player.subtitle_vertical_pos"
+        const val PREF_SUBTITLE_BG_ALPHA = "player.subtitle_bg_alpha"
+        const val PREF_ASPECT_RATIO_MODE = "player.aspect_ratio_mode"
         const val PREF_APPEARANCE_MODE = "ui.appearance_mode"
         const val PREF_APP_LANGUAGE = "ui.app_language"
         const val PREF_NAV_RAIL_EXPANDED = "ui.nav_rail_expanded"

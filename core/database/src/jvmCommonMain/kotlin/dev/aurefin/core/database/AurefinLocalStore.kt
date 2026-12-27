@@ -140,8 +140,16 @@ class AurefinLocalStore(
     ): Flow<ImmutableList<CachedMediaItem>> {
         val query = when (sortOrder) {
             LibrarySortOrder.NAME_ASC -> queries.selectMediaItemsByParent(serverId, parentId)
+            LibrarySortOrder.NAME_DESC -> queries.selectMediaItemsByParentNameDesc(serverId, parentId)
             LibrarySortOrder.YEAR_DESC -> queries.selectMediaItemsByParentYearDesc(serverId, parentId)
+            LibrarySortOrder.YEAR_ASC -> queries.selectMediaItemsByParentYearAsc(serverId, parentId)
             LibrarySortOrder.RATING_DESC -> queries.selectMediaItemsByParentRatingDesc(serverId, parentId)
+            // Remote-only orders (date added / recently played / random) are never served from local cache;
+            // fall back to name order defensively.
+            LibrarySortOrder.DATE_ADDED_DESC,
+            LibrarySortOrder.RECENTLY_PLAYED_DESC,
+            LibrarySortOrder.RANDOM,
+            -> queries.selectMediaItemsByParent(serverId, parentId)
         }
         return query.asFlow()
             .mapToList(ioDispatcher)

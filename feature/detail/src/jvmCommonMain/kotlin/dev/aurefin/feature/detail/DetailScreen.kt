@@ -47,6 +47,8 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Icon
@@ -58,7 +60,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,6 +102,7 @@ import dev.aurefin.core.jellyfin.JellyfinEpisodeSummary
 import dev.aurefin.core.jellyfin.JellyfinMediaSourceOption
 import dev.aurefin.core.jellyfin.JellyfinPersonSummary
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.launch
 
 /**
  * Detail Screen (follows global dark/light theme):
@@ -115,6 +121,9 @@ fun DetailScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
+    val playlistState by controller.playlistActions.state.collectAsState()
+    val actionScope = rememberCoroutineScope()
+    var showPlaylistDialog by remember { mutableStateOf(false) }
 
     run {
         val listState = rememberLazyListState()
@@ -268,6 +277,16 @@ fun DetailScreen(
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                 )
+                                AurefinExpressiveIconButton(
+                                    icon = Icons.Rounded.PlaylistAdd,
+                                    contentDescription = "添加到播放列表",
+                                    onClick = {
+                                        controller.playlistActions.refresh()
+                                        showPlaylistDialog = true
+                                    },
+                                    size = 36.dp,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
 
                         }
@@ -381,11 +400,25 @@ fun DetailScreen(
                                         state.progressFraction > 0.01f && !state.played -> "继续播放"
                                         else -> "立即播放"
                                     }
+                                    val containerReady = !state.isContainer || state.childItems.isNotEmpty()
                                     AurefinMorphingButton(
-                                        text = playLabel,
+                                        text = if (state.isContainer) "播放全部" else playLabel,
                                         icon = Icons.Rounded.PlayArrow,
+                                        enabled = containerReady,
                                         onClick = { onPlay(controller.buildPlaybackRequest()) },
                                     )
+                                    if (state.canShuffle) {
+                                        AurefinMorphingButton(
+                                            text = "随机播放",
+                                            icon = Icons.Rounded.Shuffle,
+                                            enabled = containerReady,
+                                            onClick = {
+                                                actionScope.launch {
+                                                    controller.buildShuffleRequest()?.let(onPlay)
+                                                }
+                                            },
+                                        )
+                                    }
                                     if (state.isLoading) {
                                         Text(
                                             text = "正在同步详情...",
@@ -404,6 +437,89 @@ fun DetailScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.graphicsLayer { alpha = detailBodyAlpha.value },
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // BoxSet / Playlist children strip
+            if (state.isContainer) {
+                item(key = "container_items", contentType = "container_items") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = if (state.isPlaylist) "播放列表内容" else "合集内容",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (state.childItems.isNotEmpty()) {
+                                Text(
+                                    text = state.childItems.size.toString(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        when {
+                            state.isLoadingChildren && state.childItems.isEmpty() -> {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(120.dp),
+                                ) {
+                                    AurefinMorphingLoadingIndicator(size = 32.dp)
+                                }
+                            }
+                            state.childItems.isEmpty() -> {
+                                Text(
+                                    text = "暂无条目",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            else -> {
+                                val childRowState = rememberLazyListState()
+                                AurefinHorizontalShelf(listState = childRowState) { shelfModifier ->
+                                    LazyRow(
+                                        state = childRowState,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                        modifier = shelfModifier.hoverBleed(verticalBleed = 12.dp, horizontalBleed = 8.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                                    ) {
+                                        items(
+                                            items = state.childItems,
+                                            key = { it.id },
+                                            contentType = { it.itemType },
+                                        ) { child ->
+                                            val cardText = remember(child) { containerChildCardText(child) }
+                                            AurefinPosterCard(
+                                                title = cardText.first,
+                                                subtitle = cardText.second,
+                                                progressFraction = child.progressFraction,
+                                                played = child.played,
+                                                onClick = { onOpenSimilar(child) },
+                                                modifier = Modifier.width(148.dp),
+                                            ) {
+                                                AurefinPosterImage(
+                                                    serverUrl = state.serverUrl,
+                                                    itemId = child.id,
+                                                    imageTag = child.primaryImageTag,
+                                                    targetWidth = 168.dp,
+                                                    contentDescription = child.name,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -612,6 +728,27 @@ fun DetailScreen(
             )
         }
     }
+
+    if (showPlaylistDialog) {
+        PlaylistActionDialog(
+            state = playlistState,
+            onAdd = controller.playlistActions::add,
+            onRemove = controller.playlistActions::remove,
+            onCreate = controller.playlistActions::createAndAdd,
+            onRetry = controller.playlistActions::refresh,
+            onDismiss = { showPlaylistDialog = false },
+        )
+    }
+}
+
+private fun containerChildCardText(item: CachedMediaItem): Pair<String, String?> {
+    if (!item.itemType.equals("Episode", ignoreCase = true)) {
+        return item.name to item.productionYear?.toString()
+    }
+    val code = formatEpisodeCode(item.seasonNumber, item.episodeNumber)
+    val series = item.seriesName?.takeIf { it.isNotBlank() }
+    val subtitle = listOfNotNull(code.takeIf { it.isNotBlank() }, item.name).joinToString(" ")
+    return if (series != null) series to subtitle else item.name to code.takeIf { it.isNotBlank() }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

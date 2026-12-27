@@ -138,10 +138,20 @@ SELECT * FROM media_item
 WHERE server_id = ? AND parent_id = ?
 ORDER BY name COLLATE NOCASE ASC;
 
+selectMediaItemsByParentNameDesc:
+SELECT * FROM media_item
+WHERE server_id = ? AND parent_id = ?
+ORDER BY name COLLATE NOCASE DESC;
+
 selectMediaItemsByParentYearDesc:
 SELECT * FROM media_item
 WHERE server_id = ? AND parent_id = ?
 ORDER BY production_year DESC, name COLLATE NOCASE ASC;
+
+selectMediaItemsByParentYearAsc:
+SELECT * FROM media_item
+WHERE server_id = ? AND parent_id = ?
+ORDER BY production_year ASC, name COLLATE NOCASE ASC;
 
 selectMediaItemsByParentRatingDesc:
 SELECT * FROM media_item

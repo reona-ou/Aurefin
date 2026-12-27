@@ -109,6 +109,8 @@ import dev.aurefin.feature.detail.DetailController
 import dev.aurefin.feature.detail.DetailPrefetchCache
 import dev.aurefin.feature.detail.DetailScreen
 import dev.aurefin.feature.detail.PlaybackLaunchRequest
+import dev.aurefin.feature.detail.SHUFFLE_QUEUE_LIMIT
+import dev.aurefin.feature.detail.buildShuffleLaunchRequest
 import dev.aurefin.feature.favorites.FavoritesController
 import dev.aurefin.feature.favorites.FavoritesScreen
 import dev.aurefin.feature.home.HomeController
@@ -843,6 +845,26 @@ private fun AuthenticatedShell(
     }
     val openPlayCallback = remember { { req: PlaybackLaunchRequest -> openPlayAction(req) } }
 
+    // Library Shuffle: `SortBy=Random` movies + episodes become a ready-to-play queue.
+    val shuffleLibraryAction by rememberUpdatedState<(CachedLibraryView) -> Unit> { lib ->
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                container.jellyfinClient.fetchShuffleItems(
+                    parentId = lib.id,
+                    limit = SHUFFLE_QUEUE_LIMIT,
+                )
+            }
+            val request = buildShuffleLaunchRequest(
+                serverUrl = session.serverUrl,
+                items = result.getOrNull().orEmpty(),
+            )
+            if (request != null) {
+                openPlayAction(request)
+            }
+        }
+    }
+    val shuffleLibraryCallback = remember { { lib: CachedLibraryView -> shuffleLibraryAction(lib) } }
+
     val openSimilarAction by rememberUpdatedState { simItem: CachedMediaItem ->
         val navId = nextDetailNavId++
         val currentTop = overlayStack.lastOrNull() ?: baseTab
@@ -1162,6 +1184,7 @@ private fun AuthenticatedShell(
                                             controller = libCtrl,
                                             searchFocusRequester = if (isThisLibActive) searchFocusRequester else parkedFocusRequester,
                                             onOpenItem = openItemFromBaseTab,
+                                            onShuffle = shuffleLibraryCallback,
                                             onPrefetchItem = prefetchItemCallback,
                                         )
                                     }

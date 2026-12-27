@@ -48,6 +48,9 @@ data class DetailUiState(
     val episodes: ImmutableList<JellyfinEpisodeSummary> = persistentListOf(),
     val isLoadingEpisodes: Boolean = false,
     val similarItems: ImmutableList<CachedMediaItem> = persistentListOf(),
+    /** Children of a BoxSet or Playlist detail (movies / episodes / series). */
+    val childItems: ImmutableList<CachedMediaItem> = persistentListOf(),
+    val isLoadingChildren: Boolean = false,
     val isLoading: Boolean = true,
     val isUpdatingUserData: Boolean = false,
     val errorMessage: String? = null,
@@ -57,6 +60,20 @@ data class DetailUiState(
 
     val isSeries: Boolean
         get() = (detail?.itemType ?: seedItem.itemType).equals("Series", ignoreCase = true)
+
+    val isBoxSet: Boolean
+        get() = (detail?.itemType ?: seedItem.itemType).equals("BoxSet", ignoreCase = true)
+
+    val isPlaylist: Boolean
+        get() = (detail?.itemType ?: seedItem.itemType).equals("Playlist", ignoreCase = true)
+
+    /** Collections (`BoxSet`) and playlists render a children strip and support queue playback. */
+    val isContainer: Boolean
+        get() = isBoxSet || isPlaylist
+
+    /** Series, collections and playlists expose the "Shuffle play" action. */
+    val canShuffle: Boolean
+        get() = isSeries || isBoxSet || isPlaylist
 
     val played: Boolean
         get() = detail?.played ?: seedItem.played

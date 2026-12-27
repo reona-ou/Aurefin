@@ -55,6 +55,26 @@ class AurefinLocalStoreTest {
     }
 
     @Test
+    fun `library sort orders cover name desc and year asc with remote sort fallback`() = runTest {
+        val db = AurefinDatabaseFactory.create(path = null)
+        val store = AurefinLocalStore(db)
+        val alpha = sampleItem("a", "Alpha", year = 2022)
+        val beta = sampleItem("b", "Beta", year = 2020)
+        val gamma = sampleItem("c", "Gamma", year = 2024)
+        store.upsertLibraryItems("srv-1", "lib-movies", listOf(alpha, beta, gamma))
+
+        val nameDesc = store.observeLibraryItems("srv-1", "lib-movies", LibrarySortOrder.NAME_DESC).first()
+        assertEquals(listOf("c", "b", "a"), nameDesc.map { it.id })
+
+        val yearAsc = store.observeLibraryItems("srv-1", "lib-movies", LibrarySortOrder.YEAR_ASC).first()
+        assertEquals(listOf("b", "a", "c"), yearAsc.map { it.id })
+
+        // Remote-only orders are never served from SQLite; fallback keeps name order and never throws.
+        val remoteFallback = store.observeLibraryItems("srv-1", "lib-movies", LibrarySortOrder.RANDOM).first()
+        assertEquals(listOf("a", "b", "c"), remoteFallback.map { it.id })
+    }
+
+    @Test
     fun `color cache round trips seed color by itemId and imageTag`() = runTest {
         val db = AurefinDatabaseFactory.create(path = null)
         val store = AurefinLocalStore(db)

@@ -44,7 +44,7 @@ data class JellyfinGlobalSearchResult(
                     "movie" -> movies += item
                     "series" -> series += item
                     "episode" -> episodes += item
-                    "boxset" -> collections += item
+                    "boxset", "playlist" -> collections += item
                 }
             }
             return JellyfinGlobalSearchResult(

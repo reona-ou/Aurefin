@@ -9,8 +9,13 @@ enum class HomeSectionKey(val value: String) {
 
 enum class LibrarySortOrder {
     NAME_ASC,
+    NAME_DESC,
     YEAR_DESC,
+    YEAR_ASC,
     RATING_DESC,
+    DATE_ADDED_DESC,
+    RECENTLY_PLAYED_DESC,
+    RANDOM,
 }
 
 data class CachedSession(

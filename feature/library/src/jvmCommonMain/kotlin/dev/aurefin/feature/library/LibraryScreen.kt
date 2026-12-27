@@ -27,9 +27,15 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,13 +47,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import dev.aurefin.core.database.CachedLibraryView
 import dev.aurefin.core.database.CachedMediaItem
 import dev.aurefin.core.database.LibrarySortOrder
 import dev.aurefin.core.designsystem.AurefinExpressiveChip
@@ -70,11 +79,13 @@ fun LibraryScreen(
     controller: LibraryController,
     searchFocusRequester: FocusRequester,
     onOpenItem: (CachedMediaItem) -> Unit,
+    onShuffle: ((CachedLibraryView) -> Unit)? = null,
     onPrefetchItem: ((CachedMediaItem) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
     val gridState = rememberLazyGridState()
+    var filterDialogOpen by remember { mutableStateOf(false) }
 
     val shouldLoadMore by remember(state.hasMore) {
         derivedStateOf {
@@ -236,28 +247,83 @@ fun LibraryScreen(
                 },
             ) {
                 AurefinFloatingToolbar {
+                    var sortMenuOpen by remember { mutableStateOf(false) }
+                    Box {
+                        AurefinExpressiveChip(
+                            label = "排序：${librarySortLabel(state.sortOrder)}",
+                            selected = false,
+                            icon = Icons.Rounded.Sort,
+                            onClick = { sortMenuOpen = true },
+                        )
+                        DropdownMenu(
+                            expanded = sortMenuOpen,
+                            onDismissRequest = { sortMenuOpen = false },
+                        ) {
+                            LibrarySortOrder.entries.forEach { order ->
+                                DropdownMenuItem(
+                                    text = { Text(librarySortLabel(order), style = MaterialTheme.typography.bodyMedium) },
+                                    trailingIcon = if (state.sortOrder == order) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        sortMenuOpen = false
+                                        controller.onSortOrderChange(order)
+                                    },
+                                )
+                            }
+                        }
+                    }
                     AurefinExpressiveChip(
-                        label = "按名称",
-                        selected = state.sortOrder == LibrarySortOrder.NAME_ASC,
-                        onClick = { controller.onSortOrderChange(LibrarySortOrder.NAME_ASC) },
+                        label = if (state.filters.isActive) "筛选 · ${state.filters.activeCount}" else "筛选",
+                        selected = state.filters.isActive,
+                        icon = Icons.Rounded.FilterList,
+                        onClick = { filterDialogOpen = true },
                     )
-                    AurefinExpressiveChip(
-                        label = "按年份",
-                        selected = state.sortOrder == LibrarySortOrder.YEAR_DESC,
-                        onClick = { controller.onSortOrderChange(LibrarySortOrder.YEAR_DESC) },
-                    )
-                    AurefinExpressiveChip(
-                        label = "按评分",
-                        selected = state.sortOrder == LibrarySortOrder.RATING_DESC,
-                        onClick = { controller.onSortOrderChange(LibrarySortOrder.RATING_DESC) },
-                    )
-                    AurefinToolbarDivider()
                     AurefinExpressiveChip(
                         label = "仅看未播",
-                        selected = state.unplayedOnly,
+                        selected = state.filters.unplayedOnly,
                         onClick = controller::onToggleUnplayedOnly,
                     )
+                    AurefinExpressiveChip(
+                        label = "仅看收藏",
+                        selected = state.filters.favoritesOnly,
+                        onClick = controller::onToggleFavoritesOnly,
+                    )
+                    if (state.filters.isActive) {
+                        AurefinExpressiveChip(
+                            label = "清空筛选",
+                            selected = false,
+                            onClick = controller::clearFilters,
+                        )
+                    }
+                    if (onShuffle != null) {
+                        AurefinToolbarDivider()
+                        AurefinExpressiveChip(
+                            label = "随机播放",
+                            selected = false,
+                            icon = Icons.Rounded.Shuffle,
+                            onClick = { state.library?.let(onShuffle) },
+                        )
+                    }
                 }
+            }
+
+            if (filterDialogOpen) {
+                LibraryFilterDialog(
+                    filters = state.filters,
+                    available = state.availableFilters,
+                    isLoading = state.isLoadingFilters,
+                    onToggleUnplayed = controller::onToggleUnplayedOnly,
+                    onToggleFavorites = controller::onToggleFavoritesOnly,
+                    onToggleGenre = controller::onToggleGenre,
+                    onToggleYear = controller::onToggleYear,
+                    onToggleTag = controller::onToggleTag,
+                    onToggleOfficialRating = controller::onToggleOfficialRating,
+                    onClear = controller::clearFilters,
+                    onDismiss = { filterDialogOpen = false },
+                )
             }
 
         state.errorMessage?.let { msg ->
@@ -290,7 +356,11 @@ fun LibraryScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 Text(
-                    text = if (state.searchQuery.isNotBlank()) "未找到匹配「${state.searchQuery}」的条目" else "该媒体库暂无条目",
+                    text = when {
+                        state.filters.isActive -> "没有符合筛选条件的条目"
+                        state.searchQuery.isNotBlank() -> "未找到匹配「${state.searchQuery}」的条目"
+                        else -> "该媒体库暂无条目"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

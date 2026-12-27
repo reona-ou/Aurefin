@@ -156,6 +156,14 @@ Aurefin/
 - **多维筛选**：新增 `LibraryFilterState`（`unplayedOnly`、`favoritesOnly`、`selectedGenres`、`selectedYears`、`selectedTags`、`officialRatings`），新增 `fetchLibraryFilters(parentId)` 拉取可用筛选项。
 - **合集与播放列表**：支持浏览 `BoxSet`（合集）与 `Playlist`（播放列表），在详情页支持「添加到播放列表 / 从播放列表移除」。
 - **Shuffle 随机播放**：媒体库工具栏与剧集详情页新增「随机播放」按钮，调用 `SortBy=Random` 生成队列直接启动播放。
+- **落地记录**：
+  - `core:database`：`LibrarySortOrder` 新增 `NAME_DESC / YEAR_ASC / DATE_ADDED_DESC / RECENTLY_PLAYED_DESC / RANDOM`；`Aurefin.sq` 新增 `selectMediaItemsByParentNameDesc`、`selectMediaItemsByParentYearAsc`；`observeLibraryItems` 为远端排序提供 name 顺序防御性回退。
+  - `core:jellyfin`：`JellyfinSortMode` 扩展为 8 种（`NAME_ASC/NAME_DESC/DATE_ADDED_DESC/DATE_PLAYED_DESC/PREMIERE_YEAR_DESC/PREMIERE_YEAR_ASC/COMMUNITY_RATING_DESC/RANDOM`），`fetchLibraryItems` 增加 `favoritesOnly`、`genres`、`years`、`tags`、`officialRatings` 参数并映射到 `getItems`（`includeItemTypes` 增加 `BOX_SET`、`PLAYLIST`、`VIDEO`，`ALLOWED_LIBRARY_TYPES` 增加 `playlists`）；新增 `JellyfinLibraryModels.kt`（`JellyfinLibraryFilters`、`JellyfinPlaylistSummary`）与 `fetchLibraryFilters(parentId)`（`filterApi.getQueryFiltersLegacy` → genres / years / tags / officialRatings 排序去重）；`JellyfinMediaSummary.playlistItemId` 记录播放列表条目 id；`searchGlobal` 媒体查询纳入 `PLAYLIST` 并归入「合集」分组。
+  - 播放列表/合集协议：`fetchBoxSetItems(boxSetId)`（`parentId` 直接子项，`recursive = false`）、`fetchPlaylistItems(playlistId)`（`playlistApi.getPlaylistItems`，带 `playlistItemId`）、`fetchShuffleItems(parentId, limit = 50)`（`includeItemTypes = [MOVIE, EPISODE, VIDEO]`、`recursive = true`、`SortBy = Random`）、`fetchUserPlaylists()`、`createPlaylist(name, itemIds)`、`addItemToPlaylist(playlistId, itemIds)`、`removeItemFromPlaylist(playlistId, entryIds)`（entry id 取 `playlistItemId`）。
+  - `:feature:library` 双通道：`LibraryFilterState`（`isActive` / `activeCount` / `toggle*`）+ `shouldUseRemoteChannel(query, filters, sortOrder)`；默认无筛选 + 基础排序走本地 SQLite 0ms SWR（后台同步仍写入 `media_item`），任一查询 / 筛选 / 远端排序走远端分页且**不写入本地缓存表**（`isLocalCacheable = !remote`，并在回写 state 前校验 library/query/filters/sort 快照防过期）；`loadNextPage()` 同时支持本地与远端通道；`LibraryScreen` 工具栏改为「排序：xxx」`DropdownMenu`（8 项）+ 「筛选 · N」弹窗（`LibraryFilterPanel`：观看状态/内容分级/类型/年份/标签 `FlowRow` 芯片）+ 仅看未播/仅看收藏/清空筛选 + 「随机播放」芯片；`LibraryController` 打开库时并发拉取筛选项 `fetchLibraryFilters`。
+  - `:feature:detail`：`DetailUiState` 增加 `childItems` / `isLoadingChildren` / `isBoxSet` / `isPlaylist` / `isContainer` / `canShuffle`；`DetailController.start()` 对 BoxSet / Playlist 并发加载子项（`fetchBoxSetItems` / `fetchPlaylistItems`），`buildPlaybackRequest()` 为合集/播放列表生成按序队列，`buildShuffleRequest()` 剧集/合集走 `fetchShuffleItems(series/boxSetId)`、播放列表走 `fetchPlaylistItems` 后本地 `shuffled()`；新增 `PlaybackQueueBuilder.kt`（`buildQueueLaunchRequest` / `buildShuffleLaunchRequest` / `buildContainerLaunchRequest` / `queueEntryTitle`，复用 `PlaybackLaunchRequest.episodeQueue + queueIndex`，无需改动 `PlayerLaunchInput`）；`DetailScreen` 顶部工具栏新增「添加到播放列表」图标按钮，`PlaylistActionPanel` 弹窗（新建并添加 / 逐项添加或移除 / 错误重试，`PlaylistActionController` 注入 5 个可测试网络 lambda，并发解析各播放列表成员 `membershipEntryIds`），hero 区为合集/播放列表显示「播放全部」并在 `canShuffle` 时显示「随机播放」，新增合集/播放列表子项横向轨道（点击 `onOpenSimilar` 进入子项详情）。
+  - `:app-shared`：`LibraryScreen(onShuffle)` 由 `AurefinApp.shuffleLibraryCallback` 实现：`scope.launch { withContext(Dispatchers.IO) { jellyfinClient.fetchShuffleItems(lib.id, 50) } }` → `buildShuffleLaunchRequest` → `openPlayAction(request)`。
+  - 测试：`AurefinLocalStoreTest` 增 NAME_DESC / YEAR_ASC / RANDOM 回退用例（database 7）；`JellyfinSearchModelsTest` 覆盖 Playlist 归入合集（jellyfin 12）；`LibraryFilterStateTest`（4：切换计数/双通道路由矩阵/状态派生/本地排序与标签）、`LibraryScreenRenderTest`（2：筛选面板 + 媒体库页面无头渲染，library 6）；`PlaybackQueueBuilderTest`（5：电影+单集队列、shuffle 集合、空结果、合集子项队列、标题格式）、`PlaylistActionControllerTest`（2：成员解析/添加/移除/新建 + 各类失败）、`DetailDialogsRenderTest`（1：播放列表面板无头渲染，detail 8）。
 
 ### 4.5 Trickplay 进度条缩略图预览
 - **协议**：解析 `BaseItemDto.trickplay`（`width`、`height`、`tileWidth`、`tileHeight`、`interval`），构建带多版本标识的雪碧图 URL `/Videos/{itemId}/Trickplay/{width}/{tileIndex}.jpg?mediaSourceId={mediaSourceId}`，并复用带鉴权头的 Coil `OkHttpClient` 拉取。
@@ -168,7 +176,8 @@ Aurefin/
   - 进度：Next Up 轨道与「收藏」聚合页（电影/剧集/单集分栏）Batch 1（§4.1），「全局搜索」页面 Batch 2（§4.2，Desktop `Ctrl+K` / `/`）均已完成；`./gradlew test allTests :app-android:assembleDebug` 103 测试 0 失败、APK 构建通过（真实服务器与模拟器交互未在自动化会话内实跑）。
 - [x] 详情页演职员可点击进入作品页，支持多级返回栈
   - 进度：Batch 2（§4.3）完成：`Detail → Person → Detail` 覆盖层栈逐级返回与动画，ZH/EN/JA 文案齐全。
-- [ ] 媒体库支持全部新增排序、多维筛选、合集/播放列表浏览与 Shuffle 随机播放
+- [x] 媒体库支持全部新增排序、多维筛选、合集/播放列表浏览与 Shuffle 随机播放
+  - 进度：Batch 3（§4.4）已完成：8 种排序、6 类筛选、BoxSet/Playlist 详情子项与播放列表弹窗、媒体库与详情 Shuffle 队列；`./gradlew test allTests :app-android:assembleDebug` 118 测试 0 失败、APK 构建通过（真实服务器联调未在自动化会话内实跑）。
 - [ ] 播放器进度条支持 Trickplay 实时缩略图预览且无内存泄漏
 
 ---

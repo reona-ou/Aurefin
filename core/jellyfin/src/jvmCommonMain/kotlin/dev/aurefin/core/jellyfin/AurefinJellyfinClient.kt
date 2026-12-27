@@ -16,7 +16,9 @@ import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.authenticationApi
+import org.jellyfin.sdk.api.client.extensions.filterApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
+import org.jellyfin.sdk.api.client.extensions.playlistApi
 import org.jellyfin.sdk.api.client.extensions.mediaInfoApi
 import org.jellyfin.sdk.api.client.extensions.personApi
 import org.jellyfin.sdk.api.client.extensions.sessionApi
@@ -32,12 +34,14 @@ import org.jellyfin.sdk.model.DeviceInfo
 import org.jellyfin.sdk.model.api.AuthenticateUserByName
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.CreatePlaylistDto
 import org.jellyfin.sdk.model.api.ImageType
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.MediaSegmentType
 import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaStreamType
+import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.PlayMethod
 import org.jellyfin.sdk.model.api.PlaybackInfoDto
 import org.jellyfin.sdk.model.api.PlaybackOrder
@@ -486,6 +490,7 @@ class AurefinJellyfinClient(
                         BaseItemKind.SERIES,
                         BaseItemKind.EPISODE,
                         BaseItemKind.BOX_SET,
+                        BaseItemKind.PLAYLIST,
                     ),
                     recursive = true,
                     searchTerm = term,
@@ -565,13 +570,22 @@ class AurefinJellyfinClient(
         sortMode: JellyfinSortMode = JellyfinSortMode.NAME_ASC,
         searchTerm: String? = null,
         unplayedOnly: Boolean = false,
+        favoritesOnly: Boolean = false,
+        genres: List<String> = emptyList(),
+        years: List<Int> = emptyList(),
+        tags: List<String> = emptyList(),
+        officialRatings: List<String> = emptyList(),
     ): Result<JellyfinPageResult> = executeWithFailover { api ->
         val userId = requireUserId()
         val (sortBy, sortOrder) = when (sortMode) {
             JellyfinSortMode.NAME_ASC -> listOf(ItemSortBy.SORT_NAME) to listOf(SortOrder.ASCENDING)
+            JellyfinSortMode.NAME_DESC -> listOf(ItemSortBy.SORT_NAME) to listOf(SortOrder.DESCENDING)
             JellyfinSortMode.DATE_ADDED_DESC -> listOf(ItemSortBy.DATE_CREATED) to listOf(SortOrder.DESCENDING)
+            JellyfinSortMode.DATE_PLAYED_DESC -> listOf(ItemSortBy.DATE_PLAYED, ItemSortBy.SORT_NAME) to listOf(SortOrder.DESCENDING, SortOrder.ASCENDING)
             JellyfinSortMode.PREMIERE_YEAR_DESC -> listOf(ItemSortBy.PRODUCTION_YEAR, ItemSortBy.SORT_NAME) to listOf(SortOrder.DESCENDING, SortOrder.ASCENDING)
+            JellyfinSortMode.PREMIERE_YEAR_ASC -> listOf(ItemSortBy.PRODUCTION_YEAR, ItemSortBy.SORT_NAME) to listOf(SortOrder.ASCENDING, SortOrder.ASCENDING)
             JellyfinSortMode.COMMUNITY_RATING_DESC -> listOf(ItemSortBy.COMMUNITY_RATING, ItemSortBy.SORT_NAME) to listOf(SortOrder.DESCENDING, SortOrder.ASCENDING)
+            JellyfinSortMode.RANDOM -> listOf(ItemSortBy.RANDOM) to listOf(SortOrder.ASCENDING)
         }
         val result = api.libraryApi.getItems(
             userId = userId,
@@ -581,6 +595,7 @@ class AurefinJellyfinClient(
                 BaseItemKind.MOVIE,
                 BaseItemKind.SERIES,
                 BaseItemKind.BOX_SET,
+                BaseItemKind.PLAYLIST,
                 BaseItemKind.VIDEO,
             ),
             sortBy = sortBy,
@@ -589,6 +604,11 @@ class AurefinJellyfinClient(
             limit = limit,
             searchTerm = searchTerm?.takeIf { it.isNotBlank() },
             isPlayed = if (unplayedOnly) false else null,
+            isFavorite = if (favoritesOnly) true else null,
+            genres = genres.takeIf { it.isNotEmpty() },
+            years = years.takeIf { it.isNotEmpty() },
+            tags = tags.takeIf { it.isNotEmpty() },
+            officialRatings = officialRatings.takeIf { it.isNotEmpty() },
             fields = JellyfinSlimFields.LIST_FIELDS,
             enableImageTypes = JellyfinSlimFields.LIST_IMAGE_TYPES,
         ).content
@@ -597,6 +617,172 @@ class AurefinJellyfinClient(
             items = result.items.map { it.toSummary(parentFallback = parentId) }.toImmutableList(),
             totalRecordCount = result.totalRecordCount,
         )
+    }
+
+    /** Server-side filter facets (genres / years / tags / official ratings) for a library. */
+    suspend fun fetchLibraryFilters(parentId: String): Result<JellyfinLibraryFilters> = executeWithFailover { api ->
+        val userId = requireUserId()
+        val result = api.filterApi.getQueryFiltersLegacy(
+            userId = userId,
+            parentId = UUID.fromString(parentId),
+            includeItemTypes = listOf(
+                BaseItemKind.MOVIE,
+                BaseItemKind.SERIES,
+                BaseItemKind.EPISODE,
+                BaseItemKind.BOX_SET,
+            ),
+            mediaTypes = listOf(MediaType.VIDEO),
+        ).content
+        JellyfinLibraryFilters(
+            genres = result.genres.orEmpty().sortedBy { it.lowercase() }.toImmutableList(),
+            years = result.years.orEmpty().sortedDescending().toImmutableList(),
+            tags = result.tags.orEmpty().sortedBy { it.lowercase() }.toImmutableList(),
+            officialRatings = result.officialRatings.orEmpty()
+                .sortedWith(compareBy<String> { it.length }.thenBy { it.lowercase() })
+                .toImmutableList(),
+        )
+    }
+
+    /** Direct children of a collection / BoxSet (movies, series, episodes or videos). */
+    suspend fun fetchBoxSetItems(
+        boxSetId: String,
+        startIndex: Int = 0,
+        limit: Int = 200,
+    ): Result<JellyfinPageResult> = executeWithFailover { api ->
+        val userId = requireUserId()
+        val result = api.libraryApi.getItems(
+            userId = userId,
+            parentId = UUID.fromString(boxSetId),
+            recursive = false,
+            includeItemTypes = listOf(
+                BaseItemKind.MOVIE,
+                BaseItemKind.SERIES,
+                BaseItemKind.EPISODE,
+                BaseItemKind.VIDEO,
+            ),
+            startIndex = startIndex,
+            limit = limit,
+            fields = JellyfinSlimFields.LIST_FIELDS,
+            enableImageTypes = JellyfinSlimFields.LIST_IMAGE_TYPES,
+        ).content
+        JellyfinPageResult(
+            items = result.items.map { it.toSummary(parentFallback = boxSetId) }.toImmutableList(),
+            totalRecordCount = result.totalRecordCount,
+        )
+    }
+
+    /** Ordered entries of a playlist (`/Playlists/{playlistId}/Items`), including entry ids. */
+    suspend fun fetchPlaylistItems(
+        playlistId: String,
+        startIndex: Int = 0,
+        limit: Int = 200,
+    ): Result<JellyfinPageResult> = executeWithFailover { api ->
+        val userId = requireUserId()
+        val result = api.playlistApi.getPlaylistItems(
+            playlistId = UUID.fromString(playlistId),
+            userId = userId,
+            startIndex = startIndex,
+            limit = limit,
+            fields = JellyfinSlimFields.LIST_FIELDS,
+            enableImageTypes = JellyfinSlimFields.LIST_IMAGE_TYPES,
+        ).content
+        JellyfinPageResult(
+            items = result.items.map { it.toSummary(parentFallback = playlistId) }.toImmutableList(),
+            totalRecordCount = result.totalRecordCount,
+        )
+    }
+
+    /**
+     * Random playable queue for Shuffle: movies + episodes under [parentId]
+     * (library, series, box set or season), `SortBy=Random`, slim fields only.
+     */
+    suspend fun fetchShuffleItems(
+        parentId: String,
+        limit: Int = 50,
+    ): Result<ImmutableList<JellyfinMediaSummary>> = executeWithFailover { api ->
+        val userId = requireUserId()
+        val result = api.libraryApi.getItems(
+            userId = userId,
+            parentId = UUID.fromString(parentId),
+            recursive = true,
+            includeItemTypes = listOf(BaseItemKind.MOVIE, BaseItemKind.EPISODE, BaseItemKind.VIDEO),
+            sortBy = listOf(ItemSortBy.RANDOM),
+            sortOrder = listOf(SortOrder.ASCENDING),
+            limit = limit,
+            fields = JellyfinSlimFields.LIST_FIELDS,
+            enableImageTypes = JellyfinSlimFields.LIST_IMAGE_TYPES,
+        ).content
+        result.items.map { it.toSummary(parentFallback = parentId) }.toImmutableList()
+    }
+
+    /** All playlists visible to the current user (`/Items?IncludeItemTypes=Playlist`). */
+    suspend fun fetchUserPlaylists(): Result<ImmutableList<JellyfinPlaylistSummary>> = executeWithFailover { api ->
+        val userId = requireUserId()
+        val result = api.libraryApi.getItems(
+            userId = userId,
+            includeItemTypes = listOf(BaseItemKind.PLAYLIST),
+            recursive = true,
+            sortBy = listOf(ItemSortBy.SORT_NAME),
+            sortOrder = listOf(SortOrder.ASCENDING),
+            fields = JellyfinSlimFields.LIST_FIELDS,
+            enableImageTypes = JellyfinSlimFields.LIST_IMAGE_TYPES,
+        ).content
+        result.items.map { dto ->
+            JellyfinPlaylistSummary(
+                id = dto.id.toString(),
+                name = dto.name ?: "Playlist",
+                itemCount = dto.childCount,
+                primaryImageTag = dto.imageTags?.get(ImageType.PRIMARY),
+            )
+        }.toImmutableList()
+    }
+
+    /** Creates a new video playlist (optionally seeded with [itemIds]); returns its id. */
+    suspend fun createPlaylist(
+        name: String,
+        itemIds: List<String> = emptyList(),
+    ): Result<String> = executeWithFailover { api ->
+        val userId = requireUserId()
+        val result = api.playlistApi.createPlaylist(
+            CreatePlaylistDto(
+                name = name,
+                ids = itemIds.map(UUID::fromString),
+                userId = userId,
+                mediaType = MediaType.VIDEO,
+                users = emptyList(),
+                isPublic = false,
+            ),
+        ).content
+        result.id.toString()
+    }
+
+    /** Appends items to the end of a playlist. */
+    suspend fun addItemToPlaylist(
+        playlistId: String,
+        itemIds: List<String>,
+    ): Result<Unit> = executeWithFailover { api ->
+        val userId = requireUserId()
+        api.playlistApi.addItemToPlaylist(
+            playlistId = UUID.fromString(playlistId),
+            ids = itemIds.map(UUID::fromString),
+            userId = userId,
+        )
+        Unit
+    }
+
+    /**
+     * Removes entries from a playlist. [entryIds] are playlist entry ids
+     * (`BaseItemDto.playlistItemId` returned by [fetchPlaylistItems]), not media item ids.
+     */
+    suspend fun removeItemFromPlaylist(
+        playlistId: String,
+        entryIds: List<String>,
+    ): Result<Unit> = executeWithFailover { api ->
+        api.playlistApi.removeItemFromPlaylist(
+            playlistId = playlistId,
+            entryIds = entryIds,
+        )
+        Unit
     }
 
     /**
@@ -1169,11 +1355,12 @@ class AurefinJellyfinClient(
             primaryImageTag = imageTags?.get(ImageType.PRIMARY),
             backdropImageTag = resolvedBackdropTag,
             backdropItemId = resolvedBackdropItemId,
+            playlistItemId = playlistItemId?.toString(),
         )
     }
 
     companion object {
-        private val ALLOWED_LIBRARY_TYPES = setOf("movies", "tvshows", "boxsets", "homevideos", "musicvideos", "")
+        private val ALLOWED_LIBRARY_TYPES = setOf("movies", "tvshows", "boxsets", "homevideos", "musicvideos", "playlists", "")
 
         fun normalizeServerUrl(raw: String): String {
             val trimmed = raw.trim().trimEnd('/')

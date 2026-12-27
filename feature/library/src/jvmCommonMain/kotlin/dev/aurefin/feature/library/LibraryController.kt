@@ -8,6 +8,7 @@ import dev.aurefin.core.database.LibrarySortOrder
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
 import dev.aurefin.core.jellyfin.JellyfinMediaSummary
 import dev.aurefin.core.jellyfin.JellyfinSortMode
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/**
+ * Dual-channel library controller:
+ * - **Local channel** (no query, no filters, basic sort): 0ms SQLite SWR via [observeLibraryItems],
+ *   background full-library sync persisted to SQLite (batched pages, single atomic upsert).
+ * - **Remote channel** (search query, any advanced filter, or remote-only sort such as date added /
+ *   recently played / random): pages directly from Jellyfin, never writes into the local cache table.
+ */
 class LibraryController(
     private val session: CachedSession,
     private val jellyfinClient: AurefinJellyfinClient,
@@ -32,6 +40,8 @@ class LibraryController(
     private var fetchJob: Job? = null
     private var searchJob: Job? = null
     private var urlSyncJob: Job? = null
+    private var filtersJob: Job? = null
+    private var openedLibraryId: String? = null
     private var nextStartIndex: Int = 0
     private val lastSyncedAtMs = mutableMapOf<String, Long>()
 
@@ -55,137 +65,101 @@ class LibraryController(
     }
 
     fun openLibrary(library: CachedLibraryView) {
-        if (_state.value.library?.id == library.id && observeJob != null) {
-            return
-        }
+        if (openedLibraryId == library.id) return
         cancelJobs()
+        openedLibraryId = library.id
         startUrlSync()
         nextStartIndex = 0
         _state.update {
             it.copy(
                 library = library,
                 searchQuery = "",
+                filters = LibraryFilterState(),
+                availableFilters = null,
+                isLoadingFilters = false,
+                items = persistentListOf(),
                 totalCount = 0,
                 hasMoreRemote = false,
                 initialLoaded = false,
                 errorMessage = null,
             )
         }
-        startObservingLocal(library.id, _state.value.sortOrder)
+        loadAvailableFilters(library.id)
+        val remote = _state.value.isRemoteChannel
         val lastSync = lastSyncedAtMs[library.id] ?: 0L
-        if (System.currentTimeMillis() - lastSync > SWR_FRESHNESS_MS) {
-            refreshRemote(reset = true)
+        val fresh = System.currentTimeMillis() - lastSync <= SWR_FRESHNESS_MS
+        if (!remote && fresh) {
+            startObservingLocal(library.id, _state.value.sortOrder)
+        } else {
+            loadChannel(reset = true)
+        }
+    }
+
+    private fun loadAvailableFilters(parentId: String) {
+        filtersJob?.cancel()
+        _state.update { it.copy(isLoadingFilters = true) }
+        filtersJob = scope.launch {
+            jellyfinClient.fetchLibraryFilters(parentId).fold(
+                onSuccess = { facets ->
+                    _state.update { it.copy(availableFilters = facets, isLoadingFilters = false) }
+                },
+                onFailure = {
+                    _state.update { it.copy(isLoadingFilters = false) }
+                },
+            )
         }
     }
 
     fun onSortOrderChange(sortOrder: LibrarySortOrder) {
-        val lib = _state.value.library ?: return
         if (_state.value.sortOrder == sortOrder) return
         _state.update { it.copy(sortOrder = sortOrder) }
-        val currentQuery = _state.value.searchQuery
-        if (currentQuery.isBlank()) {
-            startObservingLocal(lib.id, sortOrder)
-            refreshRemote(reset = true)
-        } else {
-            runRemoteSearch(lib = lib, query = currentQuery, debounceMs = 0L)
-        }
+        loadChannel(reset = true)
     }
 
-    fun onToggleUnplayedOnly() {
-        val next = !_state.value.unplayedOnly
-        _state.update { it.copy(unplayedOnly = next) }
-        val lib = _state.value.library ?: return
-        val currentQuery = _state.value.searchQuery
-        if (currentQuery.isBlank()) {
-            startObservingLocal(lib.id, _state.value.sortOrder)
-            refreshRemote(reset = true)
-        } else {
-            runRemoteSearch(lib = lib, query = currentQuery, debounceMs = 0L)
-        }
+    fun onToggleUnplayedOnly() = updateFilters { it.toggleUnplayedOnly() }
+
+    fun onToggleFavoritesOnly() = updateFilters { it.toggleFavoritesOnly() }
+
+    fun onToggleGenre(genre: String) = updateFilters { it.toggleGenre(genre) }
+
+    fun onToggleYear(year: Int) = updateFilters { it.toggleYear(year) }
+
+    fun onToggleTag(tag: String) = updateFilters { it.toggleTag(tag) }
+
+    fun onToggleOfficialRating(rating: String) = updateFilters { it.toggleOfficialRating(rating) }
+
+    fun clearFilters() = updateFilters { LibraryFilterState() }
+
+    private fun updateFilters(transform: (LibraryFilterState) -> LibraryFilterState) {
+        val current = _state.value.filters
+        val next = transform(current)
+        if (next == current) return
+        _state.update { it.copy(filters = next) }
+        loadChannel(reset = true)
     }
 
     fun onSearchQueryChange(query: String) {
         val lib = _state.value.library ?: return
         _state.update { it.copy(searchQuery = query, errorMessage = null) }
-        searchJob?.cancel()
+        loadChannel(reset = true, debounceMs = if (query.isBlank()) 0L else SEARCH_DEBOUNCE_MS)
 
-        if (query.isBlank()) {
-            startObservingLocal(lib.id, _state.value.sortOrder)
-            refreshRemote(reset = true)
-            return
-        }
-
-        observeJob?.cancel()
-        observeJob = null
-        fetchJob?.cancel()
-        fetchJob = null
-        runRemoteSearch(lib = lib, query = query, debounceMs = 220L)
-    }
-
-    private fun runRemoteSearch(lib: CachedLibraryView, query: String, debounceMs: Long) {
-        searchJob?.cancel()
-        val sortSnapshot = _state.value.sortOrder
-        val unplayedSnapshot = _state.value.unplayedOnly
-        searchJob = scope.launch {
-            // Instant local SQLite hits on frame 0
-            val localHits = localStore.searchLocalItems(
-                serverId = session.serverId,
-                queryText = query,
-                parentId = lib.id,
-                limit = 500,
-            ).let { list ->
-                val filtered = if (unplayedSnapshot) list.filter { !it.played } else list
-                when (sortSnapshot) {
-                    LibrarySortOrder.NAME_ASC -> filtered.sortedBy { it.name.lowercase() }
-                    LibrarySortOrder.YEAR_DESC -> filtered.sortedWith(compareByDescending<CachedMediaItem> { it.productionYear ?: Int.MIN_VALUE }.thenBy { it.name.lowercase() })
-                    LibrarySortOrder.RATING_DESC -> filtered.sortedWith(compareByDescending<CachedMediaItem> { it.communityRating ?: Double.NEGATIVE_INFINITY }.thenBy { it.name.lowercase() })
+        val snapshot = _state.value
+        if (query.isNotBlank() && !snapshot.filters.isActive && snapshot.sortOrder.isLocalSortable) {
+            // 0ms local hits while the 220ms debounce / remote query is still in flight.
+            searchJob?.cancel()
+            searchJob = scope.launch {
+                val localHits = sortLocalLibraryItems(
+                    localStore.searchLocalItems(
+                        serverId = session.serverId,
+                        queryText = query.trim(),
+                        parentId = lib.id,
+                        limit = 500,
+                    ),
+                    snapshot.sortOrder,
+                ).toImmutableList()
+                if (_state.value.searchQuery == query && _state.value.library?.id == lib.id) {
+                    _state.update { it.copy(items = localHits, totalCount = localHits.size) }
                 }
-            }.toImmutableList()
-            _state.update { it.copy(items = localHits, totalCount = localHits.size, errorMessage = null) }
-
-            if (debounceMs > 0L) {
-                delay(debounceMs)
-            }
-            _state.update { it.copy(isSyncing = true) }
-            val accumulated = LinkedHashMap<String, CachedMediaItem>()
-            var start = 0
-            var totalRemote = localHits.size
-            var exhausted = false
-            var pages = 0
-            while (true) {
-                val result = jellyfinClient.fetchLibraryItems(
-                    parentId = lib.id,
-                    startIndex = start,
-                    limit = PAGE_SIZE,
-                    sortMode = sortSnapshot.toJellyfinSort(),
-                    searchTerm = query,
-                    unplayedOnly = unplayedSnapshot,
-                )
-                val page = result.getOrElse { err ->
-                    if (err is CancellationException) throw err
-                    _state.update { it.copy(isSyncing = false, errorMessage = "远程搜索失败：${err.message ?: "请检查网络"}") }
-                    return@launch
-                }
-                totalRemote = page.totalRecordCount
-                val mapped = page.items.map { it.toCached(session.serverId, lib.id) }
-                mapped.forEach { accumulated[it.id] = it }
-                start += mapped.size
-                pages++
-                if (mapped.isEmpty() || start >= totalRemote || pages >= MAX_SEARCH_PAGES) {
-                    exhausted = mapped.isEmpty() || start >= totalRemote
-                    break
-                }
-            }
-            val all = accumulated.values.toList().toImmutableList()
-            _state.update {
-                it.copy(
-                    items = all,
-                    totalCount = maxOf(totalRemote, all.size),
-                    hasMoreRemote = !exhausted,
-                    isSyncing = false,
-                    isLoadingMore = false,
-                    errorMessage = null,
-                )
             }
         }
     }
@@ -193,20 +167,44 @@ class LibraryController(
     fun loadNextPage() {
         val current = _state.value
         if (!current.hasMore || current.isLoadingMore || current.isSyncing) return
-        if (current.searchQuery.isNotBlank()) return
-        refreshRemote(reset = false)
+        loadChannel(reset = false)
     }
 
-    /**
-     * Loads up to [MAX_AUTO_PAGES] pages per batch and writes them into SQLite in a single atomic
-     * transaction, so the grid updates once per batch instead of streaming partial pages. Remaining
-     * pages are fetched on demand via [loadNextPage] as the user scrolls near the end. Local SQLite
-     * rows paint immediately at 0ms while syncing.
-     */
+    /** Manual refresh; always reloads the active channel from Jellyfin. */
     fun refreshRemote(reset: Boolean = true) {
+        loadChannel(reset = reset)
+    }
+
+    private fun loadChannel(reset: Boolean, debounceMs: Long = 0L) {
         val lib = _state.value.library ?: return
+        val snapshot = _state.value
+        val remote = snapshot.isRemoteChannel
         fetchJob?.cancel()
+        searchJob?.cancel()
+        searchJob = null
         if (reset) nextStartIndex = 0
+        if (remote) {
+            observeJob?.cancel()
+            observeJob = null
+        } else {
+            startObservingLocal(lib.id, snapshot.sortOrder)
+        }
+        fetchRemote(
+            lib = lib,
+            snapshot = snapshot,
+            reset = reset,
+            remote = remote,
+            debounceMs = debounceMs,
+        )
+    }
+
+    private fun fetchRemote(
+        lib: CachedLibraryView,
+        snapshot: LibraryUiState,
+        reset: Boolean,
+        remote: Boolean,
+        debounceMs: Long,
+    ) {
         _state.update {
             it.copy(
                 isSyncing = reset,
@@ -214,19 +212,25 @@ class LibraryController(
                 errorMessage = null,
             )
         }
-
-        val startIndexSnapshot = nextStartIndex
-        val querySnapshot = _state.value.searchQuery
-        val unplayedSnapshot = _state.value.unplayedOnly
-        val sortSnapshot = _state.value.sortOrder
+        val startIndexSnapshot = if (reset) 0 else nextStartIndex
+        val querySnapshot = snapshot.searchQuery
+        val filtersSnapshot = snapshot.filters
+        val sortSnapshot = snapshot.sortOrder
 
         fetchJob = scope.launch {
+            if (debounceMs > 0L) delay(debounceMs)
+
             val accumulated = LinkedHashMap<String, CachedMediaItem>()
+            if (!reset && remote) {
+                // Remote paging appends to the currently displayed remote page set.
+                _state.value.items.forEach { accumulated[it.id] = it }
+            }
             var start = startIndexSnapshot
-            var lastTotal = 0
+            var lastTotal = _state.value.totalCount
             var pages = 0
             var exhausted = false
             var failedMessage: String? = null
+            val maxPages = if (querySnapshot.isNotBlank()) MAX_SEARCH_PAGES else MAX_AUTO_PAGES
 
             while (true) {
                 val result = jellyfinClient.fetchLibraryItems(
@@ -235,7 +239,12 @@ class LibraryController(
                     limit = PAGE_SIZE,
                     sortMode = sortSnapshot.toJellyfinSort(),
                     searchTerm = querySnapshot.takeIf { it.isNotBlank() },
-                    unplayedOnly = unplayedSnapshot,
+                    unplayedOnly = filtersSnapshot.unplayedOnly,
+                    favoritesOnly = filtersSnapshot.favoritesOnly,
+                    genres = filtersSnapshot.selectedGenres.toList(),
+                    years = filtersSnapshot.selectedYears.toList(),
+                    tags = filtersSnapshot.selectedTags.toList(),
+                    officialRatings = filtersSnapshot.officialRatings.toList(),
                 )
                 val page = result.getOrElse { err ->
                     if (err is CancellationException) throw err
@@ -248,7 +257,7 @@ class LibraryController(
                 start += cached.size
                 pages++
 
-                if (cached.isEmpty() || start >= lastTotal || pages >= MAX_AUTO_PAGES) {
+                if (cached.isEmpty() || start >= lastTotal || pages >= maxPages) {
                     exhausted = cached.isEmpty() || start >= lastTotal
                     break
                 }
@@ -257,34 +266,58 @@ class LibraryController(
             val fetchedList = accumulated.values.toList()
             nextStartIndex = start
 
-            // Single atomic SQLite batch (only prune stale rows once we fetched the entire library cleanly)
-            val isPlainBrowse = querySnapshot.isBlank() && !unplayedSnapshot
-            if (failedMessage == null && (fetchedList.isNotEmpty() || isPlainBrowse)) {
+            // Only the plain local channel (no query / no filters / basic sort) writes into SQLite.
+            val isLocalCacheable = !remote
+            if (failedMessage == null && isLocalCacheable && (fetchedList.isNotEmpty() || reset)) {
                 localStore.upsertLibraryItems(
                     serverId = session.serverId,
                     parentId = lib.id,
                     items = fetchedList,
-                    pruneMissing = reset && isPlainBrowse && exhausted,
+                    pruneMissing = reset && exhausted,
                 )
             }
-
-            if (reset && failedMessage == null) lastSyncedAtMs[lib.id] = System.currentTimeMillis()
+            if (reset && failedMessage == null && isLocalCacheable) {
+                lastSyncedAtMs[lib.id] = System.currentTimeMillis()
+            }
 
             val remoteHasMore = !exhausted
             _state.update { current ->
-                val nextTotal = if (unplayedSnapshot && querySnapshot.isBlank()) {
-                    fetchedList.count { !it.played }.coerceAtLeast(current.items.size)
-                } else {
-                    maxOf(lastTotal, current.items.size)
+                // Discard results if the channel / query / library changed while in flight.
+                if (current.library?.id != lib.id ||
+                    current.searchQuery != querySnapshot ||
+                    current.filters != filtersSnapshot ||
+                    current.sortOrder != sortSnapshot
+                ) {
+                    return@update current
                 }
-                current.copy(
-                    totalCount = if (failedMessage == null) nextTotal else current.totalCount,
-                    hasMoreRemote = failedMessage == null && remoteHasMore && fetchedList.isNotEmpty(),
-                    isSyncing = false,
-                    isLoadingMore = false,
-                    initialLoaded = true,
-                    errorMessage = failedMessage?.let { "加载媒体库失败：$it" },
-                )
+                if (isLocalCacheable) {
+                    current.copy(
+                        totalCount = if (failedMessage == null) {
+                            maxOf(lastTotal, current.items.size)
+                        } else {
+                            current.totalCount
+                        },
+                        hasMoreRemote = failedMessage == null && remoteHasMore && fetchedList.isNotEmpty(),
+                        isSyncing = false,
+                        isLoadingMore = false,
+                        initialLoaded = true,
+                        errorMessage = failedMessage?.let { "加载媒体库失败：$it" },
+                    )
+                } else {
+                    current.copy(
+                        items = fetchedList.toImmutableList(),
+                        totalCount = if (failedMessage == null) {
+                            maxOf(lastTotal, fetchedList.size)
+                        } else {
+                            current.totalCount
+                        },
+                        hasMoreRemote = failedMessage == null && remoteHasMore && fetchedList.isNotEmpty(),
+                        isSyncing = false,
+                        isLoadingMore = false,
+                        initialLoaded = true,
+                        errorMessage = failedMessage?.let { "加载媒体库失败：$it" },
+                    )
+                }
             }
         }
     }
@@ -294,17 +327,16 @@ class LibraryController(
         observeJob = scope.launch {
             localStore.observeLibraryItems(session.serverId, parentId, sortOrder)
                 .collect { rows ->
-                    val filtered = if (_state.value.unplayedOnly) {
-                        rows.filter { !it.played }.toImmutableList()
-                    } else {
-                        rows
-                    }
                     _state.update { current ->
-                        current.copy(
-                            items = filtered,
-                            totalCount = maxOf(current.totalCount, filtered.size),
-                            initialLoaded = true,
-                        )
+                        if (current.library?.id != parentId || current.isRemoteChannel) {
+                            current
+                        } else {
+                            current.copy(
+                                items = rows,
+                                totalCount = maxOf(current.totalCount, rows.size),
+                                initialLoaded = true,
+                            )
+                        }
                     }
                 }
         }
@@ -315,16 +347,25 @@ class LibraryController(
         fetchJob?.cancel()
         searchJob?.cancel()
         urlSyncJob?.cancel()
+        filtersJob?.cancel()
         observeJob = null
         fetchJob = null
         searchJob = null
         urlSyncJob = null
+        filtersJob = null
+        openedLibraryId = null
+        nextStartIndex = 0
     }
 
     private fun LibrarySortOrder.toJellyfinSort(): JellyfinSortMode = when (this) {
         LibrarySortOrder.NAME_ASC -> JellyfinSortMode.NAME_ASC
+        LibrarySortOrder.NAME_DESC -> JellyfinSortMode.NAME_DESC
         LibrarySortOrder.YEAR_DESC -> JellyfinSortMode.PREMIERE_YEAR_DESC
+        LibrarySortOrder.YEAR_ASC -> JellyfinSortMode.PREMIERE_YEAR_ASC
         LibrarySortOrder.RATING_DESC -> JellyfinSortMode.COMMUNITY_RATING_DESC
+        LibrarySortOrder.DATE_ADDED_DESC -> JellyfinSortMode.DATE_ADDED_DESC
+        LibrarySortOrder.RECENTLY_PLAYED_DESC -> JellyfinSortMode.DATE_PLAYED_DESC
+        LibrarySortOrder.RANDOM -> JellyfinSortMode.RANDOM
     }
 
     private fun JellyfinMediaSummary.toCached(serverId: String, fallbackParent: String) = CachedMediaItem(
@@ -358,5 +399,6 @@ class LibraryController(
         private const val MAX_AUTO_PAGES = 6
         private const val MAX_SEARCH_PAGES = 10
         private const val SWR_FRESHNESS_MS = 60_000L
+        private const val SEARCH_DEBOUNCE_MS = 220L
     }
 }

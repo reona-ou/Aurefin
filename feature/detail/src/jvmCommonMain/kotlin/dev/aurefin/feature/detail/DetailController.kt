@@ -61,6 +61,14 @@ class DetailController(
     )
     val state: StateFlow<DetailUiState> = _state.asStateFlow()
 
+    /** Playlist add/create/remove dialog controller bound to the detail's seed item. */
+    val playlistActions: PlaylistActionController = PlaylistActionController(
+        session = session,
+        itemId = seedItem.id,
+        jellyfinClient = jellyfinClient,
+        scope = scope,
+    )
+
     private var loadJob: Job? = null
     private var episodeJob: Job? = null
     private var urlSyncJob: Job? = null
@@ -88,7 +96,10 @@ class DetailController(
             val cachedSeasons = initialBundle?.seasons
             val cachedSelectedSeasonId = _state.value.selectedSeasonId
             val cachedEpisodes = cachedSelectedSeasonId?.let { initialBundle?.episodesBySeason?.get(it) }
-            val isLikelySeries = (prefetched?.itemType ?: seedItem.itemType).equals("Series", ignoreCase = true)
+            val seedItemType = prefetched?.itemType ?: seedItem.itemType
+            val isLikelySeries = seedItemType.equals("Series", ignoreCase = true)
+            val isLikelyPlaylist = seedItemType.equals("Playlist", ignoreCase = true)
+            val isLikelyContainer = isLikelyPlaylist || seedItemType.equals("BoxSet", ignoreCase = true)
 
             coroutineScope {
                 val detailDeferred = if (prefetched == null) {
@@ -103,6 +114,17 @@ class DetailController(
                 }
                 val seasonsDeferred = if (isLikelySeries && cachedSeasons == null) {
                     async { jellyfinClient.fetchSeasons(seedItem.id) }
+                } else {
+                    null
+                }
+                val childrenDeferred = if (isLikelyContainer) {
+                    async {
+                        if (isLikelyPlaylist) {
+                            jellyfinClient.fetchPlaylistItems(seedItem.id, limit = CONTAINER_ITEMS_LIMIT)
+                        } else {
+                            jellyfinClient.fetchBoxSetItems(seedItem.id, limit = CONTAINER_ITEMS_LIMIT)
+                        }
+                    }
                 } else {
                     null
                 }
@@ -188,6 +210,26 @@ class DetailController(
                                     selectedSeasonId = defaultSeasonId,
                                 )
                             }
+                        }
+                    }
+                }
+
+                // 3.5 Container children (BoxSet / Playlist) publish immediately when ready
+                if (childrenDeferred != null) {
+                    launch {
+                        _state.update { it.copy(isLoadingChildren = true) }
+                        val children = childrenDeferred.await()
+                            .getOrNull()
+                            ?.items
+                            ?.distinctBy { child -> child.id }
+                            ?.map { child -> child.toCached(session.serverId) }
+                            ?.toImmutableList()
+                            ?: persistentListOf()
+                        _state.update {
+                            it.copy(
+                                childItems = children,
+                                isLoadingChildren = false,
+                            )
                         }
                     }
                 }
@@ -365,6 +407,9 @@ class DetailController(
                 queueIndex = idx,
             )
         }
+        if (current.isContainer) {
+            buildContainerLaunchRequest(serverUrl, current.childItems)?.let { return it }
+        }
         if (current.isSeries) {
             val targetEp = current.episodes.firstOrNull { !it.played } ?: current.episodes.firstOrNull()
             if (targetEp != null) return buildPlaybackRequest(targetEp)
@@ -383,6 +428,30 @@ class DetailController(
         )
     }
 
+    /**
+     * Shuffle play for Series / BoxSet / Playlist: episodes + movies are fetched with
+     * `SortBy=Random` (or a playlist's entries are shuffled locally) and returned as a queue request.
+     * Returns null when there is nothing playable.
+     */
+    suspend fun buildShuffleRequest(): PlaybackLaunchRequest? {
+        val current = _state.value
+        val id = current.detail?.id ?: seedItem.id
+        val serverUrl = current.serverUrl
+        val items: List<JellyfinMediaSummary> = when {
+            current.isPlaylist -> jellyfinClient.fetchPlaylistItems(id, limit = CONTAINER_ITEMS_LIMIT)
+                .getOrNull()
+                ?.items
+                ?.toList()
+                ?.shuffled()
+                .orEmpty()
+
+            else -> jellyfinClient.fetchShuffleItems(parentId = id, limit = SHUFFLE_QUEUE_LIMIT)
+                .getOrNull()
+                .orEmpty()
+        }
+        return buildShuffleLaunchRequest(serverUrl, items)
+    }
+
     fun stop() {
         loadJob?.cancel()
         episodeJob?.cancel()
@@ -390,6 +459,7 @@ class DetailController(
         loadJob = null
         episodeJob = null
         urlSyncJob = null
+        playlistActions.cancel()
     }
 
     private fun JellyfinMediaSummary.toCached(serverId: String) = CachedMediaItem(

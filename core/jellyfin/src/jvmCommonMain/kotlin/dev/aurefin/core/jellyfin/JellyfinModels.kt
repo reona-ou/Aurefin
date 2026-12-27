@@ -51,6 +51,8 @@ data class JellyfinMediaSummary(
     val primaryImageTag: String?,
     val backdropImageTag: String?,
     val backdropItemId: String?,
+    /** Playlist entry id for items fetched via `/Playlists/{playlistId}/Items` (null otherwise). */
+    val playlistItemId: String? = null,
 )
 
 data class JellyfinPageResult(
@@ -60,9 +62,13 @@ data class JellyfinPageResult(
 
 enum class JellyfinSortMode {
     NAME_ASC,
+    NAME_DESC,
     DATE_ADDED_DESC,
+    DATE_PLAYED_DESC,
     PREMIERE_YEAR_DESC,
+    PREMIERE_YEAR_ASC,
     COMMUNITY_RATING_DESC,
+    RANDOM,
 }
 
 /** Item families aggregated by the Favorites page (each maps to a Jellyfin `BaseItemKind`). */

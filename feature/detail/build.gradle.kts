@@ -21,6 +21,7 @@ kotlin {
         val commonMain = getByName("commonMain")
         val desktopMain = getByName("desktopMain")
         val androidMain = getByName("androidMain")
+        val desktopTest = getByName("desktopTest")
         val jvmCommonMain = create("jvmCommonMain") {
             dependsOn(commonMain)
         }
@@ -34,6 +35,11 @@ kotlin {
             implementation(project(":core:database"))
             implementation(project(":core:image"))
             implementation(libs.kotlinx.coroutines.core)
+        }
+        desktopTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.compose.ui)
         }
     }
 }

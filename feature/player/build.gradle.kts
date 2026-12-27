@@ -31,6 +31,7 @@ kotlin {
 
         jvmCommonMain.dependencies {
             implementation(project(":core:designsystem"))
+            implementation(project(":core:image"))
             implementation(project(":core:jellyfin"))
             implementation(project(":core:database"))
             api(project(":core:player-api"))

@@ -170,6 +170,11 @@ Aurefin/
 - **渲染与内存控制**：
   - 新增 `TrickplayTileCache`（有界 LRU，最多缓存 6–8 张雪碧图，退出播放页立即清理）。
   - 在 `ExpressiveSeekBar.kt` 悬停、触控拖动或 TV 方向键快进时，按 `positionMs / interval` 计算对应雪碧图与 `(row, col)` 裁剪框并渲染在时间气泡上方。
+- **实施状态（Batch 4 已完成）**：
+  - `:core:jellyfin`：新增 `JellyfinTrickplayModels.kt`（`JellyfinTrickplayInfo`、`JellyfinTrickplayFrame`、`JellyfinTrickplayResolver`），按当前 `mediaSourceId` 匹配并优先选择最接近 `320px` 的宽度档位，挂载到 `JellyfinPlaybackPlan.trickplay` 并附 `trickplayTileUrl(tileIndex)`；`AurefinJellyfinClient.resolvePlaybackPlan` 内 `runCatching` 解析 `BaseItemDto.trickplay`（旧服务器无元数据不影响播放）。
+  - `:core:image`：新增 `expect/actual` `decodeEncodedImageBitmap(ByteArray): ImageBitmap?`（`desktopMain` Skia `toComposeImageBitmap()`，`androidMain` `BitmapFactory.decodeByteArray(...).asImageBitmap()`）与 `TrickplayTileCache`（有界 LRU 上限 8 张、`inFlight` 并发去重、`generation` 防脏回写与 `clear()` 立即取消在途请求；复用共享 `AurefinImageLoaderFactory.sharedHttpClient`）。
+  - `:feature:player`：`PlayerSessionController` 持有 `trickplayCache`，切集（`switchToQueueIndex`）、切换媒体源及退出（`stop`）时调用 `clear()`；`ExpressiveSeekBar` 在悬停/拖动气泡上方使用 `Canvas.drawImage(image, srcOffset, srcSize, dstOffset, dstSize)` 直接按 `(srcX, srcY)` 零拷贝裁剪绘制（无 `createBitmap`），无 Trickplay 元数据时平滑退化回纯文字气泡。
+  - 测试：`JellyfinTrickplayModelsTest`（5：多版本/宽度匹配、缺失回退、跨瓦片坐标与边界钳制、非法元数据、URL 编码）、`TrickplayTileCacheTest`（3：LRU 淘汰、并发去重、`clear()` 清理与在途丢弃）；`core:jellyfin` 17、`core:image` 13、`./gradlew test allTests :app-android:assembleDebug` 全绿（共 126 项独立测试、0 失败）。
 
 ### 4.6 阶段二验收清单
 - [x] 首页展示 Next Up，导航栏具备独立的「收藏」与「全局搜索」页面
@@ -177,8 +182,9 @@ Aurefin/
 - [x] 详情页演职员可点击进入作品页，支持多级返回栈
   - 进度：Batch 2（§4.3）完成：`Detail → Person → Detail` 覆盖层栈逐级返回与动画，ZH/EN/JA 文案齐全。
 - [x] 媒体库支持全部新增排序、多维筛选、合集/播放列表浏览与 Shuffle 随机播放
-  - 进度：Batch 3（§4.4）已完成：8 种排序、6 类筛选、BoxSet/Playlist 详情子项与播放列表弹窗、媒体库与详情 Shuffle 队列；`./gradlew test allTests :app-android:assembleDebug` 118 测试 0 失败、APK 构建通过（真实服务器联调未在自动化会话内实跑）。
-- [ ] 播放器进度条支持 Trickplay 实时缩略图预览且无内存泄漏
+  - 进度：Batch 3（§4.4）已完成（提交 `4e4fc78`）：8 种排序、6 类筛选、BoxSet/Playlist 详情子项与播放列表弹窗、媒体库与详情 Shuffle 队列；`./gradlew test allTests :app-android:assembleDebug` 118 测试 0 失败、APK 构建通过（真实服务器联调未在自动化会话内实跑）。
+- [x] 播放器进度条支持 Trickplay 实时缩略图预览且无内存泄漏
+  - 进度：Batch 4（§4.5）已完成：`JellyfinTrickplayInfo` 解析与纯函数定位、`TrickplayTileCache`（LRU 上限 8 + 并发去重 + `clear()` 世代保护）、`ExpressiveSeekBar` `Canvas.drawImage` 零 GC 裁剪渲染；`./gradlew test allTests :app-android:assembleDebug` 全绿（`core:jellyfin` 17 / `core:image` 13，126 项独立测试 0 失败，真实服务器联调未在自动化会话内实跑）。
 
 ---
 

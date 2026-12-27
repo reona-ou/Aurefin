@@ -189,7 +189,24 @@ data class JellyfinPlaybackPlan(
     val chapters: ImmutableList<JellyfinChapterMarker> = persistentListOf(),
     val transcodeReasons: ImmutableList<String> = persistentListOf(),
     val qualityPreset: PlaybackQualityPreset = PlaybackQualityPreset.AUTO_HARDWARE,
+    val trickplay: JellyfinTrickplayInfo? = null,
+    val serverBaseUrl: String? = null,
 ) {
+    /**
+     * Builds the authenticated Trickplay sprite-sheet URL for [tileIndex], or `null` when this
+     * media source has no Trickplay metadata or server base URL.
+     */
+    fun trickplayTileUrl(tileIndex: Int): String? {
+        val info = trickplay ?: return null
+        val base = serverBaseUrl?.takeIf { it.isNotBlank() } ?: return null
+        return info.buildTileUrl(
+            serverUrl = base,
+            itemId = itemId,
+            tileIndex = tileIndex,
+            mediaSourceId = info.mediaSourceId ?: mediaSourceId,
+        )
+    }
+
     /**
      * Maps a Jellyfin audio stream index to a 0-based order among embedded audio tracks
      * so libmpv can select the matching stream cleanly when Direct Playing.

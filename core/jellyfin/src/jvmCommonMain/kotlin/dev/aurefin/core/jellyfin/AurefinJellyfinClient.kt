@@ -1006,6 +1006,11 @@ class AurefinJellyfinClient(
                 """MediaBrowser Client="Aurefin", Device="Aurefin on $hostName", DeviceId="$activeDeviceId", Version="$clientVersion", Token="$t""""
             }
 
+            val trickplayInfo = runCatching {
+                val itemDto = api.libraryApi.getItem(itemId = uuid, userId = userId).content
+                JellyfinTrickplayResolver.resolve(itemDto.trickplay, resolvedSourceId)
+            }.getOrNull()
+
             JellyfinPlaybackPlan(
                 itemId = itemId,
                 playSessionId = playSessionId,
@@ -1025,6 +1030,8 @@ class AurefinJellyfinClient(
                 selectedSubtitleStreamIndex = subtitleStreamIndex ?: option.defaultSubtitleIndex,
             transcodeReasons = transcodeReasons,
             qualityPreset = qualityPreset,
+            trickplay = trickplayInfo,
+            serverBaseUrl = serverBase,
         )
     }
 

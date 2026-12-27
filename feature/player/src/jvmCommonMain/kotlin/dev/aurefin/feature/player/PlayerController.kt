@@ -11,6 +11,7 @@ import androidx.compose.ui.input.key.type
 import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.database.CachedSession
 import dev.aurefin.core.database.PlayerPreferences
+import dev.aurefin.core.image.TrickplayTileCache
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
 import dev.aurefin.core.jellyfin.JellyfinMediaSegment
 import dev.aurefin.core.jellyfin.JellyfinMediaSegmentType
@@ -87,6 +88,10 @@ class PlayerSessionController(
     val timeState: StateFlow<PlayerTimeState> get() = mpvController.timeState
     val trackState: StateFlow<PlayerTrackState> get() = mpvController.trackState
     val statsState: StateFlow<PlayerStatsState> get() = mpvController.statsState
+
+    val trickplayCache: TrickplayTileCache = TrickplayTileCache(
+        maxEntries = TrickplayTileCache.DEFAULT_MAX_ENTRIES,
+    )
 
     private val started = AtomicBoolean(false)
     private val stopped = AtomicBoolean(false)
@@ -332,6 +337,7 @@ class PlayerSessionController(
         val previousRuntimeTicks = previousPlan?.let { resolveRuntimeTicks(it) } ?: 0L
 
         cancelNextEpisodeCountdown()
+        trickplayCache.clear()
         reportedStart.set(false)
 
         val nextLaunch = PlayerLaunchInput(
@@ -524,6 +530,12 @@ class PlayerSessionController(
                     "codec=${plan.videoCodec ?: "-"} reasons=${plan.transcodeReasons.joinToString(",").ifBlank { "none" }} " +
                     "hwCaps=$hwSummary",
             )
+            val previousPlan = _uiState.value.plan
+            if (previousPlan != null &&
+                (previousPlan.itemId != plan.itemId || previousPlan.mediaSourceId != plan.mediaSourceId)
+            ) {
+                trickplayCache.clear()
+            }
             _uiState.update {
                 it.copy(
                     isLoadingPlan = false,
@@ -1278,6 +1290,7 @@ class PlayerSessionController(
         val runtimeTicks = plan?.let { resolveRuntimeTicks(it) } ?: 0L
 
         systemMediaControls.clear()
+        trickplayCache.clear()
         mpvController.stop()
         mpvController.detachSurface()
 

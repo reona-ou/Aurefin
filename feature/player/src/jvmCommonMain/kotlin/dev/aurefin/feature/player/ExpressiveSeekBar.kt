@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import dev.aurefin.core.designsystem.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -33,10 +34,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -48,12 +51,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
 import dev.aurefin.core.designsystem.AurefinMotion
 import dev.aurefin.core.designsystem.expressivePointerHand
 import dev.aurefin.core.jellyfin.JellyfinChapterMarker
 import dev.aurefin.core.jellyfin.JellyfinMediaSegment
 import dev.aurefin.core.jellyfin.JellyfinMediaSegmentType
+import dev.aurefin.core.jellyfin.JellyfinTrickplayInfo
 import dev.aurefin.core.player.PlayerTimeState
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -80,6 +86,9 @@ fun ExpressiveSeekBar(
     onScrubbingChanged: (Boolean) -> Unit,
     onPointerActivity: () -> Unit,
     isPlaying: Boolean = false,
+    trickplay: JellyfinTrickplayInfo? = null,
+    peekTrickplayTile: ((tileIndex: Int) -> ImageBitmap?)? = null,
+    loadTrickplayTile: (suspend (tileIndex: Int) -> ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isTouch = LocalInputMode.current.isTouchLike
@@ -164,6 +173,7 @@ fun ExpressiveSeekBar(
             // Measure the real bubble width: with a chapter tag it is wide, with plain time ("11:13")
             // it is only ~48dp. Hardcoding 64.dp half-width shifts narrow bubbles ~40dp left of pointer.
             var bubbleWidthPx by remember { mutableIntStateOf(0) }
+            var bubbleHeightPx by remember { mutableIntStateOf(0) }
             val measuredBubbleWidthPx = if (bubbleWidthPx > 0) {
                 bubbleWidthPx.toFloat()
             } else {
@@ -176,6 +186,34 @@ fun ExpressiveSeekBar(
                 label = "seekBarBubbleX",
             )
 
+            val previewFrame = remember(trickplay, previewSeconds, bubbleVisible, durationSec) {
+                if (bubbleVisible && durationSec > 0.0) {
+                    trickplay?.frameAt((previewSeconds * 1000.0).toLong())
+                } else {
+                    null
+                }
+            }
+            var loadedTileIndex by remember(trickplay) { mutableIntStateOf(-1) }
+            var loadedTileBitmap by remember(trickplay) { mutableStateOf<ImageBitmap?>(null) }
+
+            val activeTileBitmap: ImageBitmap? = if (previewFrame != null) {
+                peekTrickplayTile?.invoke(previewFrame.tileIndex)
+                    ?: loadedTileBitmap.takeIf { loadedTileIndex == previewFrame.tileIndex }
+            } else {
+                null
+            }
+
+            if (previewFrame != null && loadTrickplayTile != null && activeTileBitmap == null) {
+                LaunchedEffect(trickplay, previewFrame.tileIndex, bubbleVisible) {
+                    if (!bubbleVisible) return@LaunchedEffect
+                    val fetched = loadTrickplayTile(previewFrame.tileIndex)
+                    if (fetched != null) {
+                        loadedTileIndex = previewFrame.tileIndex
+                        loadedTileBitmap = fetched
+                    }
+                }
+            }
+
             if (bubbleAnimState.value > 0.01f && durationSec > 0.0) {
                 val hoveredSegment = segments.firstOrNull { previewSeconds >= it.startSeconds && previewSeconds <= it.endSeconds }
                 val activeChapter = chapters.lastOrNull { it.startSeconds <= previewSeconds }?.name
@@ -186,14 +224,23 @@ fun ExpressiveSeekBar(
                     formatPlaybackTime(previewSeconds)
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
-                    shadowElevation = 4.dp,
+                val trackTopReservePx = with(density) { (if (isTouch) 56.dp else 44.dp).toPx() }
+                val bubbleYOffset = if (activeTileBitmap != null && bubbleHeightPx > 0) {
+                    (trackTopReservePx - bubbleHeightPx - with(density) { 8.dp.toPx() }).roundToInt()
+                } else {
+                    0
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .onSizeChanged { bubbleWidthPx = it.width }
-                        .offset { IntOffset(smoothBubbleX.value.roundToInt(), 0) }
+                        .onSizeChanged {
+                            bubbleWidthPx = it.width
+                            bubbleHeightPx = it.height
+                        }
+                        .offset { IntOffset(smoothBubbleX.value.roundToInt(), bubbleYOffset) }
                         .graphicsLayer {
                             val a = bubbleAnimState.value
                             alpha = a
@@ -202,15 +249,47 @@ fun ExpressiveSeekBar(
                             scaleY = s
                         },
                 ) {
-                    Text(
-                        text = bubbleText,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
+                    if (previewFrame != null && activeTileBitmap != null) {
+                        val previewWidthDp = 160.dp
+                        val aspect = (previewFrame.height.toFloat() / previewFrame.width.toFloat())
+                            .coerceIn(0.35f, 1.2f)
+                        val previewHeightDp = previewWidthDp * aspect
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.Black,
+                            shadowElevation = 6.dp,
+                        ) {
+                            Canvas(
+                                modifier = Modifier
+                                    .size(width = previewWidthDp, height = previewHeightDp)
+                                    .clip(RoundedCornerShape(12.dp)),
+                            ) {
+                                drawImage(
+                                    image = activeTileBitmap,
+                                    srcOffset = IntOffset(previewFrame.srcX, previewFrame.srcY),
+                                    srcSize = IntSize(previewFrame.width, previewFrame.height),
+                                    dstOffset = IntOffset.Zero,
+                                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
+                        shadowElevation = 4.dp,
+                    ) {
+                        Text(
+                            text = bubbleText,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             }
 

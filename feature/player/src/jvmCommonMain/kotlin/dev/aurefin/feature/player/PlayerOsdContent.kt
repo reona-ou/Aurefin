@@ -624,6 +624,8 @@ fun PlayerOsdContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    val currentPlan = uiState.plan
+                    val currentTrickplay = currentPlan?.trickplay
                     ExpressiveSeekBar(
                         timeStateFlow = controller.timeState,
                         chapters = uiState.chapters,
@@ -632,6 +634,32 @@ fun PlayerOsdContent(
                         onScrubbingChanged = { scrubbing -> controller.setScrubbing(scrubbing) },
                         onPointerActivity = { controller.pokeOsd() },
                         isPlaying = mpvState.isPlaying,
+                        trickplay = currentTrickplay,
+                        peekTrickplayTile = if (currentPlan != null && currentTrickplay != null) {
+                            { tileIndex ->
+                                val key = "${currentPlan.itemId}:${currentPlan.mediaSourceId}:${currentTrickplay.width}:$tileIndex"
+                                controller.trickplayCache.peek(key)
+                            }
+                        } else {
+                            null
+                        },
+                        loadTrickplayTile = if (currentPlan != null && currentTrickplay != null) {
+                            { tileIndex ->
+                                val url = currentPlan.trickplayTileUrl(tileIndex)
+                                if (url != null) {
+                                    val key = "${currentPlan.itemId}:${currentPlan.mediaSourceId}:${currentTrickplay.width}:$tileIndex"
+                                    controller.trickplayCache.getOrLoad(
+                                        key = key,
+                                        url = url,
+                                        authHeader = currentPlan.authHeader,
+                                    )
+                                } else {
+                                    null
+                                }
+                            }
+                        } else {
+                            null
+                        },
                     )
 
                     Surface(

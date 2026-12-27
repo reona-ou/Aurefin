@@ -26,6 +26,7 @@ include(
     ":core:image",
     ":core:player-api",
     ":core:player-mpv",
+    ":core:player-android",
     ":feature:login",
     ":feature:home",
     ":feature:library",

@@ -236,15 +236,129 @@ data class JellyfinPlaybackPlan(
  *   resolution/bitrate) automatically negotiate Jellyfin HLS transcoding to a hardware-decodable
  *   target (HEVC/H.264) while keeping ASS/SSA subtitles delivered externally for native libass.
  */
+enum class PlaybackEngineProfile {
+    DESKTOP_LIBMPV,
+    ANDROID_MEDIA3,
+    ANDROID_MPV,
+}
+
 object AurefinDeviceProfileFactory {
     private const val DIRECT_PLAY_CONTAINERS =
         "mkv,mp4,m4v,mov,ts,m2ts,webm,avi,flv,wmv,asf,ogg,ogm,mpg,mpeg"
+    private const val MEDIA3_DIRECT_PLAY_CONTAINERS =
+        "mp4,m4v,mkv,webm,ts,m2ts,mov"
     private const val ALL_LIBMPV_VIDEO_CODECS =
         "h264,hevc,h265,av1,vp9,vp8,mpeg2video,mpeg4,vc1,mjpeg"
     private const val DIRECT_PLAY_AUDIO_CODECS =
         "aac,ac3,eac3,dts,dca,truehd,flac,opus,vorbis,mp3,mp2,pcm_s16le,pcm_s24le,pcm_s32le,pcm_bluray,alac"
+    private const val MEDIA3_BASE_AUDIO_CODECS =
+        "aac,mp3,opus,vorbis,flac,alac,pcm_s16le"
     private const val TRANSCODE_AUDIO_CODECS =
         "aac,opus,mp3,ac3,eac3"
+
+    private val media3SubtitleFormats = listOf(
+        "srt",
+        "subrip",
+        "vtt",
+        "webvtt",
+        "mov_text",
+        "tx3g",
+    )
+
+    fun createForEngine(
+        engine: PlaybackEngineProfile,
+        capabilities: ClientHardwareDecodeCapabilities = ClientHardwareDecodeCapabilities(),
+        qualityPreset: PlaybackQualityPreset = PlaybackQualityPreset.AUTO_HARDWARE,
+        maxBitrateBps: Int = qualityPreset.maxBitrateBps,
+        supportsAc3Passthrough: Boolean = false,
+        supportsDtsPassthrough: Boolean = false,
+    ): DeviceProfile = when (engine) {
+        PlaybackEngineProfile.DESKTOP_LIBMPV -> createForLibMpv(capabilities, qualityPreset, maxBitrateBps)
+        PlaybackEngineProfile.ANDROID_MPV -> createForLibMpv(capabilities, qualityPreset, maxBitrateBps).copy(
+            name = "Aurefin Android (mpv-android)",
+        )
+        PlaybackEngineProfile.ANDROID_MEDIA3 -> createForAndroidMedia3(
+            capabilities = capabilities,
+            qualityPreset = qualityPreset,
+            maxBitrateBps = maxBitrateBps,
+            supportsAc3Passthrough = supportsAc3Passthrough,
+            supportsDtsPassthrough = supportsDtsPassthrough,
+        )
+    }
+
+    fun createForAndroidMedia3(
+        capabilities: ClientHardwareDecodeCapabilities,
+        qualityPreset: PlaybackQualityPreset = PlaybackQualityPreset.AUTO_HARDWARE,
+        maxBitrateBps: Int = qualityPreset.maxBitrateBps,
+        supportsAc3Passthrough: Boolean = false,
+        supportsDtsPassthrough: Boolean = false,
+    ): DeviceProfile {
+        val videoCodecs = buildList {
+            if (capabilities.h264) add("h264")
+            if (capabilities.hevc) {
+                add("hevc")
+                add("h265")
+            }
+            if (capabilities.av1) add("av1")
+            if (capabilities.vp9) add("vp9")
+            if (isEmpty()) add("h264")
+        }.joinToString(",")
+
+        val audioCodecs = buildList {
+            add(MEDIA3_BASE_AUDIO_CODECS)
+            if (supportsAc3Passthrough) add("ac3,eac3")
+            if (supportsDtsPassthrough) add("dts,dca,truehd")
+        }.joinToString(",")
+
+        val subtitleProfiles = buildList {
+            for (fmt in media3SubtitleFormats) {
+                add(SubtitleProfile(format = fmt, method = SubtitleDeliveryMethod.EMBED))
+                add(SubtitleProfile(format = fmt, method = SubtitleDeliveryMethod.EXTERNAL))
+            }
+            // Deliver ASS/SSA externally rather than claiming full embedded Media3 rendering.
+            add(SubtitleProfile(format = "ass", method = SubtitleDeliveryMethod.EXTERNAL))
+            add(SubtitleProfile(format = "ssa", method = SubtitleDeliveryMethod.EXTERNAL))
+        }
+
+        val transcodingVideoCodecs = if (capabilities.hevc) "hevc,h264" else "h264"
+        return DeviceProfile(
+            name = "Aurefin Android (Media3)",
+            maxStreamingBitrate = maxBitrateBps,
+            maxStaticBitrate = maxBitrateBps,
+            musicStreamingTranscodingBitrate = 320_000,
+            directPlayProfiles = listOf(
+                DirectPlayProfile(
+                    container = MEDIA3_DIRECT_PLAY_CONTAINERS,
+                    videoCodec = videoCodecs,
+                    audioCodec = audioCodecs,
+                    type = DlnaProfileType.VIDEO,
+                ),
+            ),
+            transcodingProfiles = listOf(
+                TranscodingProfile(
+                    container = "mp4",
+                    type = DlnaProfileType.VIDEO,
+                    videoCodec = transcodingVideoCodecs,
+                    audioCodec = TRANSCODE_AUDIO_CODECS,
+                    protocol = MediaStreamProtocol.HLS,
+                    estimateContentLength = false,
+                    enableMpegtsM2TsMode = false,
+                    transcodeSeekInfo = TranscodeSeekInfo.AUTO,
+                    copyTimestamps = false,
+                    context = EncodingContext.STREAMING,
+                    enableSubtitlesInManifest = false,
+                    maxAudioChannels = "6",
+                    minSegments = 1,
+                    segmentLength = 6,
+                    breakOnNonKeyFrames = true,
+                    conditions = emptyList(),
+                ),
+            ),
+            containerProfiles = emptyList(),
+            codecProfiles = emptyList(),
+            subtitleProfiles = subtitleProfiles,
+        )
+    }
 
     private val nativeSubtitleFormats = listOf(
         "ass",

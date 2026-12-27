@@ -4,6 +4,7 @@ compose = "1.13.0"
 agp = "9.5.3"
 androidx-activity = "1.13.1"
 androidx-work = "2.10.2"
+androidx-media3 = "1.6.1"
 compose-material3 = "1.13.0"
 compose-material-icons = "1.7.3"
 material-kolor = "6.1.0"
@@ -32,6 +33,10 @@ sqldelight-coroutines = { module = "app.cash.sqldelight:coroutines-extensions", 
 
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "androidx-work" }
+androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "androidx-media3" }
+androidx-media3-exoplayer-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "androidx-media3" }
+androidx-media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.ref = "androidx-media3" }
+androidx-media3-session = { module = "androidx.media3:media3-session", version.ref = "androidx-media3" }
 
 coil3-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil3" }
 coil3-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil3" }

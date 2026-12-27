@@ -13,9 +13,10 @@ import dev.aurefin.core.jellyfin.ClientHardwareDecodeCapabilities
 import dev.aurefin.core.jellyfin.ServerAddressCodec
 import dev.aurefin.core.jellyfin.ServerAddressManager
 import dev.aurefin.core.player.AurefinPlayerController
-import dev.aurefin.core.player.NoOpSystemMediaControls
-import dev.aurefin.core.player.StubPlayerController
 import dev.aurefin.core.player.SystemMediaControls
+import dev.aurefin.core.player.android.AndroidMediaCodecProbe
+import dev.aurefin.core.player.android.AndroidMediaSessionControls
+import dev.aurefin.core.player.android.Media3PlayerController
 import dev.aurefin.feature.settings.AppUpdateController
 import dev.aurefin.feature.settings.DownloadedUpdateArtifact
 import dev.aurefin.feature.settings.UpdateCheckResult
@@ -87,12 +88,15 @@ class AndroidAppContainer(
 
     override val colorExtractor: HctSeedColorExtractor by lazy { HctSeedColorExtractor() }
 
-    /** Phase 1 placeholder: Media3 / mpv-android engine is wired in phase 4. */
-    override val playerController: AurefinPlayerController by lazy {
-        StubPlayerController("Android 播放引擎将在阶段四接入 Media3 / mpv-android")
+    private val media3Controller: Media3PlayerController by lazy {
+        Media3PlayerController(appContext)
     }
 
-    override val systemMediaControls: SystemMediaControls by lazy { NoOpSystemMediaControls }
+    override val playerController: AurefinPlayerController get() = media3Controller
+
+    override val systemMediaControls: SystemMediaControls by lazy {
+        AndroidMediaSessionControls(appContext, media3Controller)
+    }
 
     override val updateChecker: AppUpdateController by lazy { NoOpAndroidUpdateController }
 
@@ -115,28 +119,8 @@ class AndroidAppContainer(
         }
     }
 
-    /**
-     * Conservative Android decode profile until phase 4 MediaCodec / Media3 probing lands:
-     * only claims H.264 8-bit up to 1080p so Jellyfin transcode negotiation stays safe.
-     */
     private fun androidHardwareCapabilities(): ClientHardwareDecodeCapabilities =
-        ClientHardwareDecodeCapabilities(
-            adapterName = "Android MediaCodec",
-            probedByHardwareApi = false,
-            h264 = true,
-            h264Bit10 = false,
-            hevc = false,
-            hevc10Bit = false,
-            av1 = false,
-            av1Bit10 = false,
-            vp9 = false,
-            vp9Bit10 = false,
-            vp8 = false,
-            mpeg2 = false,
-            vc1 = false,
-            maxWidth = 1920,
-            maxHeight = 1080,
-        )
+        AndroidMediaCodecProbe.probe()
 
     fun warmUpAsync() {
         appScope.launch(Dispatchers.IO) {
@@ -149,6 +133,8 @@ class AndroidAppContainer(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         runCatching { serverAddressManager.clearSession() }
+        runCatching { systemMediaControls.clear() }
+        runCatching { media3Controller.shutdown() }
         runCatching { appScope.cancel() }
         runCatching { if (managedDatabaseLazy.isInitialized()) managedDatabaseLazy.value.close() }
     }

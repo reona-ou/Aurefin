@@ -5,11 +5,19 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Process
 import android.app.UiModeManager
+import android.view.SurfaceView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.viewinterop.AndroidView
+import dev.aurefin.core.player.android.Media3PlayerController
+import dev.aurefin.feature.player.PlayerOsdContent
 import dev.aurefin.feature.player.PlayerOsdHostState
-import dev.aurefin.feature.player.PlayerPlaceholderScreen
 import dev.aurefin.feature.player.PlayerSessionController
 import dev.aurefin.shared.AurefinPlatformHost
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,11 +68,36 @@ class AndroidAurefinPlatformHost(
         onRegisterKeyEventHandler: (((KeyEvent) -> Boolean)?) -> Unit,
         onUpdateExternalOsdHost: ((PlayerOsdHostState?) -> Unit)?,
     ) {
-        val uiState = controller.uiState.collectAsState().value
-        PlayerPlaceholderScreen(
-            title = uiState.launch.title,
-            onBack = onBack,
-        )
+        val media3 = controller.mpvController as? Media3PlayerController
+        DisposableEffect(controller) {
+            onDispose {
+                controller.stop()
+                media3?.detachSurface()
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            if (media3 != null) {
+                AndroidView(
+                    factory = { ctx ->
+                        SurfaceView(ctx).also { sv ->
+                            media3.attachSurfaceView(sv)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            PlayerOsdContent(
+                controller = controller,
+                isFullscreen = isFullscreen,
+                onToggleFullscreen = onToggleFullscreen,
+                onBack = onBack,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 
     @Composable

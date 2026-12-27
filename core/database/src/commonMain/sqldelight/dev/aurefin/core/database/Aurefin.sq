@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS server_session (
-    server_id TEXT NOT NULL PRIMARY KEY,
+    server_id TEXT NOT NULL,
     server_name TEXT NOT NULL,
     server_url TEXT NOT NULL,
     user_id TEXT NOT NULL,
@@ -7,7 +7,10 @@ CREATE TABLE IF NOT EXISTS server_session (
     access_token TEXT NOT NULL,
     device_id TEXT NOT NULL,
     is_active INTEGER NOT NULL DEFAULT 1,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    pin_hash TEXT,
+    pin_lock_timeout_minutes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (server_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS library_view (
@@ -104,8 +107,22 @@ UPDATE server_session SET is_active = 0;
 
 upsertSession:
 INSERT OR REPLACE INTO server_session (
-    server_id, server_name, server_url, user_id, username, access_token, device_id, is_active, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+    server_id, server_name, server_url, user_id, username, access_token, device_id,
+    is_active, updated_at, pin_hash, pin_lock_timeout_minutes
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+activateSessionByKey:
+UPDATE server_session
+SET is_active = 1, updated_at = ?
+WHERE server_id = ? AND user_id = ?;
+
+updateSessionPinByKey:
+UPDATE server_session
+SET pin_hash = ?, pin_lock_timeout_minutes = ?, updated_at = ?
+WHERE server_id = ? AND user_id = ?;
+
+deleteSessionByKey:
+DELETE FROM server_session WHERE server_id = ? AND user_id = ?;
 
 deleteSessionByServerId:
 DELETE FROM server_session WHERE server_id = ?;

@@ -28,7 +28,12 @@ data class CachedSession(
     val deviceId: String,
     val isActive: Boolean,
     val updatedAt: Long,
-)
+    val pinHash: String? = null,
+    val pinLockTimeoutMinutes: Int = 0,
+) {
+    val hasPinLock: Boolean
+        get() = !pinHash.isNullOrBlank()
+}
 
 data class CachedLibraryView(
     val id: String,

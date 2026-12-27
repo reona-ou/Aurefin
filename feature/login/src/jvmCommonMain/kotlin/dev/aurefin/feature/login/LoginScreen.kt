@@ -79,6 +79,7 @@ import dev.aurefin.core.designsystem.smoothDesktopVerticalScroll
 @Composable
 fun LoginScreen(
     controller: LoginController,
+    onCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
@@ -143,14 +144,20 @@ fun LoginScreen(
                         }
                     }
                     AnimatedVisibility(
-                        visible = state.mode != LoginMode.SERVER_CONNECT,
+                        visible = state.mode != LoginMode.SERVER_CONNECT || onCancel != null,
                         enter = fadeIn(AurefinMotion.slowedTween(180)),
                         exit = fadeOut(AurefinMotion.slowedTween(120)),
                     ) {
                         AurefinExpressiveIconButton(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "切换服务器",
-                            onClick = controller::switchToServerSelection,
+                            contentDescription = if (state.mode != LoginMode.SERVER_CONNECT) "切换服务器" else "返回",
+                            onClick = {
+                                if (state.mode != LoginMode.SERVER_CONNECT) {
+                                    controller.switchToServerSelection()
+                                } else {
+                                    onCancel?.invoke()
+                                }
+                            },
                         )
                     }
                 }

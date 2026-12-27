@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
@@ -238,6 +239,13 @@ fun AurefinApp(
     var appLanguage by remember { mutableStateOf(AppLanguage.detectSystemDefault()) }
     var touchModePreference by remember { mutableStateOf(TouchModePreference.SYSTEM) }
     var activeSession by remember { mutableStateOf<CachedSession?>(null) }
+    var isAddingAccount by remember { mutableStateOf(false) }
+    var showAccountSwitcher by remember { mutableStateOf(false) }
+    var pinConfigTarget by remember { mutableStateOf<CachedSession?>(null) }
+    var unlockedSessionKey by remember { mutableStateOf<String?>(null) }
+    val allSessions by remember(container) {
+        container.localStore.observeAllSessions()
+    }.collectAsState(initial = kotlinx.collections.immutable.persistentListOf())
     var sessionLoaded by remember { mutableStateOf(false) }
 
     val systemTabletMode by platformHost.isSystemTabletMode.collectAsState()
@@ -344,7 +352,7 @@ fun AurefinApp(
         ) {
         val rootStateKey = when {
             !sessionLoaded -> "splash"
-            activeSession == null -> "login"
+            activeSession == null || isAddingAccount -> "login"
             else -> "shell:${activeSession?.serverId}:${activeSession?.userId}"
         }
 
@@ -403,6 +411,8 @@ fun AurefinApp(
                                             autoSwitchEnabled = autoSwitch,
                                         )
                                         activeSession = newSession
+                                        isAddingAccount = false
+                                        unlockedSessionKey = "${newSession.serverId}:${newSession.userId}"
                                     }
                                 },
                             )
@@ -410,7 +420,14 @@ fun AurefinApp(
                         DisposableEffect(loginController) {
                             onDispose { loginController.cancelBackgroundJobs() }
                         }
-                        LoginScreen(controller = loginController)
+                        LoginScreen(
+                            controller = loginController,
+                            onCancel = if (activeSession != null && isAddingAccount) {
+                                { isAddingAccount = false }
+                            } else {
+                                null
+                            },
+                        )
                     }
 
                     else -> {
@@ -434,6 +451,7 @@ fun AurefinApp(
                                 onRegisterKeyEventHandler = onRegisterKeyEventHandler,
                                 onExitApplication = onExitApplication,
                                 onRegisterGlobalSearchShortcut = onRegisterGlobalSearchShortcut,
+                                onOpenAccountSwitcher = { showAccountSwitcher = true },
                                 onSignOut = {
                                     onSetFullscreen(false)
                                     scope.launch {
@@ -441,12 +459,129 @@ fun AurefinApp(
                                         container.localStore.clearActiveSession()
                                         container.jellyfinClient.clearSession()
                                         activeSession = null
+                                        unlockedSessionKey = null
+                                        isAddingAccount = false
                                     }
                                 },
                             )
                         }
                     }
                 }
+            }
+            val currentSession = activeSession
+            val currentKey = currentSession?.let { "${it.serverId}:${it.userId}" }
+            val needsPinUnlock = sessionLoaded &&
+                !isAddingAccount &&
+                currentSession != null &&
+                currentSession.hasPinLock &&
+                unlockedSessionKey != currentKey
+
+            if (needsPinUnlock && currentSession != null) {
+                PinUnlockOverlay(
+                    session = currentSession,
+                    onUnlocked = { unlockedSessionKey = currentKey },
+                    onSwitchAccount = { showAccountSwitcher = true },
+                )
+            }
+
+            if (showAccountSwitcher && currentSession != null) {
+                AccountSwitcherDialog(
+                    sessions = allSessions,
+                    activeSession = currentSession,
+                    onSwitchSession = { target ->
+                        showAccountSwitcher = false
+                        scope.launch {
+                            val switched = container.localStore.switchActiveSession(target.serverId, target.userId)
+                            if (switched != null) {
+                                container.jellyfinClient.restoreSession(
+                                    JellyfinAuthSession(
+                                        serverId = switched.serverId,
+                                        serverName = switched.serverName,
+                                        serverUrl = switched.serverUrl,
+                                        userId = switched.userId,
+                                        username = switched.username,
+                                        accessToken = switched.accessToken,
+                                        deviceId = switched.deviceId,
+                                    ),
+                                )
+                                val savedAddresses = ServerAddressCodec.decode(
+                                    runCatching {
+                                        container.localStore.getPreference(AurefinLocalStore.serverAddressesKey(switched.serverId))
+                                    }.getOrNull(),
+                                )
+                                val autoSwitch = runCatching {
+                                    container.localStore.getPreference(AurefinLocalStore.PREF_SERVER_AUTO_SWITCH)?.toBooleanStrictOrNull()
+                                }.getOrNull() ?: true
+                                container.serverAddressManager.configureSession(
+                                    serverId = switched.serverId,
+                                    serverName = switched.serverName,
+                                    currentUrl = switched.serverUrl,
+                                    savedAddresses = savedAddresses,
+                                    autoSwitchEnabled = autoSwitch,
+                                )
+                                val targetKey = "${switched.serverId}:${switched.userId}"
+                                unlockedSessionKey = if (switched.hasPinLock) null else targetKey
+                                activeSession = switched
+                            }
+                        }
+                    },
+                    onConfigurePin = { target ->
+                        pinConfigTarget = target
+                    },
+                    onRemoveSession = { target ->
+                        scope.launch {
+                            container.localStore.removeSession(target.serverId, target.userId)
+                            val remaining = container.localStore.getAllSessions()
+                            if (target.serverId == currentSession.serverId && target.userId == currentSession.userId) {
+                                showAccountSwitcher = false
+                                val next = remaining.firstOrNull()
+                                if (next != null) {
+                                    val switched = container.localStore.switchActiveSession(next.serverId, next.userId)
+                                    activeSession = switched
+                                    unlockedSessionKey = switched?.takeUnless { it.hasPinLock }?.let { "${it.serverId}:${it.userId}" }
+                                } else {
+                                    container.serverAddressManager.clearSession()
+                                    container.jellyfinClient.clearSession()
+                                    activeSession = null
+                                    unlockedSessionKey = null
+                                }
+                            }
+                        }
+                    },
+                    onAddAccount = {
+                        showAccountSwitcher = false
+                        isAddingAccount = true
+                    },
+                    onDismiss = { showAccountSwitcher = false },
+                )
+            }
+
+            val targetPinSession = pinConfigTarget
+            if (targetPinSession != null) {
+                PinSetupDialog(
+                    session = targetPinSession,
+                    onSavePin = { pinHash, timeoutMinutes ->
+                        scope.launch {
+                            container.localStore.updateSessionPin(
+                                serverId = targetPinSession.serverId,
+                                userId = targetPinSession.userId,
+                                pinHash = pinHash,
+                                timeoutMinutes = timeoutMinutes,
+                            )
+                            val refreshed = container.localStore.getAllSessions()
+                                .firstOrNull { it.serverId == targetPinSession.serverId && it.userId == targetPinSession.userId }
+                            if (refreshed != null &&
+                                activeSession?.serverId == refreshed.serverId &&
+                                activeSession?.userId == refreshed.userId
+                            ) {
+                                activeSession = refreshed
+                                unlockedSessionKey = "${refreshed.serverId}:${refreshed.userId}"
+                            }
+                            pinConfigTarget = null
+                        }
+                    },
+                    onDismiss = { pinConfigTarget = null },
+                )
             }
         }
         }
@@ -472,17 +607,18 @@ private fun AuthenticatedShell(
     onRegisterKeyEventHandler: (((KeyEvent) -> Boolean)?) -> Unit,
     onExitApplication: () -> Unit = {},
     onRegisterGlobalSearchShortcut: ((() -> Unit)?) -> Unit = {},
+    onOpenAccountSwitcher: () -> Unit = {},
     onSignOut: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val bgScope = remember(session.serverId, session.userId) {
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
     }
-    var baseTab by remember(session.serverId) { mutableStateOf<AppRoute>(AppRoute.Home) }
-    var lastContentBaseTab by remember(session.serverId) { mutableStateOf<AppRoute>(AppRoute.Home) }
-    var settingsVisited by remember(session.serverId) { mutableStateOf(false) }
-    var favoritesVisited by remember(session.serverId) { mutableStateOf(false) }
-    var searchVisited by remember(session.serverId) { mutableStateOf(false) }
+    var baseTab by remember(session.serverId, session.userId) { mutableStateOf<AppRoute>(AppRoute.Home) }
+    var lastContentBaseTab by remember(session.serverId, session.userId) { mutableStateOf<AppRoute>(AppRoute.Home) }
+    var settingsVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
+    var favoritesVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
+    var searchVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
     val globalSearchFocusRequester = remember { FocusRequester() }
     var searchFocusRequestToken by remember(session.serverId) { mutableIntStateOf(0) }
     var warmLibraryIds by remember(session.serverId) { mutableStateOf<List<String>>(emptyList()) }
@@ -1478,6 +1614,7 @@ private fun AuthenticatedShell(
                         onSelectFavorites = openFavoritesCallback,
                         onSelectLibrary = openLibraryCallback,
                         onOpenSettings = openSettingsCallback,
+                        onOpenAccountSwitcher = onOpenAccountSwitcher,
                         onSignOut = onSignOut,
                     )
                     ShellBottomNavigationBar(
@@ -1571,6 +1708,7 @@ private fun ShellNavigationRail(
     onSelectFavorites: () -> Unit,
     onSelectLibrary: (CachedLibraryView) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenAccountSwitcher: () -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1670,6 +1808,13 @@ private fun ShellNavigationRail(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    modifier = Modifier.padding(start = 10.dp, bottom = 6.dp),
+                )
+                AurefinExpressiveIconButton(
+                    icon = Icons.Rounded.AccountCircle,
+                    contentDescription = "切换账号 / 服务器",
+                    onClick = onOpenAccountSwitcher,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 10.dp, bottom = 6.dp),
                 )
                 AurefinExpressiveIconButton(

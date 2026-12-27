@@ -1,0 +1,46 @@
+-- Upgrade server_session from single PK (server_id) to composite PK (server_id, user_id)
+-- and add optional salted SHA-256 PIN lock fields.
+CREATE TABLE IF NOT EXISTS server_session_new (
+    server_id TEXT NOT NULL,
+    server_name TEXT NOT NULL,
+    server_url TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    access_token TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL,
+    pin_hash TEXT,
+    pin_lock_timeout_minutes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (server_id, user_id)
+);
+
+INSERT OR REPLACE INTO server_session_new (
+    server_id,
+    server_name,
+    server_url,
+    user_id,
+    username,
+    access_token,
+    device_id,
+    is_active,
+    updated_at,
+    pin_hash,
+    pin_lock_timeout_minutes
+)
+SELECT
+    server_id,
+    server_name,
+    server_url,
+    user_id,
+    username,
+    access_token,
+    device_id,
+    is_active,
+    updated_at,
+    NULL,
+    0
+FROM server_session;
+
+DROP TABLE server_session;
+ALTER TABLE server_session_new RENAME TO server_session;

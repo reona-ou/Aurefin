@@ -211,6 +211,11 @@ Aurefin/
   - 现有 `Aurefin.sq` 中的 `server_session` 表当前主键仅为 `server_id`，无法保存同一服务器下的多个用户。需新增 SQLDelight 迁移脚本，将主键升级为复合主键 `PRIMARY KEY (server_id, user_id)`（或独立 `session_id`），并同步增加可选的 `pin_hash`（本地哈希存储，不存明文）与超时锁定配置。
   - 在 `AurefinLocalStore` 中补齐 `observeAllSessions()`、`switchActiveSession(serverId, userId)`、按 `(serverId, userId)` 删除会话的 `removeSession(...)`。
 - **界面**：导航栏底部账号区支持快速切换服务器/用户或新增账号；启用 PIN 锁的账号在冷启动或后台超时返回时弹出解锁键盘（同时兼容键鼠、触控和 TV 方向键）。
+- **实施状态（阶段三 Batch 2 已完成）**：
+  - `:core:database`：新增 SQLDelight 迁移脚本 `1.sqm` 将 `server_session` 升级为复合主键 `PRIMARY KEY (server_id, user_id)` 并增 `pin_hash`、`pin_lock_timeout_minutes`（同步更新 `Aurefin.sq`）；Desktop `AurefinDatabaseFactory` 补齐 `PRAGMA user_version` 与 `sqlite_master` 检查，支持全新库 `Schema.create` 与老库（`user_version = 0` 且已有 `server_session`）`Schema.migrate(..., 1, Schema.version)`；新增 `SessionPinHasher`（`SecureRandom` 16-byte 盐 + SHA-256，`saltHex:hashHex`，恒定时间比对）；`AurefinLocalStore` 补齐 `observeAllSessions()`、`getAllSessions()`、`switchActiveSession(serverId, userId)`、`removeSession(serverId, userId)`、`updateSessionPin(...)`。
+  - `:feature:login`：`LoginScreen` 新增可选 `onCancel` 参数支持「新增账号 / 服务器」模式随时返回不覆盖既有会话。
+  - `:app-shared`：新增 `SessionAccountDialogs.kt`（`AccountSwitcherDialog`、`PinSetupDialog`、`PinUnlockOverlay` — 支持物理键盘数字/退格/回车、触控数字键与 D-Pad 焦点）；导航栏底部新增账号切换按钮并接线至 `AurefinApp`（含冷启动/切换账号 PIN 门控、`baseTab`/`settingsVisited` 等状态按 `(serverId, userId)` 隔离）。
+  - 测试：`SessionPinHasherTest`（2：随机盐/格式/正确与错误校验/非法串拒绝）、`ServerSessionMigrationTest`（1：手工建老版单主键 `user_version=0` 库并插入数据 → 工厂打开验证迁移成功、老数据完整保留、同服双用户共存、PIN 锁/切换/移除与 `user_version` 升级）；`core:database` 10/10 全绿，全仓 `./gradlew test allTests :app-android:assembleDebug` **132 项独立测试、0 失败**。
 
 ### 5.3 媒体库管理与元数据刷新/编辑
 - **权限门控**：基于 Jellyfin 用户 `Policy.isAdministrator`，仅对管理员展示管理入口。
@@ -232,7 +237,8 @@ Aurefin/
 ### 5.5 阶段三验收清单
 - [x] 播放器支持字幕延迟/样式、本地字幕加载、画面宽高比切换、章节与待播队列抽屉
   - 进度：阶段三 Batch 1（§5.1）已完成（Desktop 系统 `FileDialog` 选字幕已接线；Android SAF `OpenDocument` 待阶段四接入）；`./gradlew test allTests :app-android:assembleDebug` 全绿（129 项独立测试、0 失败）。
-- [ ] `server_session` 主键迁移完成且兼容老数据，支持多服务器/同服多账号无缝切换与可选 PIN 锁
+- [x] `server_session` 主键迁移完成且兼容老数据，支持多服务器/同服多账号无缝切换与可选 PIN 锁
+  - 进度：阶段三 Batch 2（§5.2）已完成：`1.sqm` 迁移 + Desktop `AurefinDatabaseFactory` 版本迁移 + `SessionPinHasher` + 账号切换/PIN 设置/解锁键盘 UI；`core:database` 10/10，`./gradlew test allTests :app-android:assembleDebug` 132 项独立测试、0 失败。
 - [ ] 管理员可在详情页与服务器设置页刷新/编辑元数据及触发扫库
 - [ ] 支持单集/整季下载、离线播放与联网后观看进度自动同步
 

@@ -24,6 +24,17 @@ class AurefinLocalStore(
             .mapToOneOrNull(ioDispatcher)
             .map { it?.toModel() }
 
+    fun observeAllSessions(): Flow<ImmutableList<CachedSession>> =
+        queries.selectAllSessions()
+            .asFlow()
+            .mapToList(ioDispatcher)
+            .map { rows -> rows.map { it.toModel() }.toImmutableList() }
+            .distinctUntilChanged()
+
+    suspend fun getAllSessions(): ImmutableList<CachedSession> = withContext(ioDispatcher) {
+        queries.selectAllSessions().executeAsList().map { it.toModel() }.toImmutableList()
+    }
+
     suspend fun getActiveSession(): CachedSession? = withContext(ioDispatcher) {
         queries.selectActiveSession().executeAsOneOrNull()?.toModel()
     }
@@ -31,6 +42,8 @@ class AurefinLocalStore(
     suspend fun saveActiveSession(session: CachedSession) = withContext(ioDispatcher) {
         queries.transaction {
             queries.deactivateAllSessions()
+            val existing = queries.selectAllSessions().executeAsList()
+                .firstOrNull { it.server_id == session.serverId && it.user_id == session.userId }
             queries.upsertSession(
                 server_id = session.serverId,
                 server_name = session.serverName,
@@ -41,6 +54,47 @@ class AurefinLocalStore(
                 device_id = session.deviceId,
                 is_active = 1L,
                 updated_at = session.updatedAt,
+                pin_hash = session.pinHash ?: existing?.pin_hash,
+                pin_lock_timeout_minutes = if (session.pinHash != null) {
+                    session.pinLockTimeoutMinutes.toLong()
+                } else {
+                    existing?.pin_lock_timeout_minutes ?: session.pinLockTimeoutMinutes.toLong()
+                },
+            )
+        }
+    }
+
+    suspend fun switchActiveSession(serverId: String, userId: String): CachedSession? = withContext(ioDispatcher) {
+        val now = System.currentTimeMillis()
+        queries.transactionWithResult {
+            val target = queries.selectAllSessions().executeAsList()
+                .firstOrNull { it.server_id == serverId && it.user_id == userId }
+                ?: return@transactionWithResult null
+            queries.deactivateAllSessions()
+            queries.activateSessionByKey(updated_at = now, server_id = serverId, user_id = userId)
+            target.copy(is_active = 1L, updated_at = now).toModel()
+        }
+    }
+
+    suspend fun removeSession(serverId: String, userId: String) {
+        withContext(ioDispatcher) {
+            queries.deleteSessionByKey(server_id = serverId, user_id = userId)
+        }
+    }
+
+    suspend fun updateSessionPin(
+        serverId: String,
+        userId: String,
+        pinHash: String?,
+        timeoutMinutes: Int,
+    ) {
+        withContext(ioDispatcher) {
+            queries.updateSessionPinByKey(
+                pin_hash = pinHash?.takeIf { it.isNotBlank() },
+                pin_lock_timeout_minutes = timeoutMinutes.coerceAtLeast(0).toLong(),
+                updated_at = System.currentTimeMillis(),
+                server_id = serverId,
+                user_id = userId,
             )
         }
     }
@@ -376,6 +430,8 @@ class AurefinLocalStore(
         deviceId = device_id,
         isActive = is_active != 0L,
         updatedAt = updated_at,
+        pinHash = pin_hash,
+        pinLockTimeoutMinutes = pin_lock_timeout_minutes.toInt(),
     )
 
     private fun Library_view.toModel() = CachedLibraryView(

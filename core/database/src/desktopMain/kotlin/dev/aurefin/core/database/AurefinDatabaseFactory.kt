@@ -1,5 +1,6 @@
 package dev.aurefin.core.database
 
+import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import java.nio.file.Files
@@ -37,9 +38,47 @@ object AurefinDatabaseFactory {
             }
         }
         val driver: SqlDriver = JdbcSqliteDriver(url = url, properties = properties)
-        AurefinDatabase.Schema.create(driver)
+        val schemaVersion = AurefinDatabase.Schema.version
+        val currentVersion = queryUserVersion(driver)
+        val hasServerSessionTable = tableExists(driver, "server_session")
+
+        when {
+            !hasServerSessionTable && currentVersion == 0L -> {
+                AurefinDatabase.Schema.create(driver)
+                setUserVersion(driver, schemaVersion)
+            }
+            currentVersion < schemaVersion -> {
+                val fromVersion = maxOf(currentVersion, 1L)
+                AurefinDatabase.Schema.migrate(driver, fromVersion, schemaVersion)
+                setUserVersion(driver, schemaVersion)
+            }
+        }
         return ManagedDatabase(database = AurefinDatabase(driver), driver = driver)
     }
+
+    private fun queryUserVersion(driver: SqlDriver): Long =
+        driver.executeQuery(
+            identifier = null,
+            sql = "PRAGMA user_version;",
+            mapper = { cursor ->
+                val value = if (cursor.next().value) cursor.getLong(0) ?: 0L else 0L
+                QueryResult.Value(value)
+            },
+            parameters = 0,
+        ).value
+
+    private fun setUserVersion(driver: SqlDriver, version: Long) {
+        driver.execute(null, "PRAGMA user_version = $version;", 0)
+    }
+
+    private fun tableExists(driver: SqlDriver, tableName: String): Boolean =
+        driver.executeQuery(
+            identifier = null,
+            sql = "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?;",
+            mapper = { cursor -> QueryResult.Value(cursor.next().value) },
+            parameters = 1,
+            binders = { bindString(0, tableName) },
+        ).value
 
     fun create(path: Path? = defaultDatabasePath()): AurefinDatabase =
         createManaged(path).database

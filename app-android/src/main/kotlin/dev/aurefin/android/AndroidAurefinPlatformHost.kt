@@ -14,14 +14,21 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.aurefin.core.designsystem.LocalInputMode
 import dev.aurefin.core.player.android.Media3PlayerController
+import dev.aurefin.feature.player.PlayerGestureHud
 import dev.aurefin.feature.player.PlayerOsdContent
 import dev.aurefin.feature.player.PlayerOsdHostState
 import dev.aurefin.feature.player.PlayerSessionController
+import dev.aurefin.feature.player.PlayerTouchGestureActions
+import dev.aurefin.feature.player.PlayerTouchGestureEngine
 import dev.aurefin.shared.AurefinPlatformHost
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,6 +62,8 @@ class AndroidAurefinPlatformHost(
 
     override val isSystemTabletMode: StateFlow<Boolean> = MutableStateFlow(!isTelevision)
 
+    override val supportsTouchModeToggle: Boolean = false
+
     override val appVersion: String = readAppVersionName(context)
 
     override val platformArch: String = "android-${currentAbi()}"
@@ -84,6 +93,49 @@ class AndroidAurefinPlatformHost(
     ) {
         val media3 = controller.mpvController as? Media3PlayerController
         val engineState by controller.mpvState.collectAsState()
+        val inputMode = LocalInputMode.current
+        val latestInputMode by rememberUpdatedState(inputMode)
+        val latestOnToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
+        val scope = rememberCoroutineScope()
+
+        val touchGestureEngine = remember(controller) {
+            PlayerTouchGestureEngine(
+                scope = scope,
+                actions = object : PlayerTouchGestureActions {
+                    override fun isTabletMode(): Boolean = latestInputMode.isTouchLike
+                    override fun isLocked(): Boolean = controller.uiState.value.isScreenLocked
+                    override fun currentPositionSeconds(): Double = controller.timeState.value.positionSeconds
+                    override fun currentDurationSeconds(): Double = controller.timeState.value.durationSeconds
+                    override fun currentVolumePercent(): Int = controller.mpvState.value.volume
+                    override fun currentSpeed(): Double = controller.mpvState.value.speed
+
+                    override fun onLockedScreenTap() = controller.pokeUnlockButton()
+                    override fun onSingleTap() = controller.toggleOsdFromTouch()
+                    override fun onDesktopSingleClick() {
+                        val ui = controller.uiState.value
+                        when {
+                            ui.activeDrawer != null -> controller.closeDrawer()
+                            ui.showShortcutsHelp -> controller.closeShortcutsHelp()
+                            ui.osdVisible -> controller.togglePlayPause()
+                            else -> controller.pokeOsd()
+                        }
+                    }
+                    override fun onDesktopDoubleClick() {
+                        latestOnToggleFullscreen()
+                        controller.pokeOsd()
+                    }
+                    override fun onCenterDoubleTap() = controller.togglePlayPauseFromGesture()
+                    override fun onSideDoubleTapSeek(deltaSeconds: Double, accumulatedSeconds: Int) {
+                        controller.seekRelativeFromGesture(deltaSeconds)
+                    }
+                    override fun onCommitSeek(targetSeconds: Double) = controller.seekAbsoluteFromGesture(targetSeconds)
+                    override fun onGestureVolumeChange(percent: Int) = controller.setVolumeFromGesture(percent)
+                    override fun onTempSpeedStart(boostSpeed: Double) = controller.setTempSpeedFromGesture(boostSpeed)
+                    override fun onTempSpeedEnd(restoreSpeed: Double) = controller.setTempSpeedFromGesture(restoreSpeed)
+                    override fun onHudUpdate(hud: PlayerGestureHud?) = controller.setGestureHud(hud)
+                },
+            )
+        }
 
         LaunchedEffect(engineState.videoWidth, engineState.videoHeight, engineState.isPlaying) {
             updatePipState(engineState.videoWidth, engineState.videoHeight, engineState.isPlaying)
@@ -121,6 +173,7 @@ class AndroidAurefinPlatformHost(
                 isFullscreen = isFullscreen,
                 onToggleFullscreen = onToggleFullscreen,
                 onBack = onBack,
+                touchGestureEngine = touchGestureEngine,
                 modifier = Modifier.fillMaxSize(),
             )
         }

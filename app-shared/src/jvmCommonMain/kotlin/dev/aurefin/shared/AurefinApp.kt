@@ -261,7 +261,7 @@ fun AurefinApp(
     val systemTabletMode by platformHost.isSystemTabletMode.collectAsState()
     val effectiveInputMode = resolveEffectiveInputMode(
         isTvDevice = platformHost.isTvDevice,
-        preference = touchModePreference,
+        preference = if (platformHost.supportsTouchModeToggle) touchModePreference else TouchModePreference.SYSTEM,
         systemTabletMode = systemTabletMode,
     )
 
@@ -1455,6 +1455,7 @@ private fun AuthenticatedShell(
                                     onAppLanguageChange = onAppLanguageChange,
                                     touchModePreference = touchModePreference,
                                     onTouchModePreferenceChange = onTouchModePreferenceChange,
+                                    showTouchModeSetting = platformHost.supportsTouchModeToggle,
                                     railExpanded = railExpanded,
                                     onRailExpandedChange = { next -> updateRailExpanded(next) },
                                     updateChecker = container.updateChecker,

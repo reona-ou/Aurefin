@@ -19,6 +19,10 @@ interface AurefinPlatformHost {
     /** Whether the OS currently reports a tablet / touch-first posture (e.g. Windows tablet mode). */
     val isSystemTabletMode: StateFlow<Boolean>
 
+    /** Whether Settings should show the manual tablet/touch mode toggle (desktop only). */
+    val supportsTouchModeToggle: Boolean
+        get() = true
+
     /** Whether the device is an Android TV / 10-foot leanback host. */
     val isTvDevice: Boolean
         get() = false

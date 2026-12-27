@@ -198,6 +198,7 @@ fun AurefinSettingsScreen(
     onAppLanguageChange: (AppLanguage) -> Unit = {},
     touchModePreference: TouchModePreference = TouchModePreference.SYSTEM,
     onTouchModePreferenceChange: (TouchModePreference) -> Unit = {},
+    showTouchModeSetting: Boolean = true,
     serverAddressManager: ServerAddressManager? = null,
     isAdministrator: Boolean = false,
     onTriggerLibraryScan: (suspend () -> Result<Unit>)? = null,
@@ -310,6 +311,7 @@ fun AurefinSettingsScreen(
                         onAppLanguageChange = onAppLanguageChange,
                         touchModePreference = touchModePreference,
                         onTouchModePreferenceChange = onTouchModePreferenceChange,
+                        showTouchModeSetting = showTouchModeSetting,
                         railExpanded = railExpanded,
                         onRailExpandedChange = onRailExpandedChange,
                         onSignOut = onSignOut,
@@ -363,6 +365,7 @@ private fun GeneralSettingsContent(
     onAppLanguageChange: (AppLanguage) -> Unit,
     touchModePreference: TouchModePreference,
     onTouchModePreferenceChange: (TouchModePreference) -> Unit,
+    showTouchModeSetting: Boolean = true,
     railExpanded: Boolean,
     onRailExpandedChange: (Boolean) -> Unit,
     onSignOut: (() -> Unit)? = null,
@@ -411,17 +414,19 @@ private fun GeneralSettingsContent(
                 }
             }
 
-            item(key = "touchMode", contentType = "card") {
-                Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
-                    SettingsCard(
-                        title = strings.settingsTouchModeTitle,
-                        subtitle = strings.settingsTouchModeSubtitle,
-                        icon = Icons.Rounded.TouchApp,
-                    ) {
-                        TouchModeSelector(
-                            preference = touchModePreference,
-                            onSelect = onTouchModePreferenceChange,
-                        )
+            if (showTouchModeSetting) {
+                item(key = "touchMode", contentType = "card") {
+                    Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
+                        SettingsCard(
+                            title = strings.settingsTouchModeTitle,
+                            subtitle = strings.settingsTouchModeSubtitle,
+                            icon = Icons.Rounded.TouchApp,
+                        ) {
+                            TouchModeSelector(
+                                preference = touchModePreference,
+                                onSelect = onTouchModePreferenceChange,
+                            )
+                        }
                     }
                 }
             }

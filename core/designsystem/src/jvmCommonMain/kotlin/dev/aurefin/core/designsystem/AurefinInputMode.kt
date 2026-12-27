@@ -1,6 +1,7 @@
 package dev.aurefin.core.designsystem
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
@@ -85,7 +86,24 @@ val LocalTouchKeyboardRequester: ProvidableCompositionLocal<() -> Unit> = compos
 fun Modifier.requestTouchKeyboardOnFocus(): Modifier = composed {
     val inputMode = LocalInputMode.current
     val requestKeyboard = LocalTouchKeyboardRequester.current
+    val wasFocused = remember { booleanArrayOf(false) }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (wasFocused[0]) {
+                wasFocused[0] = false
+                AurefinTextInputFocus.release()
+            }
+        }
+    }
     this.onFocusChanged { focusState ->
+        if (focusState.isFocused != wasFocused[0]) {
+            wasFocused[0] = focusState.isFocused
+            if (focusState.isFocused) {
+                AurefinTextInputFocus.acquire()
+            } else {
+                AurefinTextInputFocus.release()
+            }
+        }
         if (focusState.isFocused && inputMode.isTouchLike) {
             requestKeyboard()
         }

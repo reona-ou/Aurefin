@@ -110,6 +110,7 @@ fun DetailScreen(
     onBack: () -> Unit,
     onPlay: (PlaybackLaunchRequest) -> Unit,
     onOpenSimilar: (CachedMediaItem) -> Unit,
+    onOpenPerson: (JellyfinPersonSummary) -> Unit = {},
     onPrefetchItem: ((CachedMediaItem) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -524,6 +525,7 @@ fun DetailScreen(
                                     PersonChipCard(
                                         serverUrl = state.serverUrl,
                                         person = person,
+                                        onClick = { onOpenPerson(person) },
                                     )
                                 }
                             }
@@ -858,11 +860,16 @@ private fun EpisodeListRow(
 private fun PersonChipCard(
     serverUrl: String,
     person: JellyfinPersonSummary,
+    onClick: () -> Unit,
 ) {
+    val shape = RoundedCornerShape(18.dp)
     AurefinAnimatedSurface(
-        shape = RoundedCornerShape(18.dp),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.width(136.dp),
+        modifier = Modifier
+            .width(136.dp)
+            .clip(shape)
+            .clickable(onClick = onClick),
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

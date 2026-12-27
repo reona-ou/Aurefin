@@ -22,6 +22,7 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import coil3.SingletonImageLoader
+import dev.aurefin.core.designsystem.AurefinTextInputFocus
 import dev.aurefin.core.designsystem.createAurefinWindowIconPainter
 import dev.aurefin.core.image.AurefinImageLoaderFactory
 import dev.aurefin.core.image.create
@@ -102,6 +103,7 @@ fun main() {
         // content lambda (e.g. on fullscreen toggle) must never wipe handlers registered by children.
         val backHandler = remember { mutableStateOf<(() -> Boolean)?>(null) }
         val activeKeyHandler = remember { mutableStateOf<((KeyEvent) -> Boolean)?>(null) }
+        val globalSearchShortcut = remember { mutableStateOf<(() -> Unit)?>(null) }
         var isFullscreen by remember { mutableStateOf(false) }
         val setFullscreenAction = remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
 
@@ -125,7 +127,22 @@ fun main() {
                             true
                         }
                         event.isCtrlPressed && event.key == Key.K -> {
-                            runCatching { searchFocusRequester.requestFocus() }
+                            val launchGlobal = globalSearchShortcut.value
+                            if (launchGlobal != null) {
+                                launchGlobal()
+                            } else {
+                                runCatching { searchFocusRequester.requestFocus() }
+                            }
+                            true
+                        }
+                        event.key == Key.Slash && !event.isCtrlPressed && !event.isAltPressed &&
+                            activeKeyHandler.value == null && !AurefinTextInputFocus.isAnyFocused() -> {
+                            val launchGlobal = globalSearchShortcut.value
+                            if (launchGlobal != null) {
+                                launchGlobal()
+                            } else {
+                                runCatching { searchFocusRequester.requestFocus() }
+                            }
                             true
                         }
                         else -> false
@@ -182,6 +199,7 @@ fun main() {
                 searchFocusRequester = searchFocusRequester,
                 onRegisterBackHandler = { handler -> backHandler.value = handler },
                 onRegisterKeyEventHandler = { handler -> activeKeyHandler.value = handler },
+                onRegisterGlobalSearchShortcut = { handler -> globalSearchShortcut.value = handler },
                 onExitApplication = {
                     container.close()
                     exitApplication()

@@ -4,6 +4,8 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,6 +18,7 @@ import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.authenticationApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.mediaInfoApi
+import org.jellyfin.sdk.api.client.extensions.personApi
 import org.jellyfin.sdk.api.client.extensions.sessionApi
 import org.jellyfin.sdk.api.client.extensions.showApi
 import org.jellyfin.sdk.api.client.extensions.systemApi
@@ -460,6 +463,99 @@ class AurefinJellyfinClient(
             items = result.items.map { it.toSummary(parentFallback = null) }.toImmutableList(),
             totalRecordCount = result.totalRecordCount,
         )
+    }
+
+    /**
+     * Global cross-library search: concurrently queries media items
+     * (Movies / Series / Episodes / BoxSets) and `/Persons`, then groups the result.
+     * Uses slim list fields only (Red Line #3).
+     */
+    suspend fun searchGlobal(
+        query: String,
+        limit: Int = 20,
+    ): Result<JellyfinGlobalSearchResult> = executeWithFailover { api ->
+        val term = query.trim()
+        if (term.isEmpty()) return@executeWithFailover JellyfinGlobalSearchResult()
+        val userId = requireUserId()
+        coroutineScope {
+            val mediaDeferred = async {
+                api.libraryApi.getItems(
+                    userId = userId,
+                    includeItemTypes = listOf(
+                        BaseItemKind.MOVIE,
+                        BaseItemKind.SERIES,
+                        BaseItemKind.EPISODE,
+                        BaseItemKind.BOX_SET,
+                    ),
+                    recursive = true,
+                    searchTerm = term,
+                    limit = limit,
+                    fields = JellyfinSlimFields.LIST_FIELDS,
+                    enableImageTypes = JellyfinSlimFields.LIST_IMAGE_TYPES,
+                ).content.items.map { it.toSummary(parentFallback = null) }
+            }
+            val peopleDeferred = async {
+                // Person index is optional on some servers: degrade gracefully to media-only results.
+                runCatching {
+                    api.personApi.getPersons(
+                        userId = userId,
+                        searchTerm = term,
+                        limit = limit,
+                        enableImageTypes = listOf(ImageType.PRIMARY),
+                    ).content.items.map { dto ->
+                        val kind = dto.type.serialName
+                        JellyfinPersonSearchResult(
+                            id = dto.id.toString(),
+                            name = dto.name ?: "Unknown",
+                            type = kind.takeIf { !it.equals("Person", ignoreCase = true) },
+                            primaryImageTag = dto.imageTags?.get(ImageType.PRIMARY),
+                        )
+                    }
+                }.getOrElse { emptyList() }
+            }
+            JellyfinGlobalSearchResult.groupItems(
+                items = mediaDeferred.await(),
+                people = peopleDeferred.await(),
+            )
+        }
+    }
+
+    /** Person profile for the Person screen (resolved by item id via `/Users/{userId}/Items/{itemId}`). */
+    suspend fun fetchPersonDetail(personId: String): Result<JellyfinPersonDetail> = executeWithFailover { api ->
+        val userId = requireUserId()
+        val dto = api.libraryApi.getItem(
+            itemId = UUID.fromString(personId),
+            userId = userId,
+        ).content
+        JellyfinPersonDetail(
+            id = dto.id.toString(),
+            name = dto.name ?: "Unknown",
+            overview = dto.overview?.takeIf { it.isNotBlank() },
+            birthDate = dto.premiereDate?.toLocalDate()?.toString(),
+            deathDate = dto.endDate?.toLocalDate()?.toString(),
+            birthPlace = dto.productionLocations?.firstOrNull()?.takeIf { it.isNotBlank() },
+            primaryImageTag = dto.imageTags?.get(ImageType.PRIMARY),
+        )
+    }
+
+    /**
+     * Library works featuring a person (as cast or crew): movies + series, slim fields only.
+     */
+    suspend fun fetchItemsByPerson(
+        personId: String,
+        limit: Int = 60,
+    ): Result<ImmutableList<JellyfinMediaSummary>> = executeWithFailover { api ->
+        val userId = requireUserId()
+        val result = api.libraryApi.getItems(
+            userId = userId,
+            personIds = listOf(UUID.fromString(personId)),
+            recursive = true,
+            includeItemTypes = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES),
+            limit = limit,
+            fields = JellyfinSlimFields.LIST_FIELDS,
+            enableImageTypes = JellyfinSlimFields.LIST_IMAGE_TYPES,
+        ).content
+        result.items.map { it.toSummary(parentFallback = null) }.toImmutableList()
     }
 
     suspend fun fetchLibraryItems(

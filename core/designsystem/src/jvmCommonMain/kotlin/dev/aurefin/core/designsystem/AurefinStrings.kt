@@ -44,6 +44,7 @@ data class AurefinStrings(
     // Navigation & shell
     val navHome: String,
     val navFavorites: String,
+    val navSearch: String,
     val navSettings: String,
     val navSettingsWithUpdate: String,
     val navCollapseRail: String,
@@ -158,6 +159,30 @@ data class AurefinStrings(
     val favoritesEmptyEpisodes: String,
     val favoritesRefresh: String,
 
+    // Search
+    val searchTitle: String,
+    val searchSubtitle: String,
+    val searchPlaceholder: String,
+    val searchClear: String,
+    val searchIdleTitle: String,
+    val searchIdleSubtitle: String,
+    val searchEmptyTitle: String,
+    val searchEmptySubtitle: String,
+    val searchGroupMovies: String,
+    val searchGroupSeries: String,
+    val searchGroupEpisodes: String,
+    val searchGroupPeople: String,
+    val searchGroupCollections: String,
+
+    // Person
+    val personBiography: String,
+    val personKnownFor: String,
+    val personNoWorks: String,
+    val personNoBiography: String,
+    val personBirthLabel: String,
+    val personDeathLabel: String,
+    val personBirthPlaceLabel: String,
+
     // Library
     val librarySearchPlaceholder: String,
     val libraryEmptyTitle: String,
@@ -191,6 +216,7 @@ data class AurefinStrings(
 val ZhCnStrings = AurefinStrings(
     navHome = "首页",
     navFavorites = "收藏",
+    navSearch = "搜索",
     navSettings = "设置",
     navSettingsWithUpdate = "设置（有可用更新）",
     navCollapseRail = "收起侧边栏",
@@ -295,6 +321,28 @@ val ZhCnStrings = AurefinStrings(
     favoritesEmptyEpisodes = "还没有收藏的单集",
     favoritesRefresh = "刷新收藏",
 
+    searchTitle = "搜索",
+    searchSubtitle = "跨媒体库搜索电影、剧集、单集、合集与演职员",
+    searchPlaceholder = "搜索媒体库（Ctrl+K）",
+    searchClear = "清除搜索",
+    searchIdleTitle = "输入关键词开始搜索",
+    searchIdleSubtitle = "同时检索电影、剧集、单集、合集与演职员",
+    searchEmptyTitle = "未找到匹配的结果",
+    searchEmptySubtitle = "尝试更换关键词，或使用更简短的标题",
+    searchGroupMovies = "电影",
+    searchGroupSeries = "剧集",
+    searchGroupEpisodes = "单集",
+    searchGroupPeople = "演职员",
+    searchGroupCollections = "合集",
+
+    personBiography = "简介",
+    personKnownFor = "参与作品",
+    personNoWorks = "媒体库中暂无该演职员的作品",
+    personNoBiography = "暂无简介",
+    personBirthLabel = "出生日期",
+    personDeathLabel = "逝世日期",
+    personBirthPlaceLabel = "出生地",
+
 
     librarySearchPlaceholder = "搜索当前媒体库...",
     libraryEmptyTitle = "没有匹配的媒体",
@@ -326,6 +374,7 @@ val ZhCnStrings = AurefinStrings(
 val EnStrings = AurefinStrings(
     navHome = "Home",
     navFavorites = "Favorites",
+    navSearch = "Search",
     navSettings = "Settings",
     navSettingsWithUpdate = "Settings (Update available)",
     navCollapseRail = "Collapse sidebar",
@@ -430,6 +479,28 @@ val EnStrings = AurefinStrings(
     favoritesEmptyEpisodes = "No favorite episodes yet",
     favoritesRefresh = "Refresh favorites",
 
+    searchTitle = "Search",
+    searchSubtitle = "Search movies, series, episodes, collections and people across all libraries",
+    searchPlaceholder = "Search your library (Ctrl+K)",
+    searchClear = "Clear search",
+    searchIdleTitle = "Start typing to search",
+    searchIdleSubtitle = "Movies, series, episodes, collections and people at once",
+    searchEmptyTitle = "No matches found",
+    searchEmptySubtitle = "Try a different or shorter keyword",
+    searchGroupMovies = "Movies",
+    searchGroupSeries = "Series",
+    searchGroupEpisodes = "Episodes",
+    searchGroupPeople = "People",
+    searchGroupCollections = "Collections",
+
+    personBiography = "Biography",
+    personKnownFor = "Known for",
+    personNoWorks = "No library titles featuring this person",
+    personNoBiography = "No biography available",
+    personBirthLabel = "Born",
+    personDeathLabel = "Died",
+    personBirthPlaceLabel = "Birthplace",
+
 
     librarySearchPlaceholder = "Search this library...",
     libraryEmptyTitle = "No matching items",
@@ -461,6 +532,7 @@ val EnStrings = AurefinStrings(
 val JaStrings = AurefinStrings(
     navHome = "ホーム",
     navFavorites = "お気に入り",
+    navSearch = "検索",
     navSettings = "設定",
     navSettingsWithUpdate = "設定（アップデートあり）",
     navCollapseRail = "サイドバーを折りたたむ",
@@ -564,6 +636,28 @@ val JaStrings = AurefinStrings(
     favoritesEmptySeries = "お気に入りのシリーズはまだありません",
     favoritesEmptyEpisodes = "お気に入りのエピソードはまだありません",
     favoritesRefresh = "お気に入りを更新",
+
+    searchTitle = "検索",
+    searchSubtitle = "すべてのライブラリから映画・シリーズ・エピソード・コレクション・人物を検索",
+    searchPlaceholder = "ライブラリを検索 (Ctrl+K)",
+    searchClear = "検索をクリア",
+    searchIdleTitle = "キーワードを入力して検索",
+    searchIdleSubtitle = "映画・シリーズ・エピソード・コレクション・人物をまとめて検索",
+    searchEmptyTitle = "一致する結果が見つかりません",
+    searchEmptySubtitle = "別のキーワードや短いタイトルをお試しください",
+    searchGroupMovies = "映画",
+    searchGroupSeries = "シリーズ",
+    searchGroupEpisodes = "エピソード",
+    searchGroupPeople = "人物",
+    searchGroupCollections = "コレクション",
+
+    personBiography = "略歴",
+    personKnownFor = "出演・参加作品",
+    personNoWorks = "ライブラリにこの人物の作品はありません",
+    personNoBiography = "略歴はまだありません",
+    personBirthLabel = "生年月日",
+    personDeathLabel = "没年月日",
+    personBirthPlaceLabel = "出生地",
 
 
     librarySearchPlaceholder = "このライブラリを検索...",

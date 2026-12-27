@@ -48,6 +48,8 @@ dependencies {
     implementation(project(":feature:detail"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:favorites"))
+    implementation(project(":feature:search"))
+    implementation(project(":feature:person"))
     implementation(project(":feature:player"))
 
     implementation(libs.androidx.activity.compose)

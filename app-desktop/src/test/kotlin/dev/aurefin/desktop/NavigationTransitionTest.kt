@@ -36,6 +36,7 @@ import dev.aurefin.core.designsystem.NavRailMotionMath
 import dev.aurefin.shared.AppRoute
 import dev.aurefin.shared.baseTabKey
 import dev.aurefin.shared.computeRenderedDetailStack
+import dev.aurefin.shared.computeRenderedOverlayStack
 import dev.aurefin.shared.resolveTabDirection
 import kotlinx.collections.immutable.persistentListOf
 import kotlin.math.roundToInt
@@ -82,12 +83,18 @@ class NavigationTransitionTest {
     fun tabDirectionFollowsSidebarOrder() {
         val libs = listOf("movies", "tv", "anime")
         assertEquals("home", baseTabKey(AppRoute.Home))
+        assertEquals("search", baseTabKey(AppRoute.Search))
         assertEquals("favorites", baseTabKey(AppRoute.Favorites))
         assertEquals("lib:movies", baseTabKey(AppRoute.Library(sampleLib("movies"))))
         assertEquals("settings", baseTabKey(AppRoute.Settings))
 
         assertEquals(1, resolveTabDirection("home", "lib:movies", libs))
+        assertEquals(1, resolveTabDirection("home", "search", libs))
         assertEquals(1, resolveTabDirection("home", "favorites", libs))
+        assertEquals(1, resolveTabDirection("search", "favorites", libs))
+        assertEquals(1, resolveTabDirection("search", "lib:movies", libs))
+        assertEquals(-1, resolveTabDirection("favorites", "search", libs))
+        assertEquals(-1, resolveTabDirection("lib:movies", "search", libs))
         assertEquals(1, resolveTabDirection("favorites", "lib:movies", libs))
         assertEquals(-1, resolveTabDirection("lib:movies", "favorites", libs))
         assertEquals(-1, resolveTabDirection("favorites", "home", libs))
@@ -122,6 +129,43 @@ class NavigationTransitionTest {
         // Closing single Detail back to Home still renders the closing Detail for exit glide
         val closingLast = computeRenderedDetailStack(emptyList(), closingDetail = detailA)
         assertEquals(listOf(1L), closingLast.map { it.navId })
+    }
+
+    @Test
+    fun renderedOverlayStackInterleavesPersonAndDetails() {
+        val detailA = AppRoute.Detail(item = sampleItem("A"), previous = AppRoute.Home, navId = 1L)
+        val person = AppRoute.Person(
+            personId = "p1",
+            initialName = "Actor",
+            initialImageTag = "tag",
+            initialRole = "Actor",
+            previous = detailA,
+            navId = 2L,
+        )
+        val detailB = AppRoute.Detail(item = sampleItem("B"), previous = person, navId = 3L)
+
+        // Detail -> Person -> Detail keeps all three layers alive in order
+        val stacked = computeRenderedOverlayStack(listOf(detailA, person, detailB), closingOverlay = null)
+        assertEquals(listOf(1L, 2L, 3L), stacked.map { it.navId })
+        assertTrue(stacked[1] is AppRoute.Person)
+
+        // Popping DetailB back to Person glides DetailB out above Person
+        val poppingDetail = computeRenderedOverlayStack(listOf(detailA, person), closingOverlay = detailB)
+        assertEquals(listOf(1L, 2L, 3L), poppingDetail.map { it.navId })
+        assertTrue(poppingDetail[1] is AppRoute.Person)
+
+        // Popping Person back to DetailA glides Person out above DetailA
+        val poppingPerson = computeRenderedOverlayStack(listOf(detailA), closingOverlay = person)
+        assertEquals(listOf(1L, 2L), poppingPerson.map { it.navId })
+        assertTrue(poppingPerson.last() is AppRoute.Person)
+
+        // Detail-only projection still yields just details
+        assertEquals(
+            listOf(1L, 3L),
+            computeRenderedOverlayStack(listOf(detailA, person, detailB), null)
+                .filterIsInstance<AppRoute.Detail>()
+                .map { it.navId },
+        )
     }
 
     @OptIn(ExperimentalComposeUiApi::class)

@@ -33,4 +33,6 @@ include(
     ":feature:player",
     ":feature:settings",
     ":feature:favorites",
+    ":feature:search",
+    ":feature:person",
 )

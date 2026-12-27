@@ -19,6 +19,8 @@ dependencies {
     implementation(project(":feature:player"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:favorites"))
+    implementation(project(":feature:search"))
+    implementation(project(":feature:person"))
 
     // Explicit Compose modules instead of the deprecated `compose.desktop.currentOs` alias;
     // Skiko native runtime is supplied transitively via ui-skiko-desktop.

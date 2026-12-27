@@ -135,10 +135,21 @@ Aurefin/
 - **界面**：
   - 顶层导航增加「搜索」入口（Desktop 支持 `Ctrl+K` / `/` 快捷键直达；TV 端支持顶部焦点快捷搜索与系统语音/软键盘）。
   - 输入防抖 250ms，结果按 **电影 / 剧集 / 单集 / 演职员 / 合集** 分组呈现。
+- **落地记录**：
+  - `core:jellyfin`：新增 `JellyfinSearchModels.kt`（`JellyfinPersonSearchResult`、`JellyfinGlobalSearchResult.groupItems(...)` 分桶并按服务端顺序输出、`JellyfinPersonDetail`）；`searchGlobal(query, limit = 20)` 在 `executeWithFailover` 内用 `coroutineScope { async { libraryApi.getItems(includeItemTypes = [MOVIE, SERIES, EPISODE, BOX_SET], recursive = true, searchTerm, fields = LIST_FIELDS, enableImageTypes = LIST_IMAGE_TYPES) } + async { runCatching { personApi.getPersons(userId, searchTerm, limit, enableImageTypes = [PRIMARY]) } } }` 并发拉取（演职员检索失败降级为空列表不拖垮媒体结果）。
+  - 新模块 `:feature:search`（KMP）：`SearchUiState`（`query`/`isSearching`/`hasSearched`/5 组结果/`hasAnyResult`/`isEmptyResult`）+ `SearchPersonItem` + `searchCardText`（单集显示 `剧名 + SxxEyy · 单集名`）；`SearchController(session, jellyfinClient, scope, debounceMillis = 250L, searchAction)`：`onQueryChange` 立即取消旧 `Job` 并重排 250ms 防抖，响应按 `query.trim()` 身份丢弃过期结果，空查询清空状态，`retry()/clear()/cancelJobs()`；`SearchScreen`：标题 + `OutlinedTextField`（`focusRequester` + `requestTouchKeyboardOnFocus`，`focusRequestToken` 触发 `withFrameNanos` 后聚焦）+ 空/加载/错误/无结果态 + 5 个 `AurefinHorizontalShelf` 分组（媒体 `AurefinPosterCard` 152dp；演职员圆形头像卡片点击跳 Person）+ 海报预取。
+  - 导航：`AppRoute.Search`（`baseTabKey = "search"`；`resolveTabDirection` 顺序 home(0) → search(1) → favorites(2) → libs(idx+3) → settings）；`searchVisited` 懒创建 `SearchController`；返回键 Search → Home；`ShellNavigationRail` 增加「搜索」入口（`Icons.Rounded.Search`）；`ShellBottomNavigationBar` 调整为 home / search / favorites / 媒体库 `take(1)` / settings（保持 ≤5 项）。
+  - 快捷键：桌面 `Main.kt` 的 `Ctrl+K` 与非输入焦点时的 `/` 通过新增的 `AurefinApp(onRegisterGlobalSearchShortcut)` 回调切换到 `AppRoute.Search` 并聚焦搜索框；`core:designsystem` 新增 `AurefinTextInputFocus`（原子计数，`requestTouchKeyboardOnFocus` 统一上报所有文本框焦点，含登录/媒体库/设置/搜索）避免输入时误触 `/`；播放器激活时回调忽略。
 
 ### 4.3 演职员详情页（`:feature:person`）
 - **协议**：`AurefinJellyfinClient` 新增 `fetchPersonDetail(personId)` 与 `fetchItemsByPerson(personId)`。
 - **界面**：`DetailScreen.kt` 中的 `detail.people` 卡片支持点击跳转 `AppRoute.Person(personId)`，展示头像、简介、身份标签及库内参演/执导作品网格。
+- **落地记录**：
+  - `core:jellyfin`：`fetchPersonDetail(personId)` 经 `libraryApi.getItem(itemId, userId)` 取人员条目（`overview`、`premiereDate`/`endDate` 映射 `birthDate`/`deathDate`、`productionLocations.firstOrNull()` 映射 `birthPlace`、`imageTags[PRIMARY]`）——注意 SDK 的 `personApi.getPerson` 仅接受 `name` 参数而非 id；`fetchItemsByPerson(personId, limit = 60)` 用 `libraryApi.getItems(personIds = [UUID], recursive = true, includeItemTypes = [MOVIE, SERIES], fields = LIST_FIELDS, enableImageTypes = LIST_IMAGE_TYPES)`。
+  - 新模块 `:feature:person`（KMP）：`PersonUiState`（`initialName`/`initialImageTag`/`initialRole` 首帧即绘制，`detail`/`works`/`isLoading`/`errorMessage`/`hasFatalError`）+ `buildPersonMetaEntries`（出生/逝世/出生地有序元数据）+ `personWorkCardText`；`PersonController` 并行加载 profile 与作品（加载失败可降级保留另一侧结果，全部失败才置 `hasFatalError`，响应 `activeServerUrl` failover）；`PersonScreen`：`LazyVerticalGrid` 全宽 header（返回按钮、112dp 圆形头像/首字回退、姓名、角色 `AurefinMediaBadge`、出生信息、简介、参与作品标题）+ 作品海报网格 + 加载/错误重试/空态 + 海报预取与竖向滚动条。
+  - 多级返回栈：`app-shared` 新增 `OverlayRoute : AppRoute`（`Detail` 与 `Person` 均实现 `val navId`）；`computeRenderedOverlayStack(overlayStack, closingOverlay)` 取代原先仅筛 `Detail` 的渲染列表（`computeRenderedDetailStack` 保留为 Detail 投影），`closingOverlay`、`overlayProgressMap`、`settledOverlayIds`、`pruneStaleOverlayMaps` 统一泛化；`DetailScreen` 新增 `onOpenPerson`，`PersonChipCard` 可点击；`AurefinApp` 的 `openPersonAction`（Detail 来源）与 `openPersonFromSearchAction` 也在当前 `overlayStack` 顶追加 `AppRoute.Person(previous = currentTop, navId)`，Person 作品网格点击走现有 `openSimilarAction` 追加 `Detail`，支持 `Detail → Person → Detail` 逐级返回与关闭动画。
+  - 三语字符串：`AurefinStrings` 新增 `navSearch`、13 个 `search*` 字段与 7 个 `person*` 字段（ZH/EN/JA）。
+  - 测试：`JellyfinSearchModelsTest`（2）、`AurefinTextInputFocusTest`（1）、`SearchControllerTest`（4：250ms 防抖/取消/清空/失败重试/卡片文案）、`SearchScreenRenderTest`（无头渲染 1）、`PersonControllerTest`（4）、`PersonScreenRenderTest`（1）、`NavigationTransitionTest`（search 路由与 Person 覆盖栈 2 项新增）。
 
 ### 4.4 媒体库高级筛选、排序、合集/播放列表与 Shuffle
 - **排序扩展**：`LibrarySortOrder` 扩展为名称（升/降）、年份（降/升）、评分、**添加日期（最新）**、**最近播放**、**随机（Random）**。
@@ -153,9 +164,10 @@ Aurefin/
   - 在 `ExpressiveSeekBar.kt` 悬停、触控拖动或 TV 方向键快进时，按 `positionMs / interval` 计算对应雪碧图与 `(row, col)` 裁剪框并渲染在时间气泡上方。
 
 ### 4.6 阶段二验收清单
-- [ ] 首页展示 Next Up，导航栏具备独立的「收藏」与「全局搜索」页面
-  - 进度：Next Up 轨道与「收藏」聚合页（电影/剧集/单集分栏）已完成（Batch 1，89 测试 0 失败、APK 构建通过）；「全局搜索」页面待 Batch 2（§4.2）。
-- [ ] 详情页演职员可点击进入作品页，支持多级返回栈
+- [x] 首页展示 Next Up，导航栏具备独立的「收藏」与「全局搜索」页面
+  - 进度：Next Up 轨道与「收藏」聚合页（电影/剧集/单集分栏）Batch 1（§4.1），「全局搜索」页面 Batch 2（§4.2，Desktop `Ctrl+K` / `/`）均已完成；`./gradlew test allTests :app-android:assembleDebug` 103 测试 0 失败、APK 构建通过（真实服务器与模拟器交互未在自动化会话内实跑）。
+- [x] 详情页演职员可点击进入作品页，支持多级返回栈
+  - 进度：Batch 2（§4.3）完成：`Detail → Person → Detail` 覆盖层栈逐级返回与动画，ZH/EN/JA 文案齐全。
 - [ ] 媒体库支持全部新增排序、多维筛选、合集/播放列表浏览与 Shuffle 随机播放
 - [ ] 播放器进度条支持 Trickplay 实时缩略图预览且无内存泄漏
 

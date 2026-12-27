@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -102,6 +103,7 @@ import dev.aurefin.core.designsystem.expressivePointerHand
 import dev.aurefin.core.designsystem.railCollapsibleHeight
 import dev.aurefin.core.designsystem.railFixedExpandedContent
 import dev.aurefin.core.jellyfin.JellyfinAuthSession
+import dev.aurefin.core.jellyfin.JellyfinPersonSummary
 import dev.aurefin.core.jellyfin.ServerAddressCodec
 import dev.aurefin.feature.detail.DetailController
 import dev.aurefin.feature.detail.DetailPrefetchCache
@@ -115,6 +117,11 @@ import dev.aurefin.feature.library.LibraryController
 import dev.aurefin.feature.library.LibraryScreen
 import dev.aurefin.feature.login.LoginController
 import dev.aurefin.feature.login.LoginScreen
+import dev.aurefin.feature.person.PersonController
+import dev.aurefin.feature.person.PersonScreen
+import dev.aurefin.feature.search.SearchController
+import dev.aurefin.feature.search.SearchPersonItem
+import dev.aurefin.feature.search.SearchScreen
 import dev.aurefin.feature.settings.AurefinSettingsScreen
 import dev.aurefin.feature.settings.SettingsRuntimeInfo
 import dev.aurefin.feature.settings.UpdateCheckResult
@@ -133,22 +140,42 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+/**
+ * Overlay entries pushed on top of the active base tab and dismissed one level at a time
+ * (`Detail -> Person -> Detail -> ... -> back`). Each entry owns a unique [navId] used as the
+ * animation/controller key so repeated visits to the same item stay distinct.
+ */
+@Immutable
+sealed interface OverlayRoute : AppRoute {
+    val navId: Long
+}
+
 @Immutable
 sealed interface AppRoute {
     data object Home : AppRoute
+    data object Search : AppRoute
     data object Favorites : AppRoute
     data class Library(val library: CachedLibraryView) : AppRoute
     data object Settings : AppRoute
     data class Detail(
         val item: CachedMediaItem,
         val previous: AppRoute,
-        val navId: Long = 0L,
-    ) : AppRoute
+        override val navId: Long = 0L,
+    ) : OverlayRoute
+    data class Person(
+        val personId: String,
+        val initialName: String,
+        val initialImageTag: String? = null,
+        val initialRole: String? = null,
+        val previous: AppRoute = AppRoute.Home,
+        override val navId: Long = 0L,
+    ) : OverlayRoute
     data class Player(val request: PlaybackLaunchRequest, val previous: AppRoute) : AppRoute
 }
 
 fun baseTabKey(route: AppRoute): String = when (route) {
     AppRoute.Home -> "home"
+    AppRoute.Search -> "search"
     AppRoute.Favorites -> "favorites"
     is AppRoute.Library -> "lib:${route.library.id}"
     AppRoute.Settings -> "settings"
@@ -162,27 +189,35 @@ fun resolveTabDirection(
 ): Int {
     fun orderOf(key: String): Int = when (key) {
         "home" -> 0
-        "favorites" -> 1
+        "search" -> 1
+        "favorites" -> 2
         "settings" -> Int.MAX_VALUE
         else -> {
             val libId = key.removePrefix("lib:")
             val idx = orderedLibraryIds.indexOf(libId)
-            if (idx >= 0) idx + 2 else orderedLibraryIds.size + 2
+            if (idx >= 0) idx + 3 else orderedLibraryIds.size + 3
         }
     }
     return if (orderOf(targetKey) >= orderOf(currentKey)) 1 else -1
 }
 
+fun computeRenderedOverlayStack(
+    overlayStack: List<AppRoute>,
+    closingOverlay: OverlayRoute?,
+): List<OverlayRoute> {
+    val activeOverlays = overlayStack.filterIsInstance<OverlayRoute>()
+    if (closingOverlay == null || activeOverlays.any { it.navId == closingOverlay.navId }) {
+        return activeOverlays
+    }
+    return activeOverlays + closingOverlay
+}
+
+/** Detail-only projection of [computeRenderedOverlayStack] used by callers/tests inspecting details. */
 fun computeRenderedDetailStack(
     overlayStack: List<AppRoute>,
     closingDetail: AppRoute.Detail?,
-): List<AppRoute.Detail> {
-    val activeDetails = overlayStack.filterIsInstance<AppRoute.Detail>()
-    if (closingDetail == null || activeDetails.any { it.navId == closingDetail.navId }) {
-        return activeDetails
-    }
-    return activeDetails + closingDetail
-}
+): List<AppRoute.Detail> =
+    computeRenderedOverlayStack(overlayStack, closingDetail).filterIsInstance<AppRoute.Detail>()
 
 @Composable
 fun AurefinApp(
@@ -194,6 +229,7 @@ fun AurefinApp(
     onRegisterBackHandler: ((() -> Boolean) -> Unit),
     onRegisterKeyEventHandler: (((KeyEvent) -> Boolean)?) -> Unit,
     onExitApplication: () -> Unit = {},
+    onRegisterGlobalSearchShortcut: ((() -> Unit)?) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var appearanceMode by remember { mutableStateOf(AppearanceMode.SYSTEM) }
@@ -395,6 +431,7 @@ fun AurefinApp(
                                 onRegisterBackHandler = onRegisterBackHandler,
                                 onRegisterKeyEventHandler = onRegisterKeyEventHandler,
                                 onExitApplication = onExitApplication,
+                                onRegisterGlobalSearchShortcut = onRegisterGlobalSearchShortcut,
                                 onSignOut = {
                                     onSetFullscreen(false)
                                     scope.launch {
@@ -432,6 +469,7 @@ private fun AuthenticatedShell(
     onRegisterBackHandler: ((() -> Boolean) -> Unit),
     onRegisterKeyEventHandler: (((KeyEvent) -> Boolean)?) -> Unit,
     onExitApplication: () -> Unit = {},
+    onRegisterGlobalSearchShortcut: ((() -> Unit)?) -> Unit = {},
     onSignOut: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -442,9 +480,12 @@ private fun AuthenticatedShell(
     var lastContentBaseTab by remember(session.serverId) { mutableStateOf<AppRoute>(AppRoute.Home) }
     var settingsVisited by remember(session.serverId) { mutableStateOf(false) }
     var favoritesVisited by remember(session.serverId) { mutableStateOf(false) }
+    var searchVisited by remember(session.serverId) { mutableStateOf(false) }
+    val globalSearchFocusRequester = remember { FocusRequester() }
+    var searchFocusRequestToken by remember(session.serverId) { mutableIntStateOf(0) }
     var warmLibraryIds by remember(session.serverId) { mutableStateOf<List<String>>(emptyList()) }
     var overlayStack by remember(session.serverId) { mutableStateOf<List<AppRoute>>(emptyList()) }
-    var closingDetail by remember(session.serverId) { mutableStateOf<AppRoute.Detail?>(null) }
+    var closingOverlay by remember(session.serverId) { mutableStateOf<OverlayRoute?>(null) }
     var nextDetailNavId by remember(session.serverId) { mutableLongStateOf(1L) }
 
     // Synchronous tab transition state (tabProgress starts at 0f on Frame 0 -> zero Frame-0 flash)
@@ -456,12 +497,12 @@ private fun AuthenticatedShell(
     }
 
     // Per-detail progress & settled state to support nested Detail -> Similar Detail -> Back stacks.
-    // detailProgressMap is a plain map (never read in composition): each Animatable exposes its own
+    // overlayProgressMap is a plain map (never read in composition): each Animatable exposes its own
     // snapshot state, so mutating the map during composition is not a snapshot write.
-    val detailProgressMap = remember(session.serverId) {
+    val overlayProgressMap = remember(session.serverId) {
         HashMap<Long, Animatable<Float, AnimationVector1D>>()
     }
-    val settledDetailIds = remember(session.serverId) {
+    val settledOverlayIds = remember(session.serverId) {
         mutableStateMapOf<Long, Boolean>()
     }
 
@@ -527,10 +568,12 @@ private fun AuthenticatedShell(
     if (perfDebug) {
         val routeLabel = when (activeRoute) {
             AppRoute.Home -> "Home"
+            AppRoute.Search -> "Search"
             AppRoute.Favorites -> "Favorites"
             is AppRoute.Library -> "Library(${activeRoute.library.name})"
             AppRoute.Settings -> "Settings"
             is AppRoute.Detail -> "Detail(${activeRoute.item.name})"
+            is AppRoute.Person -> "Person(${activeRoute.initialName})"
             is AppRoute.Player -> "Player(${activeRoute.request.title})"
         }
         LaunchedEffect(routeLabel) {
@@ -602,16 +645,16 @@ private fun AuthenticatedShell(
         }
     }
 
-    fun pruneStaleDetailMaps(keepOverlay: List<AppRoute>, keepClosing: AppRoute.Detail?) {
+    fun pruneStaleOverlayMaps(keepOverlay: List<AppRoute>, keepClosing: OverlayRoute?) {
         val keepIds = buildSet {
-            keepOverlay.forEach { if (it is AppRoute.Detail) add(it.navId) }
+            keepOverlay.forEach { if (it is OverlayRoute) add(it.navId) }
             if (keepClosing != null) add(keepClosing.navId)
         }
-        detailProgressMap.keys.toList().forEach { id ->
-            if (id !in keepIds) detailProgressMap.remove(id)
+        overlayProgressMap.keys.toList().forEach { id ->
+            if (id !in keepIds) overlayProgressMap.remove(id)
         }
-        settledDetailIds.keys.toList().forEach { id ->
-            if (id !in keepIds) settledDetailIds.remove(id)
+        settledOverlayIds.keys.toList().forEach { id ->
+            if (id !in keepIds) settledOverlayIds.remove(id)
         }
     }
 
@@ -620,11 +663,11 @@ private fun AuthenticatedShell(
         val nextStack = overlayStack.dropLast(1)
         val nextClosing = if (currentTop is AppRoute.Detail) currentTop else null
         if (nextClosing != null) {
-            settledDetailIds.remove(nextClosing.navId)
+            settledOverlayIds.remove(nextClosing.navId)
         }
-        closingDetail = nextClosing
+        closingOverlay = nextClosing
         overlayStack = nextStack
-        pruneStaleDetailMaps(nextStack, nextClosing)
+        pruneStaleOverlayMaps(nextStack, nextClosing)
     }
     val popOverlayCallback = remember { { popOverlayAction() } }
 
@@ -642,7 +685,7 @@ private fun AuthenticatedShell(
     fun switchBaseTab(target: AppRoute) {
         val targetKey = baseTabKey(target)
         val currentKey = baseTabKey(baseTab)
-        val topDetail = overlayStack.lastOrNull { it is AppRoute.Detail } as? AppRoute.Detail
+        val topOverlay = overlayStack.lastOrNull { it is OverlayRoute } as? OverlayRoute
 
         if (target !is AppRoute.Settings) {
             lastContentBaseTab = target
@@ -652,15 +695,18 @@ private fun AuthenticatedShell(
         if (target is AppRoute.Favorites) {
             favoritesVisited = true
         }
+        if (target is AppRoute.Search) {
+            searchVisited = true
+        }
 
         if (overlayStack.isNotEmpty()) {
             // Gracefully slide out the topmost Detail instead of snapping it out of existence
-            if (topDetail != null) {
-                settledDetailIds.remove(topDetail.navId)
+            if (topOverlay != null) {
+                settledOverlayIds.remove(topOverlay.navId)
             }
-            closingDetail = topDetail
+            closingOverlay = topOverlay
             overlayStack = emptyList()
-            pruneStaleDetailMaps(emptyList(), topDetail)
+            pruneStaleOverlayMaps(emptyList(), topOverlay)
             outgoingTabKey = null
             baseTab = target
             return
@@ -711,6 +757,56 @@ private fun AuthenticatedShell(
     val openSettingsAction by rememberUpdatedState { switchBaseTab(AppRoute.Settings) }
     val openSettingsCallback = remember { { openSettingsAction() } }
 
+    val openSearchAction by rememberUpdatedState { switchBaseTab(AppRoute.Search) }
+    val openSearchCallback = remember { { openSearchAction() } }
+
+    // Desktop Ctrl+K / `/` from the window host jumps straight into global search and focuses its field.
+    val requestGlobalSearchAction by rememberUpdatedState {
+        if (overlayStack.lastOrNull() !is AppRoute.Player) {
+            searchFocusRequestToken += 1
+            switchBaseTab(AppRoute.Search)
+        }
+    }
+    DisposableEffect(Unit) {
+        onRegisterGlobalSearchShortcut { requestGlobalSearchAction() }
+        onDispose { onRegisterGlobalSearchShortcut(null) }
+    }
+
+    val openPersonAction by rememberUpdatedState { person: JellyfinPersonSummary ->
+        val navId = nextDetailNavId++
+        val currentTop = overlayStack.lastOrNull() ?: baseTab
+        val nextStack = overlayStack + AppRoute.Person(
+            personId = person.id,
+            initialName = person.name,
+            initialImageTag = person.primaryImageTag,
+            initialRole = person.role?.takeIf { it.isNotBlank() }
+                ?: person.type.takeIf { it.isNotBlank() && !it.equals("Person", ignoreCase = true) },
+            previous = currentTop,
+            navId = navId,
+        )
+        closingOverlay = null
+        overlayStack = nextStack
+        pruneStaleOverlayMaps(nextStack, null)
+    }
+    val openPersonCallback = remember { { person: JellyfinPersonSummary -> openPersonAction(person) } }
+
+    val openPersonFromSearchAction by rememberUpdatedState { person: SearchPersonItem ->
+        val navId = nextDetailNavId++
+        val currentTop = overlayStack.lastOrNull() ?: baseTab
+        val nextStack = overlayStack + AppRoute.Person(
+            personId = person.id,
+            initialName = person.name,
+            initialImageTag = person.primaryImageTag,
+            initialRole = person.type?.takeIf { it.isNotBlank() && !it.equals("Person", ignoreCase = true) },
+            previous = currentTop,
+            navId = navId,
+        )
+        closingOverlay = null
+        overlayStack = nextStack
+        pruneStaleOverlayMaps(nextStack, null)
+    }
+    val openPersonFromSearchCallback = remember { { person: SearchPersonItem -> openPersonFromSearchAction(person) } }
+
     val openItemFromBaseTabAction by rememberUpdatedState { item: CachedMediaItem ->
         val navId = nextDetailNavId++
         val nextStack = overlayStack + AppRoute.Detail(
@@ -718,15 +814,15 @@ private fun AuthenticatedShell(
             previous = baseTab,
             navId = navId,
         )
-        closingDetail = null
+        closingOverlay = null
         overlayStack = nextStack
-        pruneStaleDetailMaps(nextStack, null)
+        pruneStaleOverlayMaps(nextStack, null)
     }
     val openItemFromBaseTab = remember { { item: CachedMediaItem -> openItemFromBaseTabAction(item) } }
 
     val openPlayAction by rememberUpdatedState { launchRequest: PlaybackLaunchRequest ->
         if (pendingPlayerLaunch == null && overlayStack.lastOrNull() !is AppRoute.Player) {
-            closingDetail = null
+            closingOverlay = null
             pendingPlayerLaunch = launchRequest
             val expectedStack = overlayStack
             val expectedBaseTab = baseTab
@@ -755,9 +851,9 @@ private fun AuthenticatedShell(
             previous = currentTop,
             navId = navId,
         )
-        closingDetail = null
+        closingOverlay = null
         overlayStack = nextStack
-        pruneStaleDetailMaps(nextStack, null)
+        pruneStaleOverlayMaps(nextStack, null)
     }
     val openSimilarCallback = remember { { item: CachedMediaItem -> openSimilarAction(item) } }
 
@@ -768,7 +864,7 @@ private fun AuthenticatedShell(
     val exitPlayerAction by rememberUpdatedState {
         if (overlayStack.lastOrNull() is AppRoute.Player) {
             onSetFullscreen(false)
-            closingDetail = null
+            closingOverlay = null
             pendingPlayerLaunch = null
             scope.launch {
                 playerVeilAlpha.snapTo(1f)
@@ -851,6 +947,10 @@ private fun AuthenticatedShell(
                 switchBaseTab(lastContentBaseTab)
                 true
             }
+            baseTab is AppRoute.Search -> {
+                switchBaseTab(AppRoute.Home)
+                true
+            }
             baseTab is AppRoute.Favorites -> {
                 switchBaseTab(AppRoute.Home)
                 true
@@ -888,20 +988,20 @@ private fun AuthenticatedShell(
         val homeListState = rememberLazyListState()
         val topOverlay = overlayStack.lastOrNull()
         val activePlayer = topOverlay as? AppRoute.Player
-        val renderedDetails = remember(overlayStack, closingDetail) {
-            computeRenderedDetailStack(overlayStack, closingDetail)
+        val renderedOverlays = remember(overlayStack, closingOverlay) {
+            computeRenderedOverlayStack(overlayStack, closingOverlay)
         }
 
         // Ensure every rendered Detail has a synchronous Animatable starting at 0f on Frame 0
         // (plain map insertion during composition; Animatable state drives draw-phase reads only).
-        renderedDetails.forEach { detail ->
-            detailProgressMap.getOrPut(detail.navId) {
+        renderedOverlays.forEach { detail ->
+            overlayProgressMap.getOrPut(detail.navId) {
                 Animatable(if (activePlayer != null) 1f else 0f)
             }
         }
 
-        val baseTabCovered = activePlayer != null || renderedDetails.any { d ->
-            closingDetail?.navId != d.navId && settledDetailIds[d.navId] == true
+        val baseTabCovered = activePlayer != null || renderedOverlays.any { d ->
+            closingOverlay?.navId != d.navId && settledOverlayIds[d.navId] == true
         }
 
         val detailSharedShiftPx = with(LocalDensity.current) { 22.dp.toPx() }
@@ -934,7 +1034,7 @@ private fun AuthenticatedShell(
                             .parked { baseTabCovered }
                             .graphicsLayer {
                                 val lift = postExitLift.value
-                                if (lift > 0.001f && renderedDetails.isEmpty()) {
+                                if (lift > 0.001f && renderedOverlays.isEmpty()) {
                                     translationY = lift * exitLiftSlidePx
                                 }
                             },
@@ -1015,6 +1115,35 @@ private fun AuthenticatedShell(
                             }
                         }
 
+                        if (searchVisited || baseTab is AppRoute.Search) {
+                            val searchController = remember(session.serverId, session.userId) {
+                                SearchController(
+                                    session = session,
+                                    jellyfinClient = container.jellyfinClient,
+                                    scope = bgScope,
+                                )
+                            }
+                            LaunchedEffect(searchController) { searchController.start() }
+                            DisposableEffect(searchController) {
+                                onDispose { searchController.cancelJobs() }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .parked { isBaseTabHidden("search") }
+                                    .applyTabCrossfade("search"),
+                            ) {
+                                SearchScreen(
+                                    controller = searchController,
+                                    onOpenItem = openItemFromBaseTab,
+                                    onOpenPerson = openPersonFromSearchCallback,
+                                    focusRequester = globalSearchFocusRequester,
+                                    focusRequestToken = searchFocusRequestToken,
+                                    onPrefetchItem = prefetchItemCallback,
+                                )
+                            }
+                        }
+
                         val activeLibraryId = (baseTab as? AppRoute.Library)?.library?.id
                         warmLibraryIds.forEach { libId ->
                             key(libId) {
@@ -1072,36 +1201,36 @@ private fun AuthenticatedShell(
                     }
 
                     // Multi-level Detail stack: smooth short-travel M3E container lift/settle (zero 1200px slab slide)
-                    renderedDetails.forEachIndexed { index, detail ->
-                        key(detail.navId) {
-                            val isClosing = closingDetail?.navId == detail.navId
-                            val isTopmostDetail = index == renderedDetails.lastIndex
-                            val myProgress = detailProgressMap.getOrPut(detail.navId) {
+                    renderedOverlays.forEachIndexed { index, overlay ->
+                        key(overlay.navId) {
+                            val isClosing = closingOverlay?.navId == overlay.navId
+                            val isTopmostDetail = index == renderedOverlays.lastIndex
+                            val myProgress = overlayProgressMap.getOrPut(overlay.navId) {
                                 Animatable(if (activePlayer != null) 1f else 0f)
                             }
-                            val coveredByAboveDetail = renderedDetails
+                            val coveredByAboveDetail = renderedOverlays
                                 .drop(index + 1)
-                                .any { upper -> closingDetail?.navId != upper.navId && settledDetailIds[upper.navId] == true }
+                                .any { upper -> closingOverlay?.navId != upper.navId && settledOverlayIds[upper.navId] == true }
                             val isDetailParked = activePlayer != null || coveredByAboveDetail
 
-                            LaunchedEffect(detail.navId, isClosing, activePlayer != null, motionRevision) {
+                            LaunchedEffect(overlay.navId, isClosing, activePlayer != null, motionRevision) {
                                 when {
                                     activePlayer != null -> {
                                         myProgress.snapTo(1f)
                                         if (!isClosing) {
-                                            settledDetailIds[detail.navId] = true
+                                            settledOverlayIds[overlay.navId] = true
                                         }
                                     }
                                     isClosing -> {
-                                        settledDetailIds.remove(detail.navId)
+                                        settledOverlayIds.remove(overlay.navId)
                                         myProgress.animateTo(
                                             targetValue = 0f,
                                             animationSpec = AurefinMotion.detailExitSpec(),
                                         )
-                                        if (closingDetail?.navId == detail.navId) {
-                                            closingDetail = null
+                                        if (closingOverlay?.navId == overlay.navId) {
+                                            closingOverlay = null
                                         }
-                                        detailProgressMap.remove(detail.navId)
+                                        overlayProgressMap.remove(overlay.navId)
                                     }
                                     else -> {
                                         if (myProgress.value < 0.999f) {
@@ -1111,7 +1240,7 @@ private fun AuthenticatedShell(
                                                 animationSpec = AurefinMotion.detailEnterSpec(),
                                             )
                                         }
-                                        settledDetailIds[detail.navId] = true
+                                        settledOverlayIds[overlay.navId] = true
                                     }
                                 }
                             }
@@ -1149,7 +1278,7 @@ private fun AuthenticatedShell(
                                     .parked { isDetailParked }
                                     .then(
                                         if (isTouchMode && isTopmostDetail && !isClosing) {
-                                            Modifier.pointerInput(detail.navId) {
+                                            Modifier.pointerInput(overlay.navId) {
                                                 var startX = 0f
                                                 var dragAccum = 0f
                                                 val minEdgePx = 12.dp.toPx()
@@ -1195,28 +1324,56 @@ private fun AuthenticatedShell(
                                         }
                                     },
                             ) {
-                                val detailController = remember(session.serverId, detail.navId, detail.item.id) {
-                                    DetailController(
-                                        session = session,
-                                        seedItem = detail.item,
-                                        jellyfinClient = container.jellyfinClient,
-                                        localStore = container.localStore,
-                                        colorExtractor = container.colorExtractor,
-                                        scope = bgScope,
-                                        prefetchCache = detailPrefetchCache,
-                                    )
+                                when (overlay) {
+                                    is AppRoute.Detail -> {
+                                        val detailController = remember(session.serverId, overlay.navId, overlay.item.id) {
+                                            DetailController(
+                                                session = session,
+                                                seedItem = overlay.item,
+                                                jellyfinClient = container.jellyfinClient,
+                                                localStore = container.localStore,
+                                                colorExtractor = container.colorExtractor,
+                                                scope = bgScope,
+                                                prefetchCache = detailPrefetchCache,
+                                            )
+                                        }
+                                        LaunchedEffect(detailController) { detailController.start() }
+                                        DisposableEffect(detailController) {
+                                            onDispose { detailController.stop() }
+                                        }
+                                        DetailScreen(
+                                            controller = detailController,
+                                            onBack = popOverlayCallback,
+                                            onPlay = openPlayCallback,
+                                            onOpenSimilar = openSimilarCallback,
+                                            onOpenPerson = openPersonCallback,
+                                            onPrefetchItem = prefetchItemCallback,
+                                        )
+                                    }
+                                    is AppRoute.Person -> {
+                                        val personController = remember(session.serverId, overlay.navId, overlay.personId) {
+                                            PersonController(
+                                                session = session,
+                                                personId = overlay.personId,
+                                                initialName = overlay.initialName,
+                                                initialImageTag = overlay.initialImageTag,
+                                                initialRole = overlay.initialRole,
+                                                jellyfinClient = container.jellyfinClient,
+                                                scope = bgScope,
+                                            )
+                                        }
+                                        LaunchedEffect(personController) { personController.start() }
+                                        DisposableEffect(personController) {
+                                            onDispose { personController.cancelJobs() }
+                                        }
+                                        PersonScreen(
+                                            controller = personController,
+                                            onBack = popOverlayCallback,
+                                            onOpenItem = openSimilarCallback,
+                                            onPrefetchItem = prefetchItemCallback,
+                                        )
+                                    }
                                 }
-                                LaunchedEffect(detailController) { detailController.start() }
-                                DisposableEffect(detailController) {
-                                    onDispose { detailController.stop() }
-                                }
-                                DetailScreen(
-                                    controller = detailController,
-                                    onBack = popOverlayCallback,
-                                    onPlay = openPlayCallback,
-                                    onOpenSimilar = openSimilarCallback,
-                                    onPrefetchItem = prefetchItemCallback,
-                                )
                             }
                         }
                     }
@@ -1294,6 +1451,7 @@ private fun AuthenticatedShell(
                         onToggleExpanded = { updateRailExpanded(!railExpanded) },
                         onExpandedGesture = { next -> updateRailExpanded(next) },
                         onSelectHome = openHomeCallback,
+                        onSelectSearch = openSearchCallback,
                         onSelectFavorites = openFavoritesCallback,
                         onSelectLibrary = openLibraryCallback,
                         onOpenSettings = openSettingsCallback,
@@ -1303,6 +1461,7 @@ private fun AuthenticatedShell(
                         librariesFlow = homeController.libraries,
                         selectedId = selectedNavId,
                         onSelectHome = openHomeCallback,
+                        onSelectSearch = openSearchCallback,
                         onSelectFavorites = openFavoritesCallback,
                         onSelectLibrary = openLibraryCallback,
                         onOpenSettings = openSettingsCallback,
@@ -1385,6 +1544,7 @@ private fun ShellNavigationRail(
     onToggleExpanded: () -> Unit,
     onExpandedGesture: ((Boolean) -> Unit)? = null,
     onSelectHome: () -> Unit,
+    onSelectSearch: () -> Unit,
     onSelectFavorites: () -> Unit,
     onSelectLibrary: (CachedLibraryView) -> Unit,
     onOpenSettings: () -> Unit,
@@ -1393,9 +1553,10 @@ private fun ShellNavigationRail(
 ) {
     val strings = aurefinStrings()
     val libraries by librariesFlow.collectAsState()
-    val destinations = remember(libraries, strings.navHome, strings.navFavorites) {
+    val destinations = remember(libraries, strings.navHome, strings.navSearch, strings.navFavorites) {
         buildList {
             add(NavRailDestination(id = "home", label = strings.navHome, icon = Icons.Rounded.Home))
+            add(NavRailDestination(id = "search", label = strings.navSearch, icon = Icons.Rounded.Search))
             add(NavRailDestination(id = "favorites", label = strings.navFavorites, icon = Icons.Rounded.Favorite))
             libraries.forEach { lib ->
                 val icon = when (lib.collectionType.lowercase()) {
@@ -1418,6 +1579,8 @@ private fun ShellNavigationRail(
         onSelect = { destId ->
             if (destId == "home") {
                 onSelectHome()
+            } else if (destId == "search") {
+                onSelectSearch()
             } else if (destId == "favorites") {
                 onSelectFavorites()
             } else if (destId.startsWith("lib:")) {
@@ -1503,6 +1666,7 @@ private fun ShellBottomNavigationBar(
     librariesFlow: StateFlow<ImmutableList<CachedLibraryView>>,
     selectedId: String,
     onSelectHome: () -> Unit,
+    onSelectSearch: () -> Unit,
     onSelectFavorites: () -> Unit,
     onSelectLibrary: (CachedLibraryView) -> Unit,
     onOpenSettings: () -> Unit,
@@ -1510,12 +1674,13 @@ private fun ShellBottomNavigationBar(
 ) {
     val strings = aurefinStrings()
     val libraries by librariesFlow.collectAsState()
-    val destinations = remember(libraries, strings.navHome, strings.navFavorites, strings.navSettings) {
+    val destinations = remember(libraries, strings.navHome, strings.navSearch, strings.navFavorites, strings.navSettings) {
         buildList {
             add(NavRailDestination(id = "home", label = strings.navHome, icon = Icons.Rounded.Home))
+            add(NavRailDestination(id = "search", label = strings.navSearch, icon = Icons.Rounded.Search))
             add(NavRailDestination(id = "favorites", label = strings.navFavorites, icon = Icons.Rounded.Favorite))
-            // Keep the compact bottom bar at <= 5 destinations once Favorites is present.
-            libraries.take(2).forEach { lib ->
+            // Keep the compact bottom bar at <= 5 destinations: home, search, favorites, 1 library, settings.
+            libraries.take(1).forEach { lib ->
                 val icon = when (lib.collectionType.lowercase()) {
                     "movies" -> Icons.Rounded.Movie
                     "tvshows" -> Icons.Rounded.Tv
@@ -1533,6 +1698,7 @@ private fun ShellBottomNavigationBar(
         onSelect = { destId ->
             when {
                 destId == "home" -> onSelectHome()
+                destId == "search" -> onSelectSearch()
                 destId == "favorites" -> onSelectFavorites()
                 destId == "settings" -> onOpenSettings()
                 destId.startsWith("lib:") -> {

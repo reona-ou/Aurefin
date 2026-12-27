@@ -1,6 +1,10 @@
 package dev.aurefin.core.player.android
 
 import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaSession
 import dev.aurefin.core.player.SmtcCommand
 import dev.aurefin.core.player.SmtcMetadata
@@ -19,27 +23,49 @@ class AndroidMediaSessionControls(
 
     override val isSupported: Boolean = true
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaSession: MediaSession? = null
 
     override fun attach(ownerHwnd: Long, onCommand: (SmtcCommand) -> Unit) {
-        val player = media3Controller.underlyingPlayer() ?: return
-        if (mediaSession != null) return
-        runCatching {
-            mediaSession = MediaSession.Builder(appContext, player)
-                .setId("aurefin_playback")
-                .build()
+        mainHandler.post {
+            val player = media3Controller.underlyingPlayer() ?: return@post
+            if (mediaSession != null) return@post
+            runCatching {
+                mediaSession = MediaSession.Builder(appContext, player)
+                    .setId("aurefin_playback")
+                    .build()
+            }
         }
     }
 
-    override fun updateMetadata(metadata: SmtcMetadata) = Unit
+    override fun updateMetadata(metadata: SmtcMetadata) {
+        val builder = MediaMetadata.Builder()
+            .setTitle(metadata.title)
+            .setDisplayTitle(metadata.title)
+            .setSubtitle(metadata.subtitle)
+            .setArtist(metadata.subtitle)
+        metadata.thumbnailUrl
+            ?.takeIf { it.isNotBlank() }
+            ?.let { url -> runCatching { builder.setArtworkUri(Uri.parse(url)) } }
+        val built = builder.build()
+        media3Controller.setPendingMediaMetadata(built)
+        mainHandler.post {
+            val player = media3Controller.underlyingPlayer() ?: return@post
+            runCatching {
+                player.playlistMetadata = built
+            }
+        }
+    }
 
     override fun updatePlaybackState(state: SmtcPlaybackState) = Unit
 
     override fun updateTimeline(timeline: SmtcTimeline, force: Boolean) = Unit
 
     override fun clear() {
-        runCatching { mediaSession?.release() }
-        mediaSession = null
+        mainHandler.post {
+            runCatching { mediaSession?.release() }
+            mediaSession = null
+        }
     }
 
     override fun close() {

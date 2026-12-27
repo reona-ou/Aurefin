@@ -39,7 +39,8 @@ fun AurefinJellyfishLogo(
     animatePulse: Boolean = false,
     strokeWidthRatio: Float = 2.6f,
 ) {
-    val pulseModifier = if (animatePulse) {
+    val shouldAnimatePulse = animatePulse && !AurefinMotionRuntime.reduceMotion && !LocalInputMode.current.isTouchLike
+    val pulseModifier = if (shouldAnimatePulse) {
         val transition = rememberInfiniteTransition(label = "jellyfishPulse")
         val breath by transition.animateFloat(
             initialValue = 0f,

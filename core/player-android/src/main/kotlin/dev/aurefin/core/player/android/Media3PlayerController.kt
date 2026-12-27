@@ -8,6 +8,7 @@ import android.view.Surface
 import android.view.SurfaceView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -88,6 +89,12 @@ class Media3PlayerController(
     private var trackMappings = mutableMapOf<Int, Pair<androidx.media3.common.TrackGroup, Int>>()
     private var lastReportedFps: Float = 0f
     private var currentHeaders: Map<String, String> = emptyMap()
+    @Volatile
+    private var pendingMediaMetadata: MediaMetadata = MediaMetadata.EMPTY
+
+    fun setPendingMediaMetadata(metadata: MediaMetadata) {
+        pendingMediaMetadata = metadata
+    }
 
     private val positionTicker = object : Runnable {
         override fun run() {
@@ -147,6 +154,7 @@ class Media3PlayerController(
 
             val mediaItem = MediaItem.Builder()
                 .setUri(options.url)
+                .setMediaMetadata(pendingMediaMetadata)
                 .setSubtitleConfigurations(subtitleConfigs)
                 .build()
 

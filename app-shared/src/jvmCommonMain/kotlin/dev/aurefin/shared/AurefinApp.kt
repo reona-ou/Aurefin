@@ -101,6 +101,7 @@ import dev.aurefin.core.designsystem.NavRailExpandedWidth
 import dev.aurefin.core.designsystem.NavRailMotionMath
 import dev.aurefin.core.designsystem.PageTransitionMath
 import dev.aurefin.core.designsystem.TouchModePreference
+import dev.aurefin.core.designsystem.resolveEffectiveInputMode
 import dev.aurefin.core.designsystem.expressivePointerHand
 import dev.aurefin.core.designsystem.railCollapsibleHeight
 import dev.aurefin.core.designsystem.railFixedExpandedContent
@@ -258,7 +259,11 @@ fun AurefinApp(
     var sessionLoaded by remember { mutableStateOf(false) }
 
     val systemTabletMode by platformHost.isSystemTabletMode.collectAsState()
-    val effectiveInputMode = touchModePreference.resolve(systemTabletMode)
+    val effectiveInputMode = resolveEffectiveInputMode(
+        isTvDevice = platformHost.isTvDevice,
+        preference = touchModePreference,
+        systemTabletMode = systemTabletMode,
+    )
 
     val changeAppearanceMode: (AppearanceMode) -> Unit = { next ->
         if (appearanceMode != next) {

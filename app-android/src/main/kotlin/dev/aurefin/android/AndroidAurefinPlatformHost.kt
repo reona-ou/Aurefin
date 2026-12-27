@@ -42,6 +42,8 @@ class AndroidAurefinPlatformHost(
     /** True when running on an Android TV (LEANBACK) device. */
     val isTv: Boolean get() = isTelevision
 
+    override val isTvDevice: Boolean get() = isTelevision
+
     override val isSystemTabletMode: StateFlow<Boolean> = MutableStateFlow(!isTelevision)
 
     override val appVersion: String = readAppVersionName(context)

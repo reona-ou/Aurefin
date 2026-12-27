@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -474,6 +475,7 @@ fun AurefinHorizontalShelf(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .focusGroup()
             .mouseOnlyHover { shelfHovered = it },
     ) {
         content(Modifier.smoothDesktopHorizontalScroll(listState))

@@ -19,6 +19,10 @@ interface AurefinPlatformHost {
     /** Whether the OS currently reports a tablet / touch-first posture (e.g. Windows tablet mode). */
     val isSystemTabletMode: StateFlow<Boolean>
 
+    /** Whether the device is an Android TV / 10-foot leanback host. */
+    val isTvDevice: Boolean
+        get() = false
+
     /** Human-readable application version shown in Settings -> About (e.g. `0.1.0`). */
     val appVersion: String
 

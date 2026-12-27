@@ -1222,6 +1222,16 @@ class PlayerSessionController(
                 true
             }
 
+            Key.MediaFastForward -> {
+                seekRelative(+10.0)
+                true
+            }
+
+            Key.MediaRewind -> {
+                seekRelative(-10.0)
+                true
+            }
+
             Key.DirectionLeft -> {
                 val step = when {
                     event.isShiftPressed -> -30.0
@@ -1317,10 +1327,25 @@ class PlayerSessionController(
                 true
             }
 
+            Key.DirectionCenter -> {
+                when {
+                    _uiState.value.activeSegment != null -> skipActiveSegment()
+                    _uiState.value.nextEpisodeCountdownSeconds != null -> playNextEpisode()
+                    else -> {
+                        togglePlayPause()
+                        true
+                    }
+                }
+            }
+
             Key.Enter, Key.NumPadEnter, Key.Tab -> {
                 when {
                     _uiState.value.activeSegment != null -> skipActiveSegment()
                     _uiState.value.nextEpisodeCountdownSeconds != null -> playNextEpisode()
+                    event.key == Key.Enter || event.key == Key.NumPadEnter -> {
+                        togglePlayPause()
+                        true
+                    }
                     else -> false
                 }
             }
@@ -1344,13 +1369,23 @@ class PlayerSessionController(
                 }
             }
 
-            Key.Escape -> {
-                when {
-                    _uiState.value.showShortcutsHelp -> closeShortcutsHelp()
-                    _uiState.value.activeDrawer != null -> closeDrawer()
-                    _uiState.value.nextEpisodeCountdownSeconds != null -> cancelNextEpisodeCountdown()
-                    isFullscreen -> onToggleFullscreen()
-                    else -> onExitPlayer()
+            Key.Escape, Key.Back -> {
+                val ui = _uiState.value
+                when (
+                    resolvePlayerBackAction(
+                        showShortcutsHelp = ui.showShortcutsHelp,
+                        hasActiveDrawer = ui.activeDrawer != null,
+                        hasCountdown = ui.nextEpisodeCountdownSeconds != null,
+                        isOsdVisible = ui.osdVisible && event.key == Key.Back,
+                        isFullscreen = isFullscreen,
+                    )
+                ) {
+                    PlayerBackAction.CLOSE_HELP -> closeShortcutsHelp()
+                    PlayerBackAction.CLOSE_DRAWER -> closeDrawer()
+                    PlayerBackAction.CANCEL_COUNTDOWN -> cancelNextEpisodeCountdown()
+                    PlayerBackAction.HIDE_OSD -> _uiState.update { it.copy(osdVisible = false) }
+                    PlayerBackAction.EXIT_FULLSCREEN -> onToggleFullscreen()
+                    PlayerBackAction.EXIT_PLAYER -> onExitPlayer()
                 }
                 true
             }
@@ -1465,4 +1500,32 @@ class PlayerSessionController(
         private const val NEXT_EPISODE_COUNTDOWN_SECONDS = 5
         val SPEED_PRESETS: List<Double> = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
     }
+}
+
+enum class PlayerBackAction {
+    CLOSE_HELP,
+    CLOSE_DRAWER,
+    CANCEL_COUNTDOWN,
+    HIDE_OSD,
+    EXIT_FULLSCREEN,
+    EXIT_PLAYER,
+}
+
+/**
+ * Pure priority resolver for Back / Escape during playback (TV remote + desktop keyboard):
+ * shortcuts help -> drawer -> countdown -> OSD (on Back) -> fullscreen -> exit player.
+ */
+fun resolvePlayerBackAction(
+    showShortcutsHelp: Boolean,
+    hasActiveDrawer: Boolean,
+    hasCountdown: Boolean,
+    isOsdVisible: Boolean,
+    isFullscreen: Boolean,
+): PlayerBackAction = when {
+    showShortcutsHelp -> PlayerBackAction.CLOSE_HELP
+    hasActiveDrawer -> PlayerBackAction.CLOSE_DRAWER
+    hasCountdown -> PlayerBackAction.CANCEL_COUNTDOWN
+    isOsdVisible -> PlayerBackAction.HIDE_OSD
+    isFullscreen -> PlayerBackAction.EXIT_FULLSCREEN
+    else -> PlayerBackAction.EXIT_PLAYER
 }

@@ -518,6 +518,7 @@ fun AurefinPosterCard(
 
     Column(
         modifier = modifier
+            .aurefinTvFocusable()
             .expressivePointerHand()
             .pointerInput(driver) {
                 awaitPointerEventScope {

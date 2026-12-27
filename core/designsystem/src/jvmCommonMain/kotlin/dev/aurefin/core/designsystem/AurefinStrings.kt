@@ -43,6 +43,7 @@ enum class AppLanguage(
 data class AurefinStrings(
     // Navigation & shell
     val navHome: String,
+    val navFavorites: String,
     val navSettings: String,
     val navSettingsWithUpdate: String,
     val navCollapseRail: String,
@@ -146,6 +147,17 @@ data class AurefinStrings(
     val homeEmptyTitle: String,
     val homeEmptySubtitle: String,
 
+    // Favorites
+    val favoritesTitle: String,
+    val favoritesSubtitle: String,
+    val favoritesTabMovies: String,
+    val favoritesTabSeries: String,
+    val favoritesTabEpisodes: String,
+    val favoritesEmptyMovies: String,
+    val favoritesEmptySeries: String,
+    val favoritesEmptyEpisodes: String,
+    val favoritesRefresh: String,
+
     // Library
     val librarySearchPlaceholder: String,
     val libraryEmptyTitle: String,
@@ -178,6 +190,7 @@ data class AurefinStrings(
 
 val ZhCnStrings = AurefinStrings(
     navHome = "首页",
+    navFavorites = "收藏",
     navSettings = "设置",
     navSettingsWithUpdate = "设置（有可用更新）",
     navCollapseRail = "收起侧边栏",
@@ -272,6 +285,16 @@ val ZhCnStrings = AurefinStrings(
     homeRecentlyAdded = "最近添加",
     homeEmptyTitle = "暂无媒体内容",
     homeEmptySubtitle = "请检查 Jellyfin 服务器媒体库或点击刷新",
+    favoritesTitle = "收藏",
+    favoritesSubtitle = "跨媒体库聚合的收藏内容",
+    favoritesTabMovies = "电影",
+    favoritesTabSeries = "剧集",
+    favoritesTabEpisodes = "单集",
+    favoritesEmptyMovies = "还没有收藏的电影",
+    favoritesEmptySeries = "还没有收藏的剧集",
+    favoritesEmptyEpisodes = "还没有收藏的单集",
+    favoritesRefresh = "刷新收藏",
+
 
     librarySearchPlaceholder = "搜索当前媒体库...",
     libraryEmptyTitle = "没有匹配的媒体",
@@ -302,6 +325,7 @@ val ZhCnStrings = AurefinStrings(
 
 val EnStrings = AurefinStrings(
     navHome = "Home",
+    navFavorites = "Favorites",
     navSettings = "Settings",
     navSettingsWithUpdate = "Settings (Update available)",
     navCollapseRail = "Collapse sidebar",
@@ -396,6 +420,16 @@ val EnStrings = AurefinStrings(
     homeRecentlyAdded = "Recently Added",
     homeEmptyTitle = "No media yet",
     homeEmptySubtitle = "Check your Jellyfin libraries or click refresh",
+    favoritesTitle = "Favorites",
+    favoritesSubtitle = "Everything you starred across all libraries",
+    favoritesTabMovies = "Movies",
+    favoritesTabSeries = "Series",
+    favoritesTabEpisodes = "Episodes",
+    favoritesEmptyMovies = "No favorite movies yet",
+    favoritesEmptySeries = "No favorite series yet",
+    favoritesEmptyEpisodes = "No favorite episodes yet",
+    favoritesRefresh = "Refresh favorites",
+
 
     librarySearchPlaceholder = "Search this library...",
     libraryEmptyTitle = "No matching items",
@@ -426,6 +460,7 @@ val EnStrings = AurefinStrings(
 
 val JaStrings = AurefinStrings(
     navHome = "ホーム",
+    navFavorites = "お気に入り",
     navSettings = "設定",
     navSettingsWithUpdate = "設定（アップデートあり）",
     navCollapseRail = "サイドバーを折りたたむ",
@@ -520,6 +555,16 @@ val JaStrings = AurefinStrings(
     homeRecentlyAdded = "最近追加された項目",
     homeEmptyTitle = "メディアがありません",
     homeEmptySubtitle = "Jellyfin ライブラリを確認するか更新をクリックしてください",
+    favoritesTitle = "お気に入り",
+    favoritesSubtitle = "すべてのライブラリのお気に入りをまとめて表示",
+    favoritesTabMovies = "映画",
+    favoritesTabSeries = "シリーズ",
+    favoritesTabEpisodes = "エピソード",
+    favoritesEmptyMovies = "お気に入りの映画はまだありません",
+    favoritesEmptySeries = "お気に入りのシリーズはまだありません",
+    favoritesEmptyEpisodes = "お気に入りのエピソードはまだありません",
+    favoritesRefresh = "お気に入りを更新",
+
 
     librarySearchPlaceholder = "このライブラリを検索...",
     libraryEmptyTitle = "一致する項目がありません",

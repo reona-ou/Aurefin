@@ -64,3 +64,10 @@ enum class JellyfinSortMode {
     PREMIERE_YEAR_DESC,
     COMMUNITY_RATING_DESC,
 }
+
+/** Item families aggregated by the Favorites page (each maps to a Jellyfin `BaseItemKind`). */
+enum class JellyfinFavoriteItemType {
+    MOVIE,
+    SERIES,
+    EPISODE,
+}

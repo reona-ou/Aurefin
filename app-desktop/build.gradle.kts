@@ -18,6 +18,7 @@ dependencies {
     implementation(project(":core:player-mpv"))
     implementation(project(":feature:player"))
     implementation(project(":feature:settings"))
+    implementation(project(":feature:favorites"))
 
     // Explicit Compose modules instead of the deprecated `compose.desktop.currentOs` alias;
     // Skiko native runtime is supplied transitively via ui-skiko-desktop.

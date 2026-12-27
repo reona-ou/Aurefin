@@ -32,4 +32,5 @@ include(
     ":feature:detail",
     ":feature:player",
     ":feature:settings",
+    ":feature:favorites",
 )

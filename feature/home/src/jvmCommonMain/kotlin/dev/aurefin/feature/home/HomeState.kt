@@ -14,6 +14,7 @@ data class HomeUiState(
     val libraries: ImmutableList<CachedLibraryView> = persistentListOf(),
     val heroItems: ImmutableList<CachedMediaItem> = persistentListOf(),
     val continueWatching: ImmutableList<CachedMediaItem> = persistentListOf(),
+    val nextUp: ImmutableList<CachedMediaItem> = persistentListOf(),
     val latestItems: ImmutableList<CachedMediaItem> = persistentListOf(),
     val isSyncing: Boolean = false,
     val errorMessage: String? = null,

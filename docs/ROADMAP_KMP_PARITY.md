@@ -123,6 +123,12 @@ Aurefin/
 - **界面与导航**：
   - `HomeScreen` 在「继续观看」下方新增「下一集待看」横向轨道。
   - `AurefinNavigationRail` 与底部导航栏新增「收藏」顶层入口，支持按电影 / 剧集 / 单集分栏查看。
+- **已落地（Batch 1）**：
+  - 协议：`AurefinJellyfinClient.fetchNextUp(limit = 20)`（`api.showApi.getNextUp`，仅 slim fields/imageTypes）；`fetchFavoriteItems(itemTypes: List<JellyfinFavoriteItemType>, startIndex = 0, limit = 60): Result<JellyfinPageResult>`（`api.libraryApi.getItems(isFavorite = true, recursive = true, includeItemTypes = MOVIE/SERIES/EPISODE, sortBy = SORT_NAME)`）；新增 `JellyfinFavoriteItemType { MOVIE, SERIES, EPISODE }`（feature 层不直接依赖 SDK 枚举）。
+  - 缓存：`HomeSectionKey.NEXT_UP("next_up")` 复用 `home_section_item` 主键 diff SWR（`HomeController` 5 路 `combine` + `fetchNextUp` 并发刷新 + `syncHomeSection`）；`AurefinLocalStoreTest` 新增 next_up 独立分区往返/裁剪用例。
+  - 首页：`HomeUiState.nextUp` + `HomeScreen` 在「继续观看」下方渲染 `strings.homeNextUp` 横向轨道（`AurefinBackdropCard` 300dp，副标题复用 `buildContinueSubtitle` 生成 `SxxEyy · 单集名`，prefetch 12 张 300dp backdrop）。
+  - 收藏页：新增 KMP 模块 `:feature:favorites`（`FavoritesScreen` / `FavoritesController` / `FavoritesState`：`FavoritesTab { MOVIES, SERIES, EPISODES }`、每页 60 懒加载、`hasMore = hasLoaded && items.size < totalCount`、首屏加载/错误重试/空态、`favoriteCardText` 剧集卡显示「剧名 + SxxEyy · 单集名」）；`AurefinApp` 新增 `AppRoute.Favorites`（tabKey `favorites`、`resolveTabDirection` 顺序 home → favorites → 媒体库 → settings、返回键回 Home、内容层 `parked` + `applyTabCrossfade`、`favoritesVisited` 首次访问才创建/加载）；`ShellNavigationRail` 与 `ShellBottomNavigationBar` 增加「收藏」入口（底部栏 libraries 上限 3 → 2 以保持 ≤5 项）；三语字符串新增 `navFavorites` 及 `favorites*` 9 项。
+  - 测试：`FavoritesStateTest`（映射/`updateTab`/`hasMore`/`favoriteCardText` 4 项）、`FavoritesScreenRenderTest`（ImageComposeScene 无头渲染冒烟 1 项）、`NavigationTransitionTest` 增补 favorites 路由与方向断言；`./gradlew test allTests :app-android:assembleDebug` 全绿，89 测试 0 失败，`--warning-mode all` 零弃用告警。
 
 ### 4.2 全局跨库搜索（`:feature:search`）
 - **协议**：`AurefinJellyfinClient` 新增 `searchGlobal(query, includeItemTypes, limit)`，并发查询媒体条目与演职员（`Persons`）。
@@ -148,6 +154,7 @@ Aurefin/
 
 ### 4.6 阶段二验收清单
 - [ ] 首页展示 Next Up，导航栏具备独立的「收藏」与「全局搜索」页面
+  - 进度：Next Up 轨道与「收藏」聚合页（电影/剧集/单集分栏）已完成（Batch 1，89 测试 0 失败、APK 构建通过）；「全局搜索」页面待 Batch 2（§4.2）。
 - [ ] 详情页演职员可点击进入作品页，支持多级返回栈
 - [ ] 媒体库支持全部新增排序、多维筛选、合集/播放列表浏览与 Shuffle 随机播放
 - [ ] 播放器进度条支持 Trickplay 实时缩略图预览且无内存泄漏

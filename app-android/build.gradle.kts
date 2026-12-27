@@ -47,6 +47,7 @@ dependencies {
     implementation(project(":feature:library"))
     implementation(project(":feature:detail"))
     implementation(project(":feature:settings"))
+    implementation(project(":feature:favorites"))
     implementation(project(":feature:player"))
 
     implementation(libs.androidx.activity.compose)

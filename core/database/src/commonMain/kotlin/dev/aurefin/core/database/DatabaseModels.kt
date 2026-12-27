@@ -3,6 +3,7 @@ package dev.aurefin.core.database
 enum class HomeSectionKey(val value: String) {
     HERO("hero"),
     CONTINUE_WATCHING("continue_watching"),
+    NEXT_UP("next_up"),
     LATEST("latest"),
 }
 

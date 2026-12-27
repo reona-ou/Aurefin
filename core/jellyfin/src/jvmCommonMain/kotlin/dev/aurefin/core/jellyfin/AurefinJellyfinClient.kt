@@ -412,6 +412,56 @@ class AurefinJellyfinClient(
             .toImmutableList()
     }
 
+    /**
+     * "Next Up" rail: the next unwatched episode per in-progress series (`/Shows/NextUp`).
+     * Only slim list fields are requested (Red Line #3).
+     */
+    suspend fun fetchNextUp(limit: Int = 20): Result<ImmutableList<JellyfinMediaSummary>> = executeWithFailover { api ->
+        val userId = requireUserId()
+        val response = api.showApi.getNextUp(
+            userId = userId,
+            limit = limit,
+            fields = JellyfinSlimFields.LIST_FIELDS,
+            enableImageTypes = JellyfinSlimFields.LIST_IMAGE_TYPES,
+        ).content
+        response.items.map { it.toSummary(parentFallback = null) }.toImmutableList()
+    }
+
+    /**
+     * Server-side favorites filtered by item family (Movies / Series / Episodes), paged by
+     * [startIndex]/[limit] for the Favorites aggregation page.
+     */
+    suspend fun fetchFavoriteItems(
+        itemTypes: List<JellyfinFavoriteItemType>,
+        startIndex: Int = 0,
+        limit: Int = 60,
+    ): Result<JellyfinPageResult> = executeWithFailover { api ->
+        val userId = requireUserId()
+        val kinds = itemTypes.map { type ->
+            when (type) {
+                JellyfinFavoriteItemType.MOVIE -> BaseItemKind.MOVIE
+                JellyfinFavoriteItemType.SERIES -> BaseItemKind.SERIES
+                JellyfinFavoriteItemType.EPISODE -> BaseItemKind.EPISODE
+            }
+        }
+        val result = api.libraryApi.getItems(
+            userId = userId,
+            includeItemTypes = kinds,
+            isFavorite = true,
+            recursive = true,
+            sortBy = listOf(ItemSortBy.SORT_NAME),
+            sortOrder = listOf(SortOrder.ASCENDING),
+            startIndex = startIndex,
+            limit = limit,
+            fields = JellyfinSlimFields.LIST_FIELDS,
+            enableImageTypes = JellyfinSlimFields.LIST_IMAGE_TYPES,
+        ).content
+        JellyfinPageResult(
+            items = result.items.map { it.toSummary(parentFallback = null) }.toImmutableList(),
+            totalRecordCount = result.totalRecordCount,
+        )
+    }
+
     suspend fun fetchLibraryItems(
         parentId: String,
         startIndex: Int = 0,

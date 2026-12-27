@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import dev.aurefin.core.database.CachedLibraryView
 import dev.aurefin.core.database.CachedMediaItem
 import dev.aurefin.core.designsystem.AurefinBackdropCard
+import dev.aurefin.core.designsystem.aurefinStrings
 import dev.aurefin.core.designsystem.AurefinExpressiveIconButton
 import dev.aurefin.core.designsystem.AurefinHorizontalShelf
 import dev.aurefin.core.designsystem.AurefinMediaBadge
@@ -107,9 +108,17 @@ fun HomeScreen(
     listState: LazyListState = rememberLazyListState(),
 ) {
     val state by controller.state.collectAsState()
+    val strings = aurefinStrings()
     val homeImageDensity = LocalDensity.current.density
     val platformContext = LocalPlatformContext.current
-    LaunchedEffect(state.serverUrl, state.heroItems, state.continueWatching, state.latestItems, homeImageDensity) {
+    LaunchedEffect(
+        state.serverUrl,
+        state.heroItems,
+        state.continueWatching,
+        state.nextUp,
+        state.latestItems,
+        homeImageDensity,
+    ) {
         prefetchPosterImages(
             context = platformContext,
             serverUrl = state.serverUrl,
@@ -125,6 +134,14 @@ fun HomeScreen(
             targetWidthDp = 300f,
             density = homeImageDensity,
             maxCount = 16,
+        )
+        prefetchBackdropImages(
+            context = platformContext,
+            serverUrl = state.serverUrl,
+            items = state.nextUp.map { BackdropImageRef(it.backdropItemId ?: it.id, it.backdropImageTag ?: it.primaryImageTag) },
+            targetWidthDp = 300f,
+            density = homeImageDensity,
+            maxCount = 12,
         )
     }
 
@@ -237,6 +254,56 @@ fun HomeScreen(
                                 items = state.continueWatching,
                                 key = { it.id },
                                 contentType = { "backdrop_card" },
+                            ) { item ->
+                                val subtitle = buildContinueSubtitle(item)
+                                val onCardClick = remember(item, onOpenItem) { { onOpenItem(item) } }
+                                val onCardHover = remember(item, onPrefetchItem) {
+                                    onPrefetchItem?.let { prefetch -> { prefetch(item) } }
+                                }
+                                AurefinBackdropCard(
+                                    title = item.seriesName ?: item.name,
+                                    subtitle = subtitle,
+                                    progressFraction = item.progressFraction,
+                                    onClick = onCardClick,
+                                    onHoverIntent = onCardHover,
+                                    modifier = Modifier.width(300.dp),
+                                ) {
+                                    AurefinBackdropImage(
+                                        serverUrl = state.serverUrl,
+                                        itemId = item.backdropItemId ?: item.id,
+                                        imageTag = item.backdropImageTag ?: item.primaryImageTag,
+                                        targetWidth = 300.dp,
+                                        contentDescription = item.name,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.nextUp.isNotEmpty()) {
+            item(key = "next_up_section", contentType = "next_up_row") {
+                val nextUpRowState = rememberLazyListState()
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = strings.homeNextUp,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    AurefinHorizontalShelf(listState = nextUpRowState) { shelfModifier ->
+                        LazyRow(
+                            state = nextUpRowState,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = shelfModifier.hoverBleed(verticalBleed = 12.dp, horizontalBleed = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                        ) {
+                            items(
+                                items = state.nextUp,
+                                key = { it.id },
+                                contentType = { "next_up_card" },
                             ) { item ->
                                 val subtitle = buildContinueSubtitle(item)
                                 val onCardClick = remember(item, onOpenItem) { { onOpenItem(item) } }

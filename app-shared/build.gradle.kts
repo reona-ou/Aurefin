@@ -40,6 +40,7 @@ kotlin {
             api(project(":feature:detail"))
             api(project(":feature:player"))
             api(project(":feature:settings"))
+            api(project(":feature:favorites"))
 
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.collections.immutable)

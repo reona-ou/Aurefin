@@ -72,12 +72,14 @@ class HomeController(
                     localStore.observeLibraries(session.serverId).distinctUntilChanged(),
                     localStore.observeHomeSection(session.serverId, HomeSectionKey.HERO).distinctUntilChanged(),
                     localStore.observeHomeSection(session.serverId, HomeSectionKey.CONTINUE_WATCHING).distinctUntilChanged(),
+                    localStore.observeHomeSection(session.serverId, HomeSectionKey.NEXT_UP).distinctUntilChanged(),
                     localStore.observeHomeSection(session.serverId, HomeSectionKey.LATEST).distinctUntilChanged(),
-                ) { libs, hero, resume, latest ->
+                ) { libs, hero, resume, nextUp, latest ->
                     HomeDataSnapshot(
                         libraries = libs,
                         heroItems = hero,
                         continueWatching = resume,
+                        nextUp = nextUp,
                         latestItems = latest,
                     )
                 }.collect { snap ->
@@ -88,6 +90,7 @@ class HomeController(
                         if (current.libraries == snap.libraries &&
                             current.heroItems == snap.heroItems &&
                             current.continueWatching == snap.continueWatching &&
+                            current.nextUp == snap.nextUp &&
                             current.latestItems == snap.latestItems
                         ) {
                             current
@@ -96,6 +99,7 @@ class HomeController(
                                 libraries = snap.libraries,
                                 heroItems = snap.heroItems,
                                 continueWatching = snap.continueWatching,
+                                nextUp = snap.nextUp,
                                 latestItems = snap.latestItems,
                             )
                         }
@@ -104,6 +108,7 @@ class HomeController(
                         scheduledInitialRefresh = true
                         val hasCachedContent = snap.libraries.isNotEmpty() ||
                             snap.heroItems.isNotEmpty() ||
+                            snap.nextUp.isNotEmpty() ||
                             snap.latestItems.isNotEmpty()
                         // When local SQLite cache already paints the first frame, stagger background
                         // network + JSON + DB writes by 650ms so startup JIT & Skia shaping stay uncontended.
@@ -120,6 +125,7 @@ class HomeController(
         val libraries: ImmutableList<CachedLibraryView>,
         val heroItems: ImmutableList<CachedMediaItem>,
         val continueWatching: ImmutableList<CachedMediaItem>,
+        val nextUp: ImmutableList<CachedMediaItem>,
         val latestItems: ImmutableList<CachedMediaItem>,
     )
 
@@ -137,10 +143,12 @@ class HomeController(
                 coroutineScope {
                     val libsDeferred = async { jellyfinClient.fetchUserLibraries() }
                     val resumeDeferred = async { jellyfinClient.fetchResumeItems(limit = 16) }
+                    val nextUpDeferred = async { jellyfinClient.fetchNextUp(limit = 20) }
                     val latestDeferred = async { jellyfinClient.fetchLatestItems(limit = 24) }
 
                     val libsResult = libsDeferred.await()
                     val resumeResult = resumeDeferred.await()
+                    val nextUpResult = nextUpDeferred.await()
                     val latestResult = latestDeferred.await()
 
                     libsResult.getOrNull()?.let { libs ->
@@ -167,6 +175,14 @@ class HomeController(
                         )
                     }
 
+                    nextUpResult.getOrNull()?.let { nextUpList ->
+                        localStore.syncHomeSection(
+                            serverId = session.serverId,
+                            section = HomeSectionKey.NEXT_UP,
+                            items = nextUpList.map { it.toCached(session.serverId) },
+                        )
+                    }
+
                     latestResult.getOrNull()?.let { latestList ->
                         val cachedLatest = latestList.map { it.toCached(session.serverId) }
                         localStore.syncHomeSection(
@@ -185,7 +201,7 @@ class HomeController(
                         )
                     }
 
-                    val results = listOf(libsResult, resumeResult, latestResult)
+                    val results = listOf(libsResult, resumeResult, nextUpResult, latestResult)
                     if (results.all { it.isFailure }) {
                         syncError = results.firstNotNullOfOrNull { it.exceptionOrNull() }
                     }

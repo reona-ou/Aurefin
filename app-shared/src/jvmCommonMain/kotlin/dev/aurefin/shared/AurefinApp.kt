@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Menu
@@ -106,6 +107,8 @@ import dev.aurefin.feature.detail.DetailController
 import dev.aurefin.feature.detail.DetailPrefetchCache
 import dev.aurefin.feature.detail.DetailScreen
 import dev.aurefin.feature.detail.PlaybackLaunchRequest
+import dev.aurefin.feature.favorites.FavoritesController
+import dev.aurefin.feature.favorites.FavoritesScreen
 import dev.aurefin.feature.home.HomeController
 import dev.aurefin.feature.home.HomeScreen
 import dev.aurefin.feature.library.LibraryController
@@ -133,6 +136,7 @@ import kotlin.math.roundToInt
 @Immutable
 sealed interface AppRoute {
     data object Home : AppRoute
+    data object Favorites : AppRoute
     data class Library(val library: CachedLibraryView) : AppRoute
     data object Settings : AppRoute
     data class Detail(
@@ -145,6 +149,7 @@ sealed interface AppRoute {
 
 fun baseTabKey(route: AppRoute): String = when (route) {
     AppRoute.Home -> "home"
+    AppRoute.Favorites -> "favorites"
     is AppRoute.Library -> "lib:${route.library.id}"
     AppRoute.Settings -> "settings"
     else -> "home"
@@ -157,11 +162,12 @@ fun resolveTabDirection(
 ): Int {
     fun orderOf(key: String): Int = when (key) {
         "home" -> 0
+        "favorites" -> 1
         "settings" -> Int.MAX_VALUE
         else -> {
             val libId = key.removePrefix("lib:")
             val idx = orderedLibraryIds.indexOf(libId)
-            if (idx >= 0) idx + 1 else orderedLibraryIds.size + 1
+            if (idx >= 0) idx + 2 else orderedLibraryIds.size + 2
         }
     }
     return if (orderOf(targetKey) >= orderOf(currentKey)) 1 else -1
@@ -435,6 +441,7 @@ private fun AuthenticatedShell(
     var baseTab by remember(session.serverId) { mutableStateOf<AppRoute>(AppRoute.Home) }
     var lastContentBaseTab by remember(session.serverId) { mutableStateOf<AppRoute>(AppRoute.Home) }
     var settingsVisited by remember(session.serverId) { mutableStateOf(false) }
+    var favoritesVisited by remember(session.serverId) { mutableStateOf(false) }
     var warmLibraryIds by remember(session.serverId) { mutableStateOf<List<String>>(emptyList()) }
     var overlayStack by remember(session.serverId) { mutableStateOf<List<AppRoute>>(emptyList()) }
     var closingDetail by remember(session.serverId) { mutableStateOf<AppRoute.Detail?>(null) }
@@ -520,6 +527,7 @@ private fun AuthenticatedShell(
     if (perfDebug) {
         val routeLabel = when (activeRoute) {
             AppRoute.Home -> "Home"
+            AppRoute.Favorites -> "Favorites"
             is AppRoute.Library -> "Library(${activeRoute.library.name})"
             AppRoute.Settings -> "Settings"
             is AppRoute.Detail -> "Detail(${activeRoute.item.name})"
@@ -641,6 +649,9 @@ private fun AuthenticatedShell(
         } else {
             settingsVisited = true
         }
+        if (target is AppRoute.Favorites) {
+            favoritesVisited = true
+        }
 
         if (overlayStack.isNotEmpty()) {
             // Gracefully slide out the topmost Detail instead of snapping it out of existence
@@ -693,6 +704,9 @@ private fun AuthenticatedShell(
 
     val openHomeAction by rememberUpdatedState { switchBaseTab(AppRoute.Home) }
     val openHomeCallback = remember { { openHomeAction() } }
+
+    val openFavoritesAction by rememberUpdatedState { switchBaseTab(AppRoute.Favorites) }
+    val openFavoritesCallback = remember { { openFavoritesAction() } }
 
     val openSettingsAction by rememberUpdatedState { switchBaseTab(AppRoute.Settings) }
     val openSettingsCallback = remember { { openSettingsAction() } }
@@ -837,6 +851,10 @@ private fun AuthenticatedShell(
                 switchBaseTab(lastContentBaseTab)
                 true
             }
+            baseTab is AppRoute.Favorites -> {
+                switchBaseTab(AppRoute.Home)
+                true
+            }
             baseTab is AppRoute.Library -> {
                 switchBaseTab(AppRoute.Home)
                 true
@@ -969,6 +987,32 @@ private fun AuthenticatedShell(
                                 onOpenItem = openItemFromBaseTab,
                                 onPrefetchItem = prefetchItemCallback,
                             )
+                        }
+
+                        if (favoritesVisited || baseTab is AppRoute.Favorites) {
+                            val favoritesController = remember(session.serverId, session.userId) {
+                                FavoritesController(
+                                    session = session,
+                                    jellyfinClient = container.jellyfinClient,
+                                    scope = bgScope,
+                                )
+                            }
+                            LaunchedEffect(favoritesController) { favoritesController.start() }
+                            DisposableEffect(favoritesController) {
+                                onDispose { favoritesController.cancelJobs() }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .parked { isBaseTabHidden("favorites") }
+                                    .applyTabCrossfade("favorites"),
+                            ) {
+                                FavoritesScreen(
+                                    controller = favoritesController,
+                                    onOpenItem = openItemFromBaseTab,
+                                    onPrefetchItem = prefetchItemCallback,
+                                )
+                            }
                         }
 
                         val activeLibraryId = (baseTab as? AppRoute.Library)?.library?.id
@@ -1250,6 +1294,7 @@ private fun AuthenticatedShell(
                         onToggleExpanded = { updateRailExpanded(!railExpanded) },
                         onExpandedGesture = { next -> updateRailExpanded(next) },
                         onSelectHome = openHomeCallback,
+                        onSelectFavorites = openFavoritesCallback,
                         onSelectLibrary = openLibraryCallback,
                         onOpenSettings = openSettingsCallback,
                         onSignOut = onSignOut,
@@ -1258,6 +1303,7 @@ private fun AuthenticatedShell(
                         librariesFlow = homeController.libraries,
                         selectedId = selectedNavId,
                         onSelectHome = openHomeCallback,
+                        onSelectFavorites = openFavoritesCallback,
                         onSelectLibrary = openLibraryCallback,
                         onOpenSettings = openSettingsCallback,
                     )
@@ -1339,6 +1385,7 @@ private fun ShellNavigationRail(
     onToggleExpanded: () -> Unit,
     onExpandedGesture: ((Boolean) -> Unit)? = null,
     onSelectHome: () -> Unit,
+    onSelectFavorites: () -> Unit,
     onSelectLibrary: (CachedLibraryView) -> Unit,
     onOpenSettings: () -> Unit,
     onSignOut: () -> Unit,
@@ -1346,9 +1393,10 @@ private fun ShellNavigationRail(
 ) {
     val strings = aurefinStrings()
     val libraries by librariesFlow.collectAsState()
-    val destinations = remember(libraries, strings.navHome) {
+    val destinations = remember(libraries, strings.navHome, strings.navFavorites) {
         buildList {
             add(NavRailDestination(id = "home", label = strings.navHome, icon = Icons.Rounded.Home))
+            add(NavRailDestination(id = "favorites", label = strings.navFavorites, icon = Icons.Rounded.Favorite))
             libraries.forEach { lib ->
                 val icon = when (lib.collectionType.lowercase()) {
                     "movies" -> Icons.Rounded.Movie
@@ -1370,6 +1418,8 @@ private fun ShellNavigationRail(
         onSelect = { destId ->
             if (destId == "home") {
                 onSelectHome()
+            } else if (destId == "favorites") {
+                onSelectFavorites()
             } else if (destId.startsWith("lib:")) {
                 val libId = destId.removePrefix("lib:")
                 libraries.firstOrNull { it.id == libId }?.let(onSelectLibrary)
@@ -1453,16 +1503,19 @@ private fun ShellBottomNavigationBar(
     librariesFlow: StateFlow<ImmutableList<CachedLibraryView>>,
     selectedId: String,
     onSelectHome: () -> Unit,
+    onSelectFavorites: () -> Unit,
     onSelectLibrary: (CachedLibraryView) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = aurefinStrings()
     val libraries by librariesFlow.collectAsState()
-    val destinations = remember(libraries, strings.navHome, strings.navSettings) {
+    val destinations = remember(libraries, strings.navHome, strings.navFavorites, strings.navSettings) {
         buildList {
             add(NavRailDestination(id = "home", label = strings.navHome, icon = Icons.Rounded.Home))
-            libraries.take(3).forEach { lib ->
+            add(NavRailDestination(id = "favorites", label = strings.navFavorites, icon = Icons.Rounded.Favorite))
+            // Keep the compact bottom bar at <= 5 destinations once Favorites is present.
+            libraries.take(2).forEach { lib ->
                 val icon = when (lib.collectionType.lowercase()) {
                     "movies" -> Icons.Rounded.Movie
                     "tvshows" -> Icons.Rounded.Tv
@@ -1480,6 +1533,7 @@ private fun ShellBottomNavigationBar(
         onSelect = { destId ->
             when {
                 destId == "home" -> onSelectHome()
+                destId == "favorites" -> onSelectFavorites()
                 destId == "settings" -> onOpenSettings()
                 destId.startsWith("lib:") -> {
                     val libId = destId.removePrefix("lib:")

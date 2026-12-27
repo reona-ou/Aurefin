@@ -82,10 +82,16 @@ class NavigationTransitionTest {
     fun tabDirectionFollowsSidebarOrder() {
         val libs = listOf("movies", "tv", "anime")
         assertEquals("home", baseTabKey(AppRoute.Home))
+        assertEquals("favorites", baseTabKey(AppRoute.Favorites))
         assertEquals("lib:movies", baseTabKey(AppRoute.Library(sampleLib("movies"))))
         assertEquals("settings", baseTabKey(AppRoute.Settings))
 
         assertEquals(1, resolveTabDirection("home", "lib:movies", libs))
+        assertEquals(1, resolveTabDirection("home", "favorites", libs))
+        assertEquals(1, resolveTabDirection("favorites", "lib:movies", libs))
+        assertEquals(-1, resolveTabDirection("lib:movies", "favorites", libs))
+        assertEquals(-1, resolveTabDirection("favorites", "home", libs))
+        assertEquals(1, resolveTabDirection("favorites", "settings", libs))
         assertEquals(1, resolveTabDirection("lib:movies", "lib:anime", libs))
         assertEquals(1, resolveTabDirection("home", "settings", libs))
         assertEquals(1, resolveTabDirection("lib:anime", "settings", libs))

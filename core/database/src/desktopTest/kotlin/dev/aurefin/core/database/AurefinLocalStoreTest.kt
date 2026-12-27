@@ -119,6 +119,53 @@ class AurefinLocalStoreTest {
         assertEquals("system", store.getPreference(AurefinLocalStore.PREF_APPEARANCE_MODE))
     }
 
+    @Test
+    fun `next up home section caches independently with primary key diff sync`() = runTest {
+        val db = AurefinDatabaseFactory.create(path = null)
+        val store = AurefinLocalStore(db)
+        val ep1 = sampleEpisode("ep-1", "Episode One", season = 1, episode = 1)
+        val ep2 = sampleEpisode("ep-2", "Episode Two", season = 1, episode = 2)
+
+        assertEquals("next_up", HomeSectionKey.NEXT_UP.value)
+        store.syncHomeSection("srv-1", HomeSectionKey.NEXT_UP, listOf(ep1, ep2))
+
+        // Reuses home_section_item with its own section key: other rails stay untouched.
+        assertEquals(emptyList(), store.observeHomeSection("srv-1", HomeSectionKey.CONTINUE_WATCHING).first())
+        val cached = store.observeHomeSection("srv-1", HomeSectionKey.NEXT_UP).first()
+        assertEquals(listOf("ep-1", "ep-2"), cached.map { it.id })
+        assertEquals("Episode Two", cached[1].name)
+        assertEquals(1, cached[1].seasonNumber)
+        assertEquals(2, cached[1].episodeNumber)
+
+        // Next sync keeps only the remaining item, preserving order for what stays.
+        store.syncHomeSection("srv-1", HomeSectionKey.NEXT_UP, listOf(ep2))
+        assertEquals(listOf("ep-2"), store.observeHomeSection("srv-1", HomeSectionKey.NEXT_UP).first().map { it.id })
+    }
+
+    private fun sampleEpisode(id: String, name: String, season: Int, episode: Int) = CachedMediaItem(
+        id = id,
+        serverId = "srv-1",
+        parentId = "season-1",
+        itemType = "Episode",
+        name = name,
+        seriesName = "Test Series",
+        seriesId = "series-1",
+        seasonNumber = season,
+        episodeNumber = episode,
+        productionYear = 2024,
+        communityRating = 8.1,
+        officialRating = "TV-14",
+        runtimeTicks = 1_440_000_000L,
+        playbackPositionTicks = 0L,
+        played = false,
+        primaryImageTag = "tag-$id",
+        backdropImageTag = "bd-series-1",
+        backdropItemId = "series-1",
+        videoResolution = null,
+        videoRange = null,
+        audioChannels = null,
+    )
+
     private fun sampleItem(id: String, name: String, year: Int) = CachedMediaItem(
         id = id,
         serverId = "srv-1",

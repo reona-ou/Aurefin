@@ -59,6 +59,7 @@ class WindowsSmtcController : SystemMediaControls {
     private var smtc: ComObject? = null
     private var smtc2: ComObject? = null
     private var displayUpdater: ComObject? = null
+    private var timelineProperties: ComObject? = null
 
     private var buttonHandler: ComTypedEventHandler? = null
     private var buttonToken: Long = 0L
@@ -67,8 +68,14 @@ class WindowsSmtcController : SystemMediaControls {
 
     private var lastMetadata: SmtcMetadata? = null
     private var lastPlaybackState: SmtcPlaybackState? = null
+
+    @Volatile
     private var lastTimelinePushNs: Long = 0L
+
+    @Volatile
     private var lastPushedPosSec: Double = -1.0
+
+    @Volatile
     private var lastPushedDurSec: Double = -1.0
 
     override fun attach(windowHwnd: Long, onCommand: (SmtcCommand) -> Unit) {
@@ -122,7 +129,11 @@ class WindowsSmtcController : SystemMediaControls {
                     } finally {
                         runCatching { streamRefCom.Release() }
                     }
+                } else {
+                    updater.invokeInt(VTBL_UPDATER_PUT_THUMBNAIL, Pointer.NULL)
                 }
+            } else {
+                updater.invokeInt(VTBL_UPDATER_PUT_THUMBNAIL, Pointer.NULL)
             }
 
             updater.invokeInt(VTBL_UPDATER_UPDATE)
@@ -166,17 +177,15 @@ class WindowsSmtcController : SystemMediaControls {
             if (durationTicks <= 0L) return@submitSafe
             val positionTicks = (timeline.positionSeconds.coerceIn(0.0, timeline.durationSeconds) * TICKS_PER_SECOND).roundToLong()
 
-            val timelineCom = activateTimelinePropertiesLocked() ?: return@submitSafe
-            try {
-                timelineCom.invokeInt(VTBL_TIMELINE_PUT_START_TIME, 0L)
-                timelineCom.invokeInt(VTBL_TIMELINE_PUT_MIN_SEEK_TIME, 0L)
-                timelineCom.invokeInt(VTBL_TIMELINE_PUT_END_TIME, durationTicks)
-                timelineCom.invokeInt(VTBL_TIMELINE_PUT_MAX_SEEK_TIME, durationTicks)
-                timelineCom.invokeInt(VTBL_TIMELINE_PUT_POSITION, positionTicks)
-                ctrl2.invokeInt(VTBL_SMTC2_UPDATE_TIMELINE, timelineCom.pointer)
-            } finally {
-                runCatching { timelineCom.Release() }
-            }
+            val timelineCom = timelineProperties ?: activateTimelinePropertiesLocked()?.also {
+                timelineProperties = it
+            } ?: return@submitSafe
+            timelineCom.invokeInt(VTBL_TIMELINE_PUT_START_TIME, 0L)
+            timelineCom.invokeInt(VTBL_TIMELINE_PUT_MIN_SEEK_TIME, 0L)
+            timelineCom.invokeInt(VTBL_TIMELINE_PUT_END_TIME, durationTicks)
+            timelineCom.invokeInt(VTBL_TIMELINE_PUT_MAX_SEEK_TIME, durationTicks)
+            timelineCom.invokeInt(VTBL_TIMELINE_PUT_POSITION, positionTicks)
+            ctrl2.invokeInt(VTBL_SMTC2_UPDATE_TIMELINE, timelineCom.pointer)
         }
     }
 
@@ -370,6 +379,8 @@ class WindowsSmtcController : SystemMediaControls {
         }
         buttonHandler = null
         seekHandler = null
+        runCatching { timelineProperties?.Release() }
+        timelineProperties = null
         runCatching { displayUpdater?.Release() }
         displayUpdater = null
         runCatching { smtc2?.Release() }

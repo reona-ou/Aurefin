@@ -41,7 +41,7 @@ Push-Location $RepoRoot
 try {
     if (-not $SkipTests) {
         Write-Host "[1/3] Running test suite..." -ForegroundColor Cyan
-        & .\gradlew.bat test @GradleArgs
+        & .\gradlew.bat test allTests @GradleArgs
         if ($LASTEXITCODE -ne 0) { throw "Tests failed with exit code $LASTEXITCODE" }
     }
 

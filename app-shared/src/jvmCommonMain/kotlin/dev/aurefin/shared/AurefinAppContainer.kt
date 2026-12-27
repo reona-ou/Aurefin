@@ -1,0 +1,26 @@
+package dev.aurefin.shared
+
+import dev.aurefin.core.database.AurefinLocalStore
+import dev.aurefin.core.image.HctSeedColorExtractor
+import dev.aurefin.core.jellyfin.AurefinJellyfinClient
+import dev.aurefin.core.jellyfin.ServerAddressManager
+import dev.aurefin.core.player.AurefinPlayerController
+import dev.aurefin.core.player.SystemMediaControls
+import dev.aurefin.feature.settings.AppUpdateController
+
+/**
+ * Platform-neutral view of the application object graph consumed by [AurefinApp].
+ *
+ * `app-desktop` provides `AppContainer` (libmpv + SMTC + Windows D3D11 probe + update checker);
+ * `app-android` will provide its own implementation (Media3 / mpv-android + Android update flow).
+ * The shared shell only depends on this contract, never on desktop-only singletons.
+ */
+interface AurefinAppContainer {
+    val localStore: AurefinLocalStore
+    val jellyfinClient: AurefinJellyfinClient
+    val serverAddressManager: ServerAddressManager
+    val colorExtractor: HctSeedColorExtractor
+    val playerController: AurefinPlayerController
+    val systemMediaControls: SystemMediaControls
+    val updateChecker: AppUpdateController
+}

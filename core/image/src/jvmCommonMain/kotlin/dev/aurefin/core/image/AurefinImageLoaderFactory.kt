@@ -1,0 +1,81 @@
+package dev.aurefin.core.image
+
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import okio.Path
+import java.util.concurrent.TimeUnit
+
+/**
+ * Shared (JVM + Android) Coil 3 image pipeline configuration.
+ *
+ * Enforces Aurefin Coil 3 memory/disk cache budgets:
+ * - MemoryCache: 96 MB default on desktop (strictly within 64–96 MB red line);
+ *   Android 32-bit / TV builds pass a smaller [memoryCacheMaxBytes] (32–48 MB).
+ * - DiskCache: 512 MB under each platform's cache directory.
+ *
+ * Platform source sets add convenience overloads:
+ * - `desktopMain`: `create(context = PlatformContext.INSTANCE, diskCacheDir: java.nio.file.Path = defaultCacheDir())`
+ *   plus `warmUp()` / `defaultCacheDir()` as extension functions on this object
+ *   (consumers import `dev.aurefin.core.image.create` / `.warmUp` / `.defaultCacheDir`).
+ * - `androidMain` (`app-android`): pass the Android `Context` as [PlatformContext] and a cache `okio.Path`.
+ */
+object AurefinImageLoaderFactory {
+    const val MEMORY_CACHE_MAX_BYTES: Long = 96L * 1024L * 1024L
+    const val DISK_CACHE_MAX_BYTES: Long = 512L * 1024L * 1024L
+
+    /**
+     * Single shared OkHttpClient (connection pool + higher per-host concurrency for LAN HTTP/1.1
+     * Jellyfin servers) reused by both Coil 3 image fetching and [HctSeedColorExtractor].
+     */
+    internal val sharedHttpClient: OkHttpClient by lazy {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 24
+        }
+        OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
+     * Builds a Coil 3 [ImageLoader] with explicit [context] and cache directories.
+     * No `PlatformContext.INSTANCE` default here: that singleton only exists on desktop JVM.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun create(
+        context: PlatformContext,
+        diskCacheDir: Path,
+        memoryCacheMaxBytes: Long = MEMORY_CACHE_MAX_BYTES,
+        diskCacheMaxBytes: Long = DISK_CACHE_MAX_BYTES,
+    ): ImageLoader = ImageLoader.Builder(context)
+        .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(8))
+        .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(16))
+        .components {
+            add(OkHttpNetworkFetcherFactory(callFactory = { sharedHttpClient }))
+        }
+        .memoryCache {
+            MemoryCache.Builder()
+                .maxSizeBytes(memoryCacheMaxBytes)
+                .build()
+        }
+        .diskCache {
+            DiskCache.Builder()
+                .directory(diskCacheDir)
+                .maxSizeBytes(diskCacheMaxBytes)
+                .build()
+        }
+        .crossfade(false)
+        .build()
+}

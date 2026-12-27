@@ -54,6 +54,10 @@ object WindowsHwndHelper {
         ): Int
     }
 
+    private interface Imm32Library : StdCallLibrary {
+        fun ImmAssociateContext(hWnd: WinDef.HWND, hIMC: Pointer?): Pointer?
+    }
+
     private interface User32TouchLibrary : StdCallLibrary {
         fun SetPropW(
             hWnd: WinDef.HWND,
@@ -79,6 +83,14 @@ object WindowsHwndHelper {
         if (!isWindows) null
         else runCatching { Native.load("dwmapi", DwmapiLibrary::class.java, W32APIOptions.DEFAULT_OPTIONS) }.getOrNull()
     }
+
+    private val imm32: Imm32Library? by lazy {
+        if (!isWindows) null
+        else runCatching { Native.load("imm32", Imm32Library::class.java, W32APIOptions.DEFAULT_OPTIONS) }.getOrNull()
+    }
+
+    /** IME contexts detached by [disableImeForWindow], restored by [restoreImeForWindow]. */
+    private val savedImeContexts = WeakHashMap<Window, Pointer>()
 
     /**
      * Enables Windows 10/11 native dark title bar (`DWMWA_USE_IMMERSIVE_DARK_MODE`) so the
@@ -244,6 +256,33 @@ object WindowsHwndHelper {
                         WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED,
                 )
             }
+        }
+    }
+
+    /**
+     * Detaches the Windows IME from [window] so single-letter player shortcuts (I / N / M / A / S /
+     * C / V / P / H ...) arrive as plain key events instead of starting an IME composition that
+     * swallows the key and pops up the candidate window. Only safe for windows without any text
+     * input; call [restoreImeForWindow] when text entry becomes possible again.
+     */
+    fun disableImeForWindow(window: Window) {
+        if (!isWindows || !window.isDisplayable) return
+        if (synchronized(savedImeContexts) { savedImeContexts.containsKey(window) }) return
+        runCatching {
+            val windowPtr = Native.getWindowPointer(window) ?: return
+            val hwnd = WinDef.HWND(windowPtr)
+            val previous = imm32?.ImmAssociateContext(hwnd, null) ?: return
+            synchronized(savedImeContexts) { savedImeContexts[window] = previous }
+        }
+    }
+
+    /** Re-attaches the IME context that [disableImeForWindow] detached, if any. */
+    fun restoreImeForWindow(window: Window) {
+        if (!isWindows || !window.isDisplayable) return
+        runCatching {
+            val previous = synchronized(savedImeContexts) { savedImeContexts.remove(window) } ?: return
+            val windowPtr = Native.getWindowPointer(window) ?: return
+            imm32?.ImmAssociateContext(WinDef.HWND(windowPtr), previous)
         }
     }
 

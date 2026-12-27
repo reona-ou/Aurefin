@@ -20,7 +20,8 @@ import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.designsystem.AurefinMotionRuntime
 import dev.aurefin.core.designsystem.AurefinTheme
 import dev.aurefin.core.designsystem.AppearanceMode
-import dev.aurefin.desktop.update.AurefinSettingsScreen
+import dev.aurefin.feature.settings.AurefinSettingsScreen
+import dev.aurefin.feature.settings.SettingsRuntimeInfo
 import dev.aurefin.desktop.update.AurefinUpdateChecker
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
@@ -68,8 +69,14 @@ class SettingsDialogAnimationTest {
                         updateChecker = updateChecker,
                         updateResult = null,
                         isChecking = false,
-                        hardwareSummary = "Intel Iris Xe · HEVC / AV1",
-                        mpvLibraryPath = null,
+                        runtimeInfo = SettingsRuntimeInfo(
+                            appVersion = "0.1.0",
+                            platformArch = "win-x64",
+                            runtimeLabel = "JDK 25.0.4 (amd64)",
+                            graphicsLabel = "Skiko DIRECT3D · VSync=true",
+                            hardwareDecodeSummary = "Intel Iris Xe · HEVC / AV1",
+                            mediaEnginePath = null,
+                        ),
                         onCheckNow = {},
                     )
                 }

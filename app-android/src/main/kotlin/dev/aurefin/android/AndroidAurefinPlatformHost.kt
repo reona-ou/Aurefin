@@ -1,0 +1,92 @@
+package dev.aurefin.android
+
+import android.content.Context
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Process
+import android.app.UiModeManager
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.input.key.KeyEvent
+import dev.aurefin.feature.player.PlayerOsdHostState
+import dev.aurefin.feature.player.PlayerPlaceholderScreen
+import dev.aurefin.feature.player.PlayerSessionController
+import dev.aurefin.shared.AurefinPlatformHost
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Android implementation of [AurefinPlatformHost].
+ *
+ * - TV vs tablet: [UiModeManager.currentModeType] == [Configuration.UI_MODE_TYPE_TELEVISION]
+ *   (falls back to the resource configuration when the service is unavailable).
+ * - Tablets report a touch-first posture (`isSystemTabletMode = true`), so the shared shell
+ *   resolves `InputMode.TOUCH`; TV keeps `false` (D-Pad / `InputMode.DPAD` lands with phase 4 TV work).
+ * - Video playback is still the phase-1 placeholder: phase 4 replaces [PlayerHost] with
+ *   Media3 / mpv-android surfaces. Android layers the OSD in the same window, so [OsdHost] is a no-op.
+ */
+class AndroidAurefinPlatformHost(
+    context: Context,
+    private val applySystemBarsTheme: (darkTheme: Boolean) -> Unit = {},
+) : AurefinPlatformHost {
+    private val isTelevision: Boolean = isTelevisionUiMode(context)
+
+    /** True when running on an Android TV (LEANBACK) device. */
+    val isTv: Boolean get() = isTelevision
+
+    override val isSystemTabletMode: StateFlow<Boolean> = MutableStateFlow(!isTelevision)
+
+    override val appVersion: String = readAppVersionName(context)
+
+    override val platformArch: String = "android-${currentAbi()}"
+
+    override val runtimeLabel: String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+
+    override val graphicsLabel: String = "${Build.MANUFACTURER} ${Build.MODEL} · ${currentAbi()}"
+
+    override val updateFeedUrl: String = ""
+
+    override fun applyDarkTitleBar(darkTheme: Boolean) {
+        // Android has no title bar; the host toggles system status/navigation bar icon contrast.
+        applySystemBarsTheme(darkTheme)
+    }
+
+    @Composable
+    override fun PlayerHost(
+        controller: PlayerSessionController,
+        isFullscreen: Boolean,
+        onToggleFullscreen: () -> Unit,
+        onBack: () -> Unit,
+        onRegisterKeyEventHandler: (((KeyEvent) -> Boolean)?) -> Unit,
+        onUpdateExternalOsdHost: ((PlayerOsdHostState?) -> Unit)?,
+    ) {
+        val uiState = controller.uiState.collectAsState().value
+        PlayerPlaceholderScreen(
+            title = uiState.launch.title,
+            onBack = onBack,
+        )
+    }
+
+    @Composable
+    override fun OsdHost(hostState: PlayerOsdHostState?) {
+        // No separate transparent overlay window on Android: the OSD is composed above the video surface.
+    }
+}
+
+internal fun isTelevisionUiMode(context: Context): Boolean {
+    val fromService = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType
+    val modeType = fromService ?: (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK)
+    return modeType == Configuration.UI_MODE_TYPE_TELEVISION
+}
+
+@Suppress("DEPRECATION")
+internal fun readAppVersionName(context: Context): String = runCatching {
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.1.0"
+
+internal fun currentAbi(): String {
+    val abis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
+    return abis.firstOrNull { it == "arm64-v8a" || it == "armeabi-v7a" }
+        ?: abis.firstOrNull()
+        ?: if (Process.is64Bit()) "arm64-v8a" else "armeabi-v7a"
+}

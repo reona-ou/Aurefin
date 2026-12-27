@@ -18,14 +18,18 @@ rootProject.name = "Aurefin"
 
 include(
     ":app-desktop",
+    ":app-android",
+    ":app-shared",
     ":core:designsystem",
     ":core:jellyfin",
     ":core:database",
     ":core:image",
+    ":core:player-api",
     ":core:player-mpv",
     ":feature:login",
     ":feature:home",
     ":feature:library",
     ":feature:detail",
     ":feature:player",
+    ":feature:settings",
 )

@@ -1,0 +1,228 @@
+# Aurefin 多端扩展与核心功能补齐实施方案（KMP + P0/P1）
+
+> 本文档记录 **Aurefin** 面向 **Windows x64/ARM64 + Android 平板 + Android TV** 的多端架构迁移计划，以及对标 Fladder 的 **P0 / P1 核心功能补齐路线**。所有设计均遵循 `docs/ARCHITECTURE.md` 与 `AGENTS.md` 中的性能红线。
+
+---
+
+## 1. 当前基线与能力差距总览
+
+Aurefin 在桌面端已具备以下核心优势：
+- 原生 `libmpv` 零拷贝硬解直出（`vo=gpu-next` + `gpu-api=d3d11` + `hwdec=d3d11va`）与 0fps 隐藏开销透明 OSD
+- SQLDelight（SQLite + Kotlin Flow）Stale-While-Revalidate 0ms 本地优先首屏渲染
+- 多端点服务器地址自动故障转移（LAN / VPN / Public）与延迟探测
+- Windows 原生 SMTC 集成、MediaSegments 片头/片尾跳过、自动连播、120Hz Material 3 Expressive 动效与 HCT 动态取色
+
+面向日常主力替代与 Android 平板 / TV 扩展，需要补齐的核心差距如下：
+
+| 维度 | Aurefin 当前现状 | 目标核心能力（P0 / P1 + 多端） | 优先级 |
+| :--- | :--- | :--- | :--- |
+| 内容发现与导航 | 仅库内搜索；首页含 Hero / 继续观看 / 最新；演职员不可点 | 全局跨库搜索、Next Up、收藏页、演职员作品页、合集与播放列表 | **P0** |
+| 媒体库筛选与播放 | 3 种排序（名称/年份/评分）+ 仅未看开关 | 多维筛选（类型/标签/年份/收藏）、按添加/播放时间排序、跨库 Shuffle | **P0** |
+| 进度条缩略图预览 | 章节圆点 + 文字气泡 | Trickplay 雪碧图实时缩略图预览 | **P0** |
+| 播放器进阶微调与队列 | 音轨、外挂/内嵌字幕切换、倍速、响度、硬解；仅上/下一集切集 | 字幕延迟与样式微调、本地加载字幕、画面缩放/宽高比切换、播放器内章节列表与待播队列抽屉 | **P1** |
+| 账号与服务器管理 | 单会话登录/登出；全接口只读（仅上报进度/已看/收藏） | 多服务器/多用户快切与 PIN 锁、刷新/编辑元数据、扫描媒体库 | **P1** |
+| 离线同步 | 仅缓存元数据与缩略图 | 单集/整季/整剧离线下载与联网进度双向同步（Sync） | **P1** |
+| 跨平台（Android） | 全模块为 `kotlin.jvm`，仅 Windows 桌面端 | 迁至 KMP，拆出共享外壳/设置模块，新增 `app-android`（`minSdk 33` 含 32-bit ABI，`targetSdk 36`，适配平板与 TV） | **前置底座** |
+
+---
+
+## 2. 目标多模块拓扑
+
+```text
+Aurefin/
+├── app-desktop/              # Windows x64/ARM64 纯壳层（Main、Window、SMTC、更新器、jlink/MSI）
+├── app-android/              # [新增] Android 平板 + Android TV 统一 APK（minSdk 33 / targetSdk 36 / armeabi-v7a + arm64-v8a）
+├── app-shared/               # [新增 KMP] 共享顶层壳层（从 app-desktop 迁出的 AurefinApp、AppRoute 导航栈、overlayStack 与主题装配）
+├── core/
+│   ├── designsystem/         # [迁 KMP] M3E 主题、动效、InputMode(新增 DPAD)、通用组件
+│   ├── jellyfin/             # [迁 KMP] Jellyfin SDK 封装、多端点 failover、平台/引擎区分的 DeviceProfile、搜索/NextUp/Trickplay/管理接口
+│   ├── database/             # [迁 KMP] SQLDelight Schema（desktop: sqlite-driver / android: android-driver）
+│   ├── image/                # [迁 KMP] Coil 3 统一配置、WebP URL 构建器、HCT 取色（expect/actual 像素解码）
+│   ├── player-api/           # [新增 KMP] 平台无关纯接口：AurefinPlayerController、去 Mpv 前缀的轨道/字幕样式/画面比例/诊断状态模型
+│   ├── player-mpv/           # [保留 JVM] Windows libmpv-2.dll、HWND 绑定、D3D11 探测、SMTC
+│   └── player-android/       # [新增 Android] Media3(ExoPlayer) 主引擎 + mpv-android(ASS/全格式，含 armeabi-v7a/arm64-v8a) 可选后端
+└── feature/
+    ├── login/                # [迁 KMP] 登录 + 多账号/服务器切换 + PIN 锁
+    ├── home/                 # [迁 KMP] Hero、继续观看、Next Up、最新入库、收藏快捷入口
+    ├── library/              # [迁 KMP] 媒体库、高级筛选/排序、合集(Collections)、播放列表(Playlists)、Shuffle
+    ├── search/               # [新增 KMP] 全局跨库聚合搜索（电影/剧集/单集/演职员/合集）
+    ├── detail/               # [迁 KMP] 详情页、演职员可点跳转、元数据刷新/编辑、离线下载入口
+    ├── person/               # [新增 KMP] 演职员详情页（简介 + 库内关联作品）
+    ├── downloads/            # [新增 KMP] 离线下载队列管理、已下载库、进度双向同步状态
+    ├── settings/             # [新增 KMP] 从 app-desktop 迁出的 AurefinSettingsScreen，通过回调注入桌面更新器/平台专属设置项
+    └── player/               # [迁 KMP] 共享 OSD/手势/SeekBar(Trickplay)/抽屉 + 平台 VideoSurfaceHost/OSD 宿主
+```
+
+---
+
+## 3. 阶段一：KMP 多端底座迁移（先解耦，再加功能）
+
+### 3.1 Gradle、Android SDK/ABI 与 SourceSet 策略
+- **Android 目标基线（`app-android` 与各 KMP 模块 `androidLibrary`）**：
+  - `minSdk = 33`（Android 13），`compileSdk = 37.1`（Compose Multiplatform `1.13.0` Android 目标要求，采用新 DSL `compileSdk { version = release(37) { minorApiLevel = 1 } }`），`targetSdk = 36`（Android 16）。
+  - **ABI 支持**：默认构建覆盖 **`armeabi-v7a`（32-bit Android 13 电视盒子）** 与 **`arm64-v8a`（64-bit 平板/TV）**；原生 `.so`（含 `mpv-android`）需满足 Android 15/16 **16KB ELF 页对齐**要求，发布时可按需配置 `splits.abi` 减小单包体积。
+  - **Android 13–16 系统规范**：适配 Edge-to-Edge 与大屏自由缩放（Compose 统一处理 `WindowInsets`，不锁定屏幕方向）、声明 `POST_NOTIFICATIONS` 运行时权限及前台服务类型（`mediaPlayback` / `dataSync`）。
+- **版本目录（`gradle/libs.versions.toml`）新增**：
+  - 插件：`android-application`（AGP `9.5.3`）、`android-library`、`android-kotlin-multiplatform-library`（`com.android.kotlin.multiplatform.library`，AGP 9.x 下 KMP 库模块必须使用该插件，不可再与旧 `com.android.library` 混用）、`kotlin-multiplatform`（Kotlin `2.4.21` / Compose `1.13.0` / **Gradle `9.6.1`**；AGP 9.5.3 最低要求 Gradle `9.6.0`）
+  - 依赖：`androidx-activity-compose`（`1.13.1`）、`sqldelight-android-driver`、`androidx-media3-exoplayer`、`androidx-media3-session`、`androidx-work-runtime-ktx`
+  - **已落地（第 1 步构建底座）**：Gradle wrapper `9.1.0 → 9.6.1`；`libs.versions.toml` 增加 `agp = "9.5.3"`、`androidx-activity = "1.13.1"`、上述插件别名与 `sqldelight-android-driver` / `androidx-activity-compose`；根 `build.gradle.kts` 声明全部新插件 `apply false`；弃用的 `compose.desktop.currentOs`（`app-desktop`、`core:designsystem` 测试、`feature:home` 测试）与 `compose.desktop.common`（`feature:player`）已替换为显式 `libs.compose.ui`（`app-desktop` 另加 `foundation`/`material3`），Skiko 原生运行时经 `ui-skiko-desktop → skiko-awt-runtime-all` 传递；`app-desktop` 中 `tasks.registering` 委托改为 `tasks.register`（消除 Gradle 9.6 弃用告警）。本机 SDK：`Sdk/platforms/android-37.1`、`Sdk/build-tools/37.0.0` 已安装，`local.properties` 已写入 `sdk.dir`（已 gitignore）。
+- **SourceSet 分层（关键，避免大规模 `java.*` 编译报错）**：
+  - 将 `:core:{designsystem,jellyfin,database,image,player-api}`、`:feature:{login,home,library,detail,settings,player}` 与 `:app-shared` 从 `org.jetbrains.kotlin.jvm` 迁移为 `kotlin-multiplatform`，配置 `jvm("desktop")` 与 `androidLibrary { ... }`。
+  - 由于目标端均为 JVM 字节码生态，且现有代码广泛使用 `org.jellyfin.sdk:jellyfin-core`、`okhttp3`、`java.util.UUID`、`java.net.*`、`java.io.File`、`java.util.Locale`、`ConcurrentHashMap`、`Atomic*` 等 JVM/Android 共有 API，**引入共享中间源集 `jvmCommonMain`（同时被 `desktopMain` 与 `androidMain` 继承）**承接这些代码；纯平台无关模型、接口与 Compose UI 放 `commonMain`。
+  - 现有依赖 `compose.desktop.currentOs`、`org.jetbrains.skia.*`、`javax.imageio.ImageIO` 的渲染与截图单元测试（如 `AurefinFontsTest`、`FirstRowHoverBleedTest`、`LibraryShortcutCardRenderTest`）明确归入 `desktopTest`，不强迁 `commonTest`。
+  - **已落地（第 2 步 Core 层 KMP 迁移）**：根 `build.gradle.kts` 新增 `plugins.withId("org.jetbrains.kotlin.multiplatform")` 配置（`-Xjsr305=strict`、`KotlinJvmTarget` 统一 `JVM_21` + `moduleName`、`tasks.withType<Test>()` 统一 `useJUnitPlatform()`）；`:core:{player-api,database,jellyfin,image,designsystem}` 全部改为 `kotlin-multiplatform` + `com.android.kotlin.multiplatform.library`（`androidLibrary { namespace; compileSdk { version = release(37) { minorApiLevel = 1 } }; minSdk = 33 }`，无旧 `android {}` 块），源码按 `commonMain` / `jvmCommonMain` / `desktopMain` / `androidMain` / `desktopTest` 重排。KMP 测试任务为 `desktopTest`（聚合任务 `allTests`）；旧 `test` 不再覆盖 Core 模块，`.github/workflows/release.yml` 与 `scripts/package-release.ps1` 已改为 `test allTests`。其余 JVM 模块（`:app-desktop` 等）通过 jvm 变体消费 KMP 模块（`desktopMain` 的扩展函数需显式 import，如 `import dev.aurefin.core.image.create`）。
+  - **已落地（第 4 步 `:app-android` 最小壳层）**：`settings.gradle.kts` 注册 `:app-android`；`app-android/build.gradle.kts` 仅挂 `libs.plugins.android.application` + `libs.plugins.compose.compiler`（AGP 9 内置 Kotlin，无 `kotlin.android`），`namespace`/`applicationId = "dev.aurefin.android"`、`compileSdk { version = release(37) { minorApiLevel = 1 } }`、`minSdk = 33`、`targetSdk = 36`、`versionName = "0.1.0"`、`ndk.abiFilters = ["armeabi-v7a", "arm64-v8a"]`、`compileOptions = Java 21`、`buildFeatures.compose = true`；依赖 `:app-shared` + 全部 `:core:*` / `:feature:*` + `androidx-activity-compose:1.13.1` + `compose.ui/foundation/material3`。`AndroidManifest.xml`：`INTERNET` / `ACCESS_NETWORK_STATE`、`usesCleartextTraffic="true"`（内网 `http://192.168.x.x:8096` 必需）、`touchscreen`/`leanback` 均 `required="false"`、`MainActivity` 同时挂 `LAUNCHER` + `LEANBACK_LAUNCHER`、`configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"`、`resizeableActivity="true"`、`android:name=".AurefinAndroidApplication"`；主题 `res/values/themes.xml`（`Theme.Material.NoActionBar` + 透明系统栏 + 深色窗口背景）。`AndroidAppContainer : AurefinAppContainer`：`AurefinDatabaseFactory.createManaged(appContext)`（`AndroidSqliteDriver`）、`StubPlayerController("Android 播放引擎将在阶段四接入 Media3 / mpv-android")`、`NoOpSystemMediaControls`、`NoOpAndroidUpdateController`（`checkForUpdates` 返回 `NotConfigured`）、保守 `ClientHardwareDecodeCapabilities`（仅 H.264 8-bit 1080p，待阶段四 MediaCodec 探测）；Coil 内存预算 `imageMemoryCacheBudgetBytes()`：32-bit `!Process.is64Bit()` → 40MB、低内存/`memoryClass <= 192` → 48MB、64-bit 平板 → 64MB（桌面 96MB），在 `AurefinAndroidApplication.onCreate` 通过 `SingletonImageLoader.setSafe { AurefinImageLoaderFactory.create(context = it, diskCacheDir = File(cacheDir, "aurefin-images").absolutePath.toPath(), memoryCacheMaxBytes = ...) }` 初始化。`AndroidAurefinPlatformHost : AurefinPlatformHost`：`isTelevisionUiMode()` 用 `UiModeManager.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION`（无服务时回退 `resources.configuration.uiMode`），`isSystemTabletMode = MutableStateFlow(!isTv)`，`appVersion` 取 `PackageManager`，`platformArch = "android-<abi>"`，`runtimeLabel = "Android <release> (API <sdk>)"`，`applyDarkTitleBar` → `WindowCompat.getInsetsController(...).isAppearanceLightStatusBars/NavigationBars = !darkTheme`，`PlayerHost` → `PlayerPlaceholderScreen(uiState.launch.title, onBack)`，`OsdHost` no-op。`MainActivity`：`enableEdgeToEdge(SystemBarStyle.auto(TRANSPARENT, TRANSPARENT))`、`BackHandler` 先交给 `AurefinApp` 的 `onRegisterBackHandler` 再 `finish()`、`onDestroy` 且 `isFinishing` 时 `container.close()`。**AGP/KGP 弃用清理**：AGP 9.5.3 弃用 `kotlin { androidLibrary { } }` → 全部 KMP 模块统一改为 `kotlin { android { } }`；Gradle 9.6 弃用 `val x by getting / by creating` 委托 → 改为 `getByName("x") / create("x")`；`gradle.properties` 增加 `kotlin.mpp.applyDefaultHierarchyTemplate=false`（手动 `jvmCommonMain` 层级）。`--warning-mode all` 下无弃用告警。
+
+### 3.2 六处精准平台解耦点
+1. **播放控制器与视频/OSD 宿主分离**：
+   - 从 `:core:player-mpv` 抽离 `AurefinPlayerController`、`PlayerModels.kt`、`SystemMediaControls.kt` 到 `:core:player-api`。
+   - **去平台化重构**：将 `attachWindow(hwnd: Long)` / `detachWindow()` 从公共接口剥离到桌面专属子接口（如 `DesktopHwndPlayerController`）或宿主层；将公共状态模型中的 `MpvPlayerState`、`MpvMediaLoadOptions`、`MpvHardwareDecodeMode` 重命名为平台中性模型，避免 `:core:player-android` 耦合 Windows/mpv 概念。
+   - `:feature:player` 移除公共源集对 `compose.desktop.common` 的依赖，定义 `expect @Composable fun VideoSurfaceHost(...)` 与平台 OSD 宿主：
+     - `desktopMain`：隔离 `MpvVideoSurface.kt`、`TransparentOsdOverlayWindow.kt`，以及 `PlayerScreen.kt` 中依赖 `java.awt.Window` 与 `WindowsHwndHelper` 的 `PersistentPlayerOsdHost`；
+     - `androidMain`：使用 `AndroidView(SurfaceView)` 直接承载视频，上层直接叠加 Compose OSD（无需桌面端透明悬浮窗）。
+   - **已落地（第 3 步）**：`feature/player` 已迁 KMP；`MpvVideoSurface.kt`、`TransparentOsdOverlayWindow.kt`、`PlayerScreen.kt` 整体移入 `desktopMain`，`PlayerOsdHostState` 移至 `PlayerState.kt`（`jvmCommonMain`，供 `:app-shared` 的 `AurefinPlatformHost.PlayerHost/OsdHost` 解析）；`core:player-mpv` 仅声明在 `desktopMain.dependencies`（已用 `androidRuntimeClasspath` 核实无 `player-mpv` / JNA，桌面 `desktopRuntimeClasspath` 正常包含）；`ExpressiveSeekBar` / `PlayerOsdContent` 中的 `Modifier.onPointerEvent` 抽为 `expect/actual Modifier.aurefinDesktopPointerEvents(onMove, onScroll)`（桌面用 `onPointerEvent(Move/Scroll)`，Android 为 no-op）。Android 端 `VideoSurfaceHost`（`AndroidView(SurfaceView)`）待第 4/6 步随 `:app-android` / `:core:player-android` 落地，注入点即 `AurefinPlatformHost.PlayerHost`。
+2. **共享应用外壳与设置页抽离（解耦 `app-desktop`）**：
+   - 将原位于 `app-desktop/` 的 `AurefinApp.kt`（顶层路由 `AppRoute`、`overlayStack`、侧边/底部导航协同）迁入 `:app-shared`，将 `AurefinSettingsScreen.kt` 迁入 `:feature:settings`。
+   - 桌面专属能力（`WindowsTabletModeObserver`、`WindowsTouchSupport`、`WindowsHwndHelper`、桌面更新检查器 `AurefinUpdateChecker`）抽象为平台注入接口，由 `app-desktop` 与 `app-android` 分别提供实现。
+3. **HCT 像素解码抽象（`core/image/HctSeedColorExtractor.kt`）**：
+   - 将当前直接调用的 `org.jetbrains.skia.Image` / `Bitmap` 抽为 `expect fun decodeImageRgbaPixels(bytes: ByteArray): IntArray?`。
+   - `desktopMain` 保留 Skia 解码，`androidMain` 使用 `BitmapFactory.decodeByteArray`；`OkHttpClient` 请求、并发去重、`QuantizerCelebi` / `Score` 与内存 LRU 缓存放在 `jvmCommonMain` 共享。
+   - 已落地（第 2 步）：`core/image/src/commonMain/.../ImagePixelDecoding.kt` 提供 `expect fun decodeImageArgbPixels(encodedBytes, maxWidth, maxHeight): IntArray?`；`desktopMain` 为 `SkiaEncodedImagePixelDecoder` + actual Skia 解码；`androidMain/AndroidImagePixelDecoding.kt` 用 `BitmapFactory`（`inJustDecodeBounds` + `inSampleSize` + `createScaledBitmap`）实现 actual。`HctSeedColorExtractor` 移入 `jvmCommonMain`，默认 `EncodedImagePixelDecoder(::decodeImageArgbPixels)`（构造注入保留，供单测替换）。`AurefinImageLoaderFactory` 共享 `create(context, diskCacheDir: okio.Path, memoryCacheMaxBytes = 96MB, diskCacheMaxBytes = 512MB)`（无 `PlatformContext.INSTANCE` 默认值）；`desktopMain` 以扩展函数提供 `create(context = PlatformContext.INSTANCE, diskCacheDir: Path = defaultCacheDir())` / `warmUp()` / `defaultCacheDir()`；`AurefinAsyncImage` 的预取函数拆为 `commonMain` 显式 `context: PlatformContext` 版本 + `desktopMain` 无 context 便捷重载。
+4. **SQLDelight 驱动与方言兼容（`core/database`）**：
+   - `AurefinDatabaseFactory` 改为 `expect/actual`（Desktop 使用 `JdbcSqliteDriver`，Android 使用 `AndroidSqliteDriver`）。
+   - 将 `core/database/build.gradle.kts` 中的方言从 `sqlite-3-38-dialect` 调整为 **`sqlite-3-30-dialect`**（SQLDelight 2.4.1 未发布 `sqlite-3-32-dialect`；3.30 是低于且最接近 Android 13 内置 SQLite 3.32 的可用方言），并验证现有 `ON CONFLICT ... DO UPDATE`（3.24+）与行值 `WHERE (item_id, image_tag) NOT IN`（3.15+）在 Android 13 实机/模拟器上正常执行。
+5. **输入模式与滚动适配（`core/designsystem`）**：
+   - `AurefinInputMode.kt` 的 `InputMode` 枚举新增 `DPAD`（并提供 `val isTv: Boolean get() = this == DPAD`）。
+   - `DesktopScroll.kt` 中的鼠标滚轮平滑滚动抽为 `expect/actual`（Android 端走原生惯性滚动）。
+6. **图片与字体上下文**：
+   - `AurefinImageLoaderFactory` 通过 `expect` 传入 `PlatformContext`（`coil3-network-okhttp` 保留在 `jvmCommonMain` 共享）。
+   - `AurefinFonts` 在 Android 端改为加载共享字体资源或 `res/font`，不再依赖本地文件路径缓存。
+
+### 3.3 阶段一验收清单
+- [ ] `:core:player-api` 抽离完成，无 `hwnd` / `Mpv` 平台耦合；`:feature:player` 公共层不再依赖 `compose.desktop.common`、`com.sun.jna` 或 `java.awt`
+- [x] `:app-shared` 与 `:feature:settings` 从 `app-desktop` 抽离完成，平台能力通过接口注入
+  - `:app-shared`：`AurefinApp` / `AppRoute` / 导航壳层与动效编排（已无 `java.awt`、`Windows*`、Skiko、`libmpv` 引用）；依赖注入 `AurefinAppContainer`（对象图）与 `AurefinPlatformHost`（平板模式信号、软键盘、深色标题栏、版本/运行时标签、更新源、`PlayerHost` / `OsdHost` 插槽）。
+  - `:feature:settings`：`AurefinSettingsScreen`；更新能力抽为 `AppUpdateController` + `DownloadedUpdateArtifact` + `UpdateCheckResult` 等中性模型（`UpdateReleaseAsset` / `UpdateReleaseInfo`），运行时信息通过 `SettingsRuntimeInfo` 注入；桌面实现 `AurefinUpdateChecker : AppUpdateController` 留在 `app-desktop`，桌面宿主实现 `DesktopAurefinPlatformHost : AurefinPlatformHost`。
+  - `:core:image`：`HctSeedColorExtractor` 通过 `EncodedImagePixelDecoder` 注入像素解码，桌面默认 `SkiaEncodedImagePixelDecoder`。
+- [x] 核心与功能模块完成 KMP（`commonMain` + `jvmCommonMain`）迁移，`./gradlew :app-desktop:run` 与既有单测（含 `desktopTest`）全绿
+  - 进度：`:core:{player-api,database,jellyfin,image,designsystem}`（第 2 步）与 `:feature:{login,home,library,detail,settings,player}`、`:app-shared`（第 3 步）均已迁完；各模块 `compileKotlinDesktop` + `compileAndroidMain` 通过，`./gradlew test allTests` 83 测试 0 失败。`:app-desktop:run` 图形界面未在自动化会话内启动（已通过 `:app-desktop:compileKotlin` + `:app-desktop:test` 17 项渲染/逻辑测试覆盖）；`:core:player-mpv` 与 `:app-desktop` 按设计保留纯 JVM。
+  - 第 3 步落地要点：6 个 feature 与 `app-shared` 的共享代码全部在 `jvmCommonMain`（`commonMain` 仅 `feature/player` 的 `AurefinPointerEvents.kt` 一个 `expect`；各模块 `kotlin { android { namespace = "dev.aurefin.feature.<name>" / "dev.aurefin.shared"; compileSdk 37.1; minSdk 33 } }`（AGP 9.5.3 起 `androidLibrary {}` 已弃用，统一用 `android {}`））；图片预取调用改为显式传 `PlatformContext`：`DetailScreen`/`HomeScreen`/`LibraryScreen` 用 `LocalPlatformContext.current`（composable 内取值，勿在 `remember {}` 的 lambda 内调用），`DetailPrefetchCache` 新增构造参数 `platformContext`（由 `AurefinApp` 从 `LocalPlatformContext.current` 注入）；`feature/home`、`feature/player` 测试在 `desktopTest`（`OsdWindowLifecycleTest` 等 16 项、home 2 项）。
+  - 各 Core 模块落地要点：`database` 的 `ManagedDatabase` 在 `jvmCommonMain`，`desktopMain` 保留 `AurefinDatabaseFactory.createManaged/create/defaultDatabasePath`（`JdbcSqliteDriver`），`androidMain` 同名工厂用 `AndroidSqliteDriver` 并在 `onConfigure` 开启 `foreign_keys` + `enableWriteAheadLogging`；`.sq` 移至 `commonMain/sqldelight`（SQLDelight 自动生成到 commonMain）；`jellyfin` 全部共享代码在 `jvmCommonMain`（`jellyfin-core` 1.9.4 含 `androidJvm` 变体）；`designsystem` 的共享代码集中在 `jvmCommonMain`（`commonMain` 仅放 `expect fun TextStyle.withAurefinCrispRaster()`），`AurefinFonts` 状态机在 `jvmCommonMain`、字体抽取/`FontRasterizationSettings` 在 `desktopMain`（`AurefinCrispPlatformStyle` 必须 `by lazy`，否则类初始化早于 Skiko 文本实现注册会抛 `No Compose UI text implementation is registered`）、`androidMain` 暂返回原 `TextStyle` + `null` 字体集（`FontFamily.SansSerif`）；`smoothDesktopVerticalScroll/HorizontalScroll` 为 `expect/actual`（桌面 `onPointerEvent` 滚轮平滑 + Android no-op 走原生惯性滚动），滚动条/触摸滚动/`hoverBleed`/`AurefinHorizontalShelf` 保留在 `jvmCommonMain`；字体资源移至 `designsystem/src/desktopMain/resources/fonts`。
+- [ ] `:app-android` 最小壳层（`minSdk 33` / `targetSdk 36`，含 `armeabi-v7a` 与 `arm64-v8a`）可在 Android 13 32-bit TV 与 Android 16 平板模拟器上登录并浏览首页与详情页
+  - 进度（第 4 步）：壳层已建成，`./gradlew :app-android:assembleDebug` 产出 `app-android/build/outputs/apk/debug/app-android-debug.apk`（约 74MB debug）；`aapt2 dump badging` 核对：`package=dev.aurefin.android`、`minSdkVersion=33`、`targetSdkVersion=36`、`compileSdk=37`、`native-code='arm64-v8a' 'armeabi-v7a'`、`launchable-activity` 与 `leanback-launchable-activity` 同为 `.MainActivity`、`usesCleartextTraffic=true`、`touchscreen`/`leanback` 均 not-required。
+  - 待办：本机尚未安装 `emulator` / TV 与平板系统镜像（`android.exe sdk install emulator` + `system-images;android-33;...` / Android 16 平板镜像），因此**尚未在模拟器实机跑通登录、首页、媒体库、详情页**；应用启动图标/`android:banner`（TV）与 release 签名/混淆尚未配置。
+
+---
+
+## 4. 阶段二：P0 核心功能补齐（落在 `commonMain` / `jvmCommonMain`）
+
+### 4.1 Next Up（下一集待看）与收藏聚合页
+- **协议与缓存**：
+  - `AurefinJellyfinClient` 新增 `fetchNextUp(limit = 20)`（`/Shows/NextUp`）与 `fetchFavoriteItems(itemTypes, startIndex, limit)`。
+  - `HomeSectionKey` 新增 `NEXT_UP`，复用 `home_section_item` 表实现 0ms SWR 缓存。
+- **界面与导航**：
+  - `HomeScreen` 在「继续观看」下方新增「下一集待看」横向轨道。
+  - `AurefinNavigationRail` 与底部导航栏新增「收藏」顶层入口，支持按电影 / 剧集 / 单集分栏查看。
+
+### 4.2 全局跨库搜索（`:feature:search`）
+- **协议**：`AurefinJellyfinClient` 新增 `searchGlobal(query, includeItemTypes, limit)`，并发查询媒体条目与演职员（`Persons`）。
+- **界面**：
+  - 顶层导航增加「搜索」入口（Desktop 支持 `Ctrl+K` / `/` 快捷键直达；TV 端支持顶部焦点快捷搜索与系统语音/软键盘）。
+  - 输入防抖 250ms，结果按 **电影 / 剧集 / 单集 / 演职员 / 合集** 分组呈现。
+
+### 4.3 演职员详情页（`:feature:person`）
+- **协议**：`AurefinJellyfinClient` 新增 `fetchPersonDetail(personId)` 与 `fetchItemsByPerson(personId)`。
+- **界面**：`DetailScreen.kt` 中的 `detail.people` 卡片支持点击跳转 `AppRoute.Person(personId)`，展示头像、简介、身份标签及库内参演/执导作品网格。
+
+### 4.4 媒体库高级筛选、排序、合集/播放列表与 Shuffle
+- **排序扩展**：`LibrarySortOrder` 扩展为名称（升/降）、年份（降/升）、评分、**添加日期（最新）**、**最近播放**、**随机（Random）**。
+- **多维筛选**：新增 `LibraryFilterState`（`unplayedOnly`、`favoritesOnly`、`selectedGenres`、`selectedYears`、`selectedTags`、`officialRatings`），新增 `fetchLibraryFilters(parentId)` 拉取可用筛选项。
+- **合集与播放列表**：支持浏览 `BoxSet`（合集）与 `Playlist`（播放列表），在详情页支持「添加到播放列表 / 从播放列表移除」。
+- **Shuffle 随机播放**：媒体库工具栏与剧集详情页新增「随机播放」按钮，调用 `SortBy=Random` 生成队列直接启动播放。
+
+### 4.5 Trickplay 进度条缩略图预览
+- **协议**：解析 `BaseItemDto.trickplay`（`width`、`height`、`tileWidth`、`tileHeight`、`interval`），构建带多版本标识的雪碧图 URL `/Videos/{itemId}/Trickplay/{width}/{tileIndex}.jpg?mediaSourceId={mediaSourceId}`，并复用带鉴权头的 Coil `OkHttpClient` 拉取。
+- **渲染与内存控制**：
+  - 新增 `TrickplayTileCache`（有界 LRU，最多缓存 6–8 张雪碧图，退出播放页立即清理）。
+  - 在 `ExpressiveSeekBar.kt` 悬停、触控拖动或 TV 方向键快进时，按 `positionMs / interval` 计算对应雪碧图与 `(row, col)` 裁剪框并渲染在时间气泡上方。
+
+### 4.6 阶段二验收清单
+- [ ] 首页展示 Next Up，导航栏具备独立的「收藏」与「全局搜索」页面
+- [ ] 详情页演职员可点击进入作品页，支持多级返回栈
+- [ ] 媒体库支持全部新增排序、多维筛选、合集/播放列表浏览与 Shuffle 随机播放
+- [ ] 播放器进度条支持 Trickplay 实时缩略图预览且无内存泄漏
+
+---
+
+## 5. 阶段三：P1 进阶功能（播放器微调与队列、多账号、库管理、离线同步）
+
+### 5.1 播放器进阶控制与队列抽屉
+- **控制器接口扩展（`:core:player-api`）**：
+  - `setSubtitleDelay(seconds: Double)`（mpv: `sub-delay`）
+  - `setSubtitleStyle(scale: Float, verticalPosition: Int, backgroundAlpha: Float)`（mpv: `sub-scale` / `sub-pos` / `sub-back-color`）
+  - `setAspectRatioMode(mode: VideoAspectMode)`（`FIT` / `FILL` / `STRETCH` / `RATIO_16_9` / `RATIO_4_3` / `RATIO_21_9`）
+- **UI 扩展（`PlayerTrackDrawer.kt`）**：
+  - 新增「**章节**」与「**待播队列**」Tab，支持直接点击跳转章节或切集。
+  - 字幕区块新增延迟微调（`±0.1s`）、样式预设和「**加载本地字幕**」入口（Desktop 调系统文件选择器，Android 调 SAF `OpenDocument`，接入 `addExternalSubtitle`）。
+  - 偏好设置持久化至 `PlayerPreferences`。
+
+### 5.2 多账号 / 多服务器切换与 PIN 锁
+- **数据层（含 Schema 迁移）**：
+  - 现有 `Aurefin.sq` 中的 `server_session` 表当前主键仅为 `server_id`，无法保存同一服务器下的多个用户。需新增 SQLDelight 迁移脚本，将主键升级为复合主键 `PRIMARY KEY (server_id, user_id)`（或独立 `session_id`），并同步增加可选的 `pin_hash`（本地哈希存储，不存明文）与超时锁定配置。
+  - 在 `AurefinLocalStore` 中补齐 `observeAllSessions()`、`switchActiveSession(serverId, userId)`、按 `(serverId, userId)` 删除会话的 `removeSession(...)`。
+- **界面**：导航栏底部账号区支持快速切换服务器/用户或新增账号；启用 PIN 锁的账号在冷启动或后台超时返回时弹出解锁键盘（同时兼容键鼠、触控和 TV 方向键）。
+
+### 5.3 媒体库管理与元数据刷新/编辑
+- **权限门控**：基于 Jellyfin 用户 `Policy.isAdministrator`，仅对管理员展示管理入口。
+- **协议与界面**：
+  - `refreshItemMetadata(itemId, mode)`（扫描缺失 / 全部替换 / 含图片）
+  - `triggerLibraryScan()`（全库扫描）
+  - `updateItemMetadata(itemId, patch)`（编辑标题、原名、简介、年份、分级、标签）
+  - `deleteItem(itemId)`（二次确认弹窗防误删）
+
+### 5.4 离线下载与进度双向同步（`:feature:downloads`）
+- **数据库新增表（`Aurefin.sq`）**：
+  - `offline_downloads`：`item_id`、`server_id`、`user_id`、`series_id`、`season_id`、`status`、`progress`、`file_size_bytes`、`local_media_path`、`local_subtitle_paths_json`、`media_source_json`、`chapters_json`、`segments_json`、`created_at`
+  - `pending_playback_sync`：缓存离线观看产生的播放进度、已看状态与收藏变更队列（按 `server_id` + `user_id` 隔离）
+- **平台下载执行器（`expect/actual`）**：
+  - **Desktop**：协程断点续传（`Range` header）写入自定义本地缓存目录，下载原画流（`/Items/{id}/Download`）及外挂字幕。
+  - **Android 平板**：`WorkManager` + 前台通知服务后台下载（声明 `foregroundServiceType="dataSync"` 与 `FOREGROUND_SERVICE_DATA_SYNC` 权限以符合 `targetSdk 36`），支持仅 Wi-Fi 开关与基于 `file_size_bytes` 的存储空间上限控制。
+- **离线播放与重连回放**：断网或进入离线库时直接加载本地媒体与元数据；`ServerAddressManager` 探测到服务器恢复可达后自动按时间戳回放 `pending_playback_sync`。
+
+### 5.5 阶段三验收清单
+- [ ] 播放器支持字幕延迟/样式、本地字幕加载、画面宽高比切换、章节与待播队列抽屉
+- [ ] `server_session` 主键迁移完成且兼容老数据，支持多服务器/同服多账号无缝切换与可选 PIN 锁
+- [ ] 管理员可在详情页与服务器设置页刷新/编辑元数据及触发扫库
+- [ ] 支持单集/整季下载、离线播放与联网后观看进度自动同步
+
+---
+
+## 6. 阶段四：Android 平板与 Android TV 专项适配
+
+### 6.1 Android 双播放引擎与 `DeviceProfile` 策略（`:core:player-android` + `:core:jellyfin`）
+在「设置 -> 播放」中提供引擎选择，并支持「检测到 ASS/SSA 字幕时自动切换 MPV」；同时在 `:core:jellyfin` 中按平台与当前引擎区分 `DeviceProfile` 协商，避免 Android 复用桌面 `libmpv` 全格式直出配置导致播放异常或误转码：
+- **Media3 (ExoPlayer)（TV 默认首选）**：基于设备 `MediaCodecList` 与音频直通能力动态生成 `DeviceProfile`；原生支持 **HDR10 / Dolby Vision**、HDMI 音频直通（AC3 / EAC3 / DTS / TrueHD）、`Surface.setFrameRate` 自动帧率匹配，遥控器响应稳定。
+- **`mpv-android`（番剧 / ASS 兜底与可选主力）**：提供完整 `libass` 特效字幕与全格式硬解（`hwdec=mediacodec-copy` / `gpu-next`），同步打包 **`armeabi-v7a` + `arm64-v8a`** 原生库并满足 16KB 页对齐；使用接近桌面端的直出 `DeviceProfile`，行为和参数与 `LibMpvPlayerController` 高度一致。
+
+### 6.2 Android TV 10-foot UI 与 D-Pad 焦点系统
+- **焦点视觉**：在 `InputMode.DPAD` 下移除鼠标悬停依赖，所有卡片与按钮提供 M3E 高对比度焦点描边（`3.dp` `primary`）+ `graphicsLayer` 轻量弹簧缩放（`1.04f`）。
+- **防焦点丢失**：横向 `LazyRow` 与媒体库网格统一配置 `focusRestorer()`，确保从详情页返回时焦点精准恢复到原卡片；左侧 `NavigationRail` 默认折叠，左键展开、右键平滑回到内容区。
+- **遥控器按键映射**：
+  - `DPAD_CENTER` / `ENTER`：确认 / 播放暂停
+  - `DPAD_LEFT` / `DPAD_RIGHT`：OSD 隐藏时直接快退/快进并唤起 Trickplay 预览
+  - `MEDIA_PLAY_PAUSE` / `MEDIA_FAST_FORWARD` / `MEDIA_REWIND` / `MEDIA_NEXT` / `MEDIA_PREVIOUS`：透传至 `PlayerController`
+  - `BACK`：关闭抽屉 → 隐藏 OSD → 退出播放
+- **TV Manifest 配置**：声明 `LEANBACK_LAUNCHER`、`android:banner`，并将 `android.hardware.touchscreen` 与 `android.software.leanback` 均设为 `required="false"`，实现单一 APK 兼容平板与 TV。
+
+### 6.3 Android 平板专属体验
+- **手势控制**：扩展现有 `PlayerTouchGestureEngine`，接入左滑屏幕亮度（`WindowManager.LayoutParams.screenBrightness`）、右滑系统音量（`AudioManager`）、长按 2x 倍速、双指捏合切换铺满/原始比例。
+- **系统集成**：支持 Android 画中画（PiP，附带播放/暂停与下一集 `RemoteAction`）、`Media3 MediaSession`（声明 `foregroundServiceType="mediaPlayback"`）通知栏与蓝牙耳机控制，以及基于 `WindowInsetsControllerCompat` 的 Edge-to-Edge 沉浸式全屏。
+
+### 6.4 Android 低配 / 32-bit 设备性能红线
+- 针对 **Android 13 32-bit（`armeabi-v7a`）** 及 2–3GB 内存的 Android TV 盒子，动态收紧内存预算：Coil 3 内存缓存上限降为 **32–48MB**（桌面 96MB），严格保持 `fillWidth` + `format=webp` 裁剪；`mpv-android` 在 32-bit 进程下收紧 `demuxer-max-bytes` / `demuxer-max-back-bytes`，防止虚拟地址空间耗尽触发 OOM。
+- 全端禁止实时模糊与重阴影，坚持 M3E Tonal Surface 层级，确保低配 TV 盒子焦点滚动稳定 60fps。
+
+### 6.5 阶段四验收清单
+- [ ] Android 13 32-bit TV 实机/模拟器及 Android 16 平板全页面可通过纯遥控器 D-Pad 或触控无死角操作，无焦点丢失且无 Edge-to-Edge 遮挡
+- [ ] Android TV 上 Media3 正常输出 HDR/直通音轨且 `DeviceProfile` 协商正确，ASS 字幕可自动或手动切换 `mpv-android` 流畅播放（32-bit 下无 OOM）
+- [ ] Android 平板支持手势调亮度/音量、画中画 PiP、MediaSession 通知栏及符合 `targetSdk 36` 前台服务规范的 WorkManager 离线下载

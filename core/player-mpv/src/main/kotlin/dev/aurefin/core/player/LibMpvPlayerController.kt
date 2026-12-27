@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
 class LibMpvPlayerController(
     private val mpv: LibMpvLibrary,
     private val resolvedLibraryPath: String,
-) : AurefinPlayerController {
+) : DesktopHwndPlayerController {
 
     private val lock = Any()
     private val isShutdown = AtomicBoolean(false)
@@ -57,7 +57,7 @@ class LibMpvPlayerController(
     private var eventThread: Thread? = null
 
     @Volatile
-    private var pendingLoad: MpvMediaLoadOptions? = null
+    private var pendingLoad: MediaLoadOptions? = null
 
     @Volatile
     private var pendingExternalSubs: List<ExternalSubtitleSource> = emptyList()
@@ -71,25 +71,32 @@ class LibMpvPlayerController(
     @Volatile
     private var disableSubtitlesOnLoad: Boolean = false
 
+    @Volatile
     private var desiredVolume: Int = 100
+    @Volatile
     private var desiredMuted: Boolean = false
+    @Volatile
     private var desiredLoudnessBoost: Boolean = false
+    @Volatile
     private var desiredSpeed: Double = 1.0
-    private var desiredHwdec: MpvHardwareDecodeMode = MpvHardwareDecodeMode.D3D11VA_ZERO_COPY
+    @Volatile
+    private var desiredHwdec: HardwareDecodeMode = HardwareDecodeMode.HARDWARE_DIRECT
+    @Volatile
+    private var statsObservingEnabled: Boolean = false
 
     private val _state = MutableStateFlow(
-        MpvPlayerState(
+        PlayerEngineState(
             isReady = false,
             isNativeAvailable = true,
             status = PlayerPlaybackStatus.IDLE,
             loudnessBoostEnabled = desiredLoudnessBoost,
-            hardwareDecoder = desiredHwdec.mpvValue,
+            hardwareDecoder = desiredHwdec.toMpvHwdecValue(),
             configuredHwdec = desiredHwdec,
             backendName = "libmpv (gpu-next / d3d11)",
             libraryPath = resolvedLibraryPath,
         ),
     )
-    override val state: StateFlow<MpvPlayerState> = _state.asStateFlow()
+    override val state: StateFlow<PlayerEngineState> = _state.asStateFlow()
 
     private val _timeState = MutableStateFlow(PlayerTimeState())
     override val timeState: StateFlow<PlayerTimeState> = _timeState.asStateFlow()
@@ -97,7 +104,7 @@ class LibMpvPlayerController(
     private val _trackState = MutableStateFlow(PlayerTrackState())
     override val trackState: StateFlow<PlayerTrackState> = _trackState.asStateFlow()
 
-    private val _statsState = MutableStateFlow(PlayerStatsState(hwdecCurrent = desiredHwdec.mpvValue))
+    private val _statsState = MutableStateFlow(PlayerStatsState(hwdecCurrent = desiredHwdec.toMpvHwdecValue()))
     override val statsState: StateFlow<PlayerStatsState> = _statsState.asStateFlow()
 
     private val _events = MutableSharedFlow<PlayerEvent>(extraBufferCapacity = 32)
@@ -105,7 +112,7 @@ class LibMpvPlayerController(
 
     override fun attachWindow(hwnd: Long) {
         if (hwnd == 0L || isShutdown.get()) return
-        val mediaToLoad: MpvMediaLoadOptions?
+        val mediaToLoad: MediaLoadOptions?
         synchronized(lock) {
             if (isShutdown.get()) return
             if (ctx != null && attachedHwnd == hwnd) {
@@ -125,6 +132,8 @@ class LibMpvPlayerController(
         }
     }
 
+    override fun detachSurface() = detachWindow()
+
     override fun detachWindow() {
         synchronized(lock) {
             pendingLoad = null
@@ -134,7 +143,7 @@ class LibMpvPlayerController(
         }
         _timeState.value = PlayerTimeState()
         _trackState.value = PlayerTrackState()
-        _statsState.value = PlayerStatsState(hwdecCurrent = desiredHwdec.mpvValue)
+        _statsState.value = PlayerStatsState(hwdecCurrent = desiredHwdec.toMpvHwdecValue())
         _state.update {
             it.copy(
                 isReady = false,
@@ -150,7 +159,7 @@ class LibMpvPlayerController(
         }
     }
 
-    override fun loadMedia(options: MpvMediaLoadOptions) {
+    override fun loadMedia(options: MediaLoadOptions) {
         synchronized(lock) {
             val handle = ctx
             if (handle == null) {
@@ -346,12 +355,12 @@ class LibMpvPlayerController(
         }
     }
 
-    override fun setHardwareDecodeMode(mode: MpvHardwareDecodeMode) {
+    override fun setHardwareDecodeMode(mode: HardwareDecodeMode) {
         desiredHwdec = mode
         synchronized(lock) {
             val handle = ctx
             if (handle != null) {
-                mpv.mpv_set_property_string(handle, "hwdec", mode.mpvValue)
+                mpv.mpv_set_property_string(handle, "hwdec", mode.toMpvHwdecValue())
             }
         }
         _state.update { it.copy(configuredHwdec = mode) }
@@ -385,7 +394,7 @@ class LibMpvPlayerController(
         setOption(handle, "wid", hwnd.toString())
         setOption(handle, "vo", "gpu-next")
         setOption(handle, "gpu-api", "d3d11")
-        setOption(handle, "hwdec", desiredHwdec.mpvValue)
+        setOption(handle, "hwdec", desiredHwdec.toMpvHwdecValue())
         setOption(handle, "target-colorspace-hint", "yes")
         setOption(handle, "tone-mapping", "bt.2446a")
         setOption(handle, "keep-open", "yes")
@@ -454,7 +463,7 @@ class LibMpvPlayerController(
         ctx = handle
         startEventLoopLocked(handle)
         if (debugLogging) {
-            println("[Aurefin][libmpv] initialized wid=0x${hwnd.toString(16)} vo=gpu-next gpu-api=d3d11 hwdec=${desiredHwdec.mpvValue}")
+            println("[Aurefin][libmpv] initialized wid=0x${hwnd.toString(16)} vo=gpu-next gpu-api=d3d11 hwdec=${desiredHwdec.toMpvHwdecValue()}")
         }
 
         _state.update {
@@ -471,6 +480,19 @@ class LibMpvPlayerController(
         mpv.mpv_set_option_string(handle, name, value)
     }
 
+    override fun setStatsObservingEnabled(enabled: Boolean) {
+        synchronized(lock) {
+            if (statsObservingEnabled == enabled) return
+            statsObservingEnabled = enabled
+            val handle = ctx ?: return
+            if (enabled) {
+                registerStatsObservedProperties(handle)
+            } else {
+                unregisterStatsObservedProperties(handle)
+            }
+        }
+    }
+
     private fun registerObservedProperties(handle: Pointer) {
         mpv.mpv_observe_property(handle, PROP_TIME_POS, "time-pos", MpvConstants.MPV_FORMAT_DOUBLE)
         mpv.mpv_observe_property(handle, PROP_DURATION, "duration", MpvConstants.MPV_FORMAT_DOUBLE)
@@ -483,12 +505,21 @@ class LibMpvPlayerController(
         mpv.mpv_observe_property(handle, PROP_SPEED, "speed", MpvConstants.MPV_FORMAT_DOUBLE)
         mpv.mpv_observe_property(handle, PROP_HWDEC_CURRENT, "hwdec-current", MpvConstants.MPV_FORMAT_STRING)
         mpv.mpv_observe_property(handle, PROP_VIDEO_CODEC, "video-codec", MpvConstants.MPV_FORMAT_STRING)
+        mpv.mpv_observe_property(handle, PROP_VIDEO_FORMAT, "video-format", MpvConstants.MPV_FORMAT_STRING)
         mpv.mpv_observe_property(handle, PROP_VIDEO_W, "video-params/w", MpvConstants.MPV_FORMAT_INT64)
         mpv.mpv_observe_property(handle, PROP_VIDEO_H, "video-params/h", MpvConstants.MPV_FORMAT_INT64)
-        mpv.mpv_observe_property(handle, PROP_FPS, "estimated-vf-fps", MpvConstants.MPV_FORMAT_DOUBLE)
         mpv.mpv_observe_property(handle, PROP_CONTAINER_FPS, "container-fps", MpvConstants.MPV_FORMAT_DOUBLE)
+        mpv.mpv_observe_property(handle, PROP_TRACK_LIST, "track-list", MpvConstants.MPV_FORMAT_NONE)
+        mpv.mpv_observe_property(handle, PROP_AID, "aid", MpvConstants.MPV_FORMAT_STRING)
+        mpv.mpv_observe_property(handle, PROP_SID, "sid", MpvConstants.MPV_FORMAT_STRING)
+        if (statsObservingEnabled) {
+            registerStatsObservedProperties(handle)
+        }
+    }
+
+    private fun registerStatsObservedProperties(handle: Pointer) {
+        mpv.mpv_observe_property(handle, PROP_FPS, "estimated-vf-fps", MpvConstants.MPV_FORMAT_DOUBLE)
         mpv.mpv_observe_property(handle, PROP_DISPLAY_FPS, "display-fps", MpvConstants.MPV_FORMAT_DOUBLE)
-        mpv.mpv_observe_property(handle, PROP_VIDEO_FORMAT, "video-format", MpvConstants.MPV_FORMAT_STRING)
         mpv.mpv_observe_property(handle, PROP_PIXEL_FORMAT, "video-params/pixelformat", MpvConstants.MPV_FORMAT_STRING)
         mpv.mpv_observe_property(handle, PROP_HW_PIXEL_FORMAT, "video-params/hw-pixelformat", MpvConstants.MPV_FORMAT_STRING)
         mpv.mpv_observe_property(handle, PROP_PRIMARIES, "video-params/primaries", MpvConstants.MPV_FORMAT_STRING)
@@ -500,9 +531,22 @@ class LibMpvPlayerController(
         mpv.mpv_observe_property(handle, PROP_AUDIO_BITRATE, "audio-bitrate", MpvConstants.MPV_FORMAT_DOUBLE)
         mpv.mpv_observe_property(handle, PROP_DROP_VO, "frame-drop-count", MpvConstants.MPV_FORMAT_INT64)
         mpv.mpv_observe_property(handle, PROP_DROP_DECODER, "decoder-frame-drop-count", MpvConstants.MPV_FORMAT_INT64)
-        mpv.mpv_observe_property(handle, PROP_TRACK_LIST, "track-list", MpvConstants.MPV_FORMAT_NONE)
-        mpv.mpv_observe_property(handle, PROP_AID, "aid", MpvConstants.MPV_FORMAT_STRING)
-        mpv.mpv_observe_property(handle, PROP_SID, "sid", MpvConstants.MPV_FORMAT_STRING)
+    }
+
+    private fun unregisterStatsObservedProperties(handle: Pointer) {
+        mpv.mpv_unobserve_property(handle, PROP_FPS)
+        mpv.mpv_unobserve_property(handle, PROP_DISPLAY_FPS)
+        mpv.mpv_unobserve_property(handle, PROP_PIXEL_FORMAT)
+        mpv.mpv_unobserve_property(handle, PROP_HW_PIXEL_FORMAT)
+        mpv.mpv_unobserve_property(handle, PROP_PRIMARIES)
+        mpv.mpv_unobserve_property(handle, PROP_GAMMA)
+        mpv.mpv_unobserve_property(handle, PROP_VIDEO_BITRATE)
+        mpv.mpv_unobserve_property(handle, PROP_AUDIO_CODEC)
+        mpv.mpv_unobserve_property(handle, PROP_AUDIO_CHANNELS)
+        mpv.mpv_unobserve_property(handle, PROP_AUDIO_SAMPLERATE)
+        mpv.mpv_unobserve_property(handle, PROP_AUDIO_BITRATE)
+        mpv.mpv_unobserve_property(handle, PROP_DROP_VO)
+        mpv.mpv_unobserve_property(handle, PROP_DROP_DECODER)
     }
 
     private fun startEventLoopLocked(handle: Pointer) {
@@ -594,16 +638,23 @@ class LibMpvPlayerController(
     }
 
     private fun onFileLoaded(handle: Pointer) {
-        refreshTrackList(handle)
+        val subsToAttach: List<ExternalSubtitleSource>
+        val disableSubs: Boolean
+        val targetAudioOrder: Int?
+        val targetSubOrder: Int?
+        synchronized(lock) {
+            if (ctx !== handle) return
+            subsToAttach = pendingExternalSubs
+            pendingExternalSubs = emptyList()
+            disableSubs = disableSubtitlesOnLoad
+            targetAudioOrder = preferredAudioOrder
+            targetSubOrder = preferredSubOrder
+            preferredAudioOrder = null
+            preferredSubOrder = null
+            disableSubtitlesOnLoad = false
+        }
 
-        val subsToAttach = pendingExternalSubs
-        pendingExternalSubs = emptyList()
-        val disableSubs = disableSubtitlesOnLoad
-        val targetAudioOrder = preferredAudioOrder
-        val targetSubOrder = preferredSubOrder
-        preferredAudioOrder = null
-        preferredSubOrder = null
-        disableSubtitlesOnLoad = false
+        refreshTrackList(handle)
 
         synchronized(lock) {
             if (ctx !== handle) return
@@ -913,10 +964,28 @@ class LibMpvPlayerController(
 
         runCatching { mpv.mpv_wakeup(handle) }
         val teardownTask = Runnable {
+            var eventThreadExited = true
             if (thread != null && thread !== Thread.currentThread()) {
-                runCatching { thread.join(600) }
+                val deadlineNs = System.nanoTime() + EVENT_THREAD_JOIN_TIMEOUT_NS
+                var interrupted = false
+                while (thread.isAlive && System.nanoTime() < deadlineNs) {
+                    try {
+                        thread.join(100)
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                        break
+                    }
+                }
+                if (interrupted) Thread.currentThread().interrupt()
+                eventThreadExited = !thread.isAlive
             }
-            runCatching { mpv.mpv_terminate_destroy(handle) }
+            if (eventThreadExited) {
+                runCatching { mpv.mpv_terminate_destroy(handle) }
+            } else {
+                // Never destroy a context another thread may still be inside mpv_wait_event() on:
+                // skipping teardown leaks one handle instead of risking a native use-after-free crash.
+                println("[Aurefin][libmpv] event loop did not exit in time; skipping mpv_terminate_destroy")
+            }
         }
         val submitted = runCatching {
             if (!destroyExecutor.isShutdown) {
@@ -967,6 +1036,7 @@ class LibMpvPlayerController(
         private const val TIME_POS_THROTTLE_NS = 250_000_000L // 4 Hz max to limit Windows transparent OSD layered-window readbacks
         private const val CACHE_THROTTLE_NS = 1_000_000_000L // 1 Hz max for buffer bar
         private const val STATS_THROTTLE_NS = 1_000_000_000L // 1 Hz max for bitrate / estimated-vf-fps
+        private const val EVENT_THREAD_JOIN_TIMEOUT_NS = 5_000_000_000L // max wait before abandoning native teardown
 
         fun createOrFallback(): AurefinPlayerController {
             return when (val result = LibMpvLocator.load()) {
@@ -983,7 +1053,7 @@ class LibMpvPlayerController(
 
                 is LibMpvLoadResult.Unavailable -> {
                     println("[Aurefin][libmpv] unavailable: ${result.reason}")
-                    StubMpvPlayerController(unavailableReason = result.reason)
+                    StubPlayerController(unavailableReason = result.reason)
                 }
             }
         }

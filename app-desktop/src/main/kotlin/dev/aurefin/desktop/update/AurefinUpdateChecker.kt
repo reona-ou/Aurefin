@@ -1,7 +1,15 @@
 package dev.aurefin.desktop.update
 
 import androidx.compose.runtime.Immutable
+import dev.aurefin.feature.settings.AppUpdateController
+import dev.aurefin.feature.settings.DownloadedUpdateArtifact
+import dev.aurefin.feature.settings.UpdateCheckResult
+import dev.aurefin.feature.settings.UpdateReleaseAsset
+import dev.aurefin.feature.settings.UpdateReleaseInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -63,35 +71,6 @@ data class SemVer(
     }
 }
 
-@Immutable
-data class UpdateReleaseAsset(
-    val fileName: String,
-    val downloadUrl: String,
-    val sha256: String? = null,
-    val isInstaller: Boolean = true,
-)
-
-@Immutable
-data class UpdateReleaseInfo(
-    val version: String,
-    val publishedAt: String? = null,
-    val releaseNotes: String = "",
-    val releasePageUrl: String? = null,
-    val matchingAsset: UpdateReleaseAsset? = null,
-)
-
-@Immutable
-sealed interface UpdateCheckResult {
-    data object NotConfigured : UpdateCheckResult
-    data class UpToDate(val currentVersion: String) : UpdateCheckResult
-    data class UpdateAvailable(
-        val currentVersion: String,
-        val release: UpdateReleaseInfo,
-    ) : UpdateCheckResult
-
-    data class Failed(val message: String) : UpdateCheckResult
-}
-
 /**
  * Lightweight online update checker using JDK's built-in `java.net.http.HttpClient`
  * (already included in our jlink runtime modules — zero extra HTTP library footprint).
@@ -100,11 +79,15 @@ sealed interface UpdateCheckResult {
  * 1. Aurefin's dual-arch `latest.json` manifest (emitted by `.github/workflows/release.yml`), and
  * 2. Standard GitHub Releases API (`/repos/<owner>/<repo>/releases/latest`).
  */
+/**
+ * Desktop implementation of [AppUpdateController]: downloads update packages via the JDK
+ * HTTP client, verifies SHA-256, and launches MSI/EXE installers.
+ */
 class AurefinUpdateChecker(
     private val currentVersionProvider: () -> String = { AurefinBuildInfo.version },
     private val platformArchProvider: () -> String = { AurefinBuildInfo.platformArch },
     private val feedUrlProvider: () -> String = { AurefinBuildInfo.updateFeedUrl },
-) {
+) : AppUpdateController {
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -117,7 +100,7 @@ class AurefinUpdateChecker(
             .build()
     }
 
-    suspend fun checkForUpdates(overrideFeedUrl: String? = null): UpdateCheckResult = withContext(Dispatchers.IO) {
+    override suspend fun checkForUpdates(overrideFeedUrl: String?): UpdateCheckResult = withContext(Dispatchers.IO) {
         val currentVersion = currentVersionProvider()
         val feedUrl = overrideFeedUrl?.takeIf { it.isNotBlank() } ?: feedUrlProvider()
         if (feedUrl.isBlank()) {
@@ -160,6 +143,24 @@ class AurefinUpdateChecker(
         }
     }
 
+    override suspend fun downloadAndVerifyAsset(
+        asset: UpdateReleaseAsset,
+        onProgress: (Float) -> Unit,
+    ): Result<DownloadedUpdateArtifact> =
+        downloadAndVerifyAsset(asset = asset, targetDirOverride = null, onProgress = onProgress)
+            .map { DesktopDownloadedUpdate(path = it) }
+
+    override fun isDownloadedAvailable(artifact: DownloadedUpdateArtifact): Boolean {
+        val desktopArtifact = artifact as? DesktopDownloadedUpdate ?: return false
+        return Files.exists(desktopArtifact.path)
+    }
+
+    override fun launchInstaller(artifact: DownloadedUpdateArtifact): Result<Boolean> {
+        val desktopArtifact = artifact as? DesktopDownloadedUpdate
+            ?: return Result.failure(IllegalArgumentException("不支持的更新包引用"))
+        return launchInstaller(filePath = desktopArtifact.path)
+    }
+
     /**
      * Streams the update asset to `%LOCALAPPDATA%/Aurefin/updates/` and verifies SHA-256 when provided.
      */
@@ -168,7 +169,7 @@ class AurefinUpdateChecker(
         targetDirOverride: Path? = null,
         onProgress: (Float) -> Unit = {},
     ): Result<Path> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val updatesDir = targetDirOverride ?: run {
                 val localAppData = System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home")
                 Path.of(localAppData, "Aurefin", "updates")
@@ -186,45 +187,55 @@ class AurefinUpdateChecker(
                 .GET()
                 .build()
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream())
-            if (response.statusCode() !in 200..299) {
-                error("下载更新包失败：HTTP ${response.statusCode()}")
-            }
             val totalBytes = response.headers().firstValueAsLong("content-length").orElse(-1L)
             val digest = MessageDigest.getInstance("SHA-256")
             var lastReportedPercent = -1
 
-            response.body().use { input ->
-                Files.newOutputStream(partPath).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var copied = 0L
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
-                        copied += read
-                        if (totalBytes > 0L) {
-                            val progress = (copied.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
-                            val percent = (progress * 100f).toInt()
-                            if (percent != lastReportedPercent) {
-                                lastReportedPercent = percent
-                                onProgress(progress)
+            try {
+                response.body().use { input ->
+                    if (response.statusCode() !in 200..299) {
+                        error("下载更新包失败：HTTP ${response.statusCode()}")
+                    }
+                    Files.newOutputStream(partPath).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var copied = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            copied += read
+                            if (totalBytes > 0L) {
+                                val progress = (copied.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+                                val percent = (progress * 100f).toInt()
+                                if (percent != lastReportedPercent) {
+                                    lastReportedPercent = percent
+                                    onProgress(progress)
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-            val expectedSha = asset.sha256?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
-            if (expectedSha != null && actualSha != expectedSha) {
-                Files.deleteIfExists(partPath)
-                error("更新包 SHA-256 校验失败，已自动清理损坏文件")
-            }
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                val expectedSha = asset.sha256?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
+                if (expectedSha != null && actualSha != expectedSha) {
+                    error("更新包 SHA-256 校验失败，已自动清理损坏文件")
+                }
 
-            Files.move(partPath, targetPath, StandardCopyOption.REPLACE_EXISTING)
-            onProgress(1f)
-            targetPath
+                Files.move(partPath, targetPath, StandardCopyOption.REPLACE_EXISTING)
+                onProgress(1f)
+                Result.success(targetPath)
+            } catch (t: Throwable) {
+                runCatching { Files.deleteIfExists(partPath) }
+                if (t is CancellationException) throw t
+                Result.failure(t)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
@@ -234,10 +245,18 @@ class AurefinUpdateChecker(
     ): List<String>? {
         val absPath = filePath.toAbsolutePath().toString()
         val fileName = filePath.fileName.toString().lowercase(Locale.US)
+        val psQuotedPath = "'${absPath.replace("'", "''")}'"
         return when {
             fileName.endsWith(".msi") -> {
                 if (delayForSelfExit) {
-                    listOf("cmd.exe", "/c", "ping -n 3 127.0.0.1 >nul & msiexec /i \"$absPath\" /passive")
+                    listOf(
+                        "powershell.exe",
+                        "-NoProfile",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-Command",
+                        "Start-Sleep -Seconds 2; Start-Process -FilePath msiexec -ArgumentList @('/i', $psQuotedPath, '/passive')",
+                    )
                 } else {
                     listOf("msiexec", "/i", absPath, "/passive")
                 }
@@ -245,7 +264,14 @@ class AurefinUpdateChecker(
 
             fileName.endsWith(".exe") -> {
                 if (delayForSelfExit) {
-                    listOf("cmd.exe", "/c", "ping -n 3 127.0.0.1 >nul & start \"\" \"$absPath\"")
+                    listOf(
+                        "powershell.exe",
+                        "-NoProfile",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-Command",
+                        "Start-Sleep -Seconds 2; Start-Process -FilePath $psQuotedPath",
+                    )
                 } else {
                     listOf(absPath)
                 }
@@ -278,7 +304,7 @@ class AurefinUpdateChecker(
         }
     }
 
-    fun openReleasePage(url: String): Result<Unit> = runCatching {
+    override fun openReleasePage(url: String): Result<Unit> = runCatching {
         if (Desktop.isDesktopSupported()) {
             Desktop.getDesktop().browse(URI.create(url))
         }
@@ -396,4 +422,7 @@ class AurefinUpdateChecker(
         val clean = url.substringBefore('?').substringAfterLast('/')
         return clean.takeIf { it.isNotBlank() && it.contains('.') } ?: fallback
     }
+
+    /** Desktop handle wrapping the verified local installer path. */
+    private data class DesktopDownloadedUpdate(val path: Path) : DownloadedUpdateArtifact
 }

@@ -28,6 +28,10 @@ native-libs/**/*.dll
 native-libs/**/*.so
 native-libs/**/*.dylib
 
+# Local tool state (agent memory, stray PowerShell ModuleAnalysisCache created in cwd)
+.workbuddy-ai/
+/Microsoft/
+
 # OS & Temp
 .DS_Store
 Thumbs.db

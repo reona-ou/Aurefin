@@ -1,0 +1,914 @@
+package dev.aurefin.feature.detail
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import coil3.compose.LocalPlatformContext
+import dev.aurefin.core.designsystem.LocalInputMode
+import dev.aurefin.core.designsystem.rememberMouseOnlyHoverState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import dev.aurefin.core.designsystem.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.aurefin.core.database.CachedMediaItem
+import dev.aurefin.core.designsystem.AurefinExpressiveChip
+import dev.aurefin.core.designsystem.AurefinExpressiveIconButton
+import dev.aurefin.core.designsystem.AurefinFloatingToolbar
+import dev.aurefin.core.designsystem.AurefinHorizontalShelf
+import dev.aurefin.core.designsystem.hoverBleed
+import dev.aurefin.core.designsystem.AurefinAnimatedSurface
+import dev.aurefin.core.designsystem.AurefinMediaBadge
+import dev.aurefin.core.designsystem.AurefinMorphingButton
+import dev.aurefin.core.designsystem.AurefinMorphingLoadingIndicator
+import dev.aurefin.core.designsystem.AurefinMotion
+import dev.aurefin.core.designsystem.AurefinPosterCard
+import dev.aurefin.core.designsystem.AurefinVerticalScrollbar
+import androidx.compose.ui.platform.LocalDensity
+import dev.aurefin.core.designsystem.drawInsetRoundedBorder
+import dev.aurefin.core.designsystem.expressiveInteractiveScale
+import dev.aurefin.core.designsystem.expressivePointerHand
+import dev.aurefin.core.designsystem.smoothDesktopVerticalScroll
+import dev.aurefin.core.image.AurefinBackdropImage
+import dev.aurefin.core.image.AurefinPosterImage
+import dev.aurefin.core.image.PosterImageRef
+import dev.aurefin.core.image.prefetchPosterImages
+import dev.aurefin.core.jellyfin.JellyfinEpisodeSummary
+import dev.aurefin.core.jellyfin.JellyfinMediaSourceOption
+import dev.aurefin.core.jellyfin.JellyfinPersonSummary
+import kotlinx.collections.immutable.ImmutableList
+
+/**
+ * Detail Screen (follows global dark/light theme):
+ * - Uses 1280px WebP Backdrop + gradient scrim interpolated in the draw phase (zero real-time blur)
+ * - Supports multi-version / audio / subtitle pre-selection, series seasons/episodes, cast, and similar items
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DetailScreen(
+    controller: DetailController,
+    onBack: () -> Unit,
+    onPlay: (PlaybackLaunchRequest) -> Unit,
+    onOpenSimilar: (CachedMediaItem) -> Unit,
+    onPrefetchItem: ((CachedMediaItem) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val state by controller.state.collectAsState()
+
+    run {
+        val listState = rememberLazyListState()
+        // Animated surface color interpolates HCT seed switches smoothly; read in draw phase only (0 recomposition)
+        val surfaceColor = animateColorAsState(
+            targetValue = MaterialTheme.colorScheme.surface,
+            animationSpec = AurefinMotion.effectsSpring(),
+            label = "detailSurfaceColor",
+        )
+        val detail = state.detail
+        val detailBodyAlpha = remember(state.seedItem.id) { Animatable(if (detail != null) 1f else 0f) }
+        // Pre-warm visible shelf/episode/avatar images once lists arrive. Counts stay well inside
+        // the 96MB Coil memory cache budget so prefetched posters are not evicted before use.
+        val posterDensity = LocalDensity.current.density
+        val platformContext = LocalPlatformContext.current
+        LaunchedEffect(state.serverUrl, state.episodes, state.similarItems, state.detail?.people, posterDensity) {
+            prefetchPosterImages(
+                context = platformContext,
+                serverUrl = state.serverUrl,
+                items = state.episodes.map { PosterImageRef(it.id, it.primaryImageTag) },
+                targetWidthDp = 196f,
+                density = posterDensity,
+                maxCount = 48,
+            )
+            prefetchPosterImages(
+                context = platformContext,
+                serverUrl = state.serverUrl,
+                items = state.similarItems.map { PosterImageRef(it.id, it.primaryImageTag) },
+                targetWidthDp = 156f,
+                density = posterDensity,
+                maxCount = 16,
+            )
+            prefetchPosterImages(
+                context = platformContext,
+                serverUrl = state.serverUrl,
+                items = (state.detail?.people ?: emptyList()).map { PosterImageRef(it.id, it.primaryImageTag) },
+                targetWidthDp = 72f,
+                density = posterDensity,
+                maxCount = 24,
+            )
+        }
+        LaunchedEffect(detail != null) {
+            if (detail != null && detailBodyAlpha.value < 0.99f) {
+                detailBodyAlpha.animateTo(1f, AurefinMotion.slowedTween(180))
+            }
+        }
+        val item = state.seedItem
+        val backdropId = detail?.backdropItemId ?: item.backdropItemId ?: item.id
+        val backdropTag = detail?.backdropImageTag ?: item.backdropImageTag ?: detail?.primaryImageTag ?: item.primaryImageTag
+        val posterTag = detail?.primaryImageTag ?: item.primaryImageTag
+
+        BoxWithConstraints(
+            modifier = modifier
+                .fillMaxSize()
+                .drawBehind { drawRect(color = surfaceColor.value) },
+        ) {
+            val isCompactDetail = maxWidth < 720.dp
+            val detailHPad = if (isCompactDetail) 16.dp else 32.dp
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(bottom = 44.dp),
+                verticalArrangement = Arrangement.spacedBy(26.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .smoothDesktopVerticalScroll(listState),
+            ) {
+            item(key = "hero_stage", contentType = "hero_stage") {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    // Low-res 1280px WebP Backdrop + static gradient transition to solid surface (zero blur)
+                    Box(modifier = Modifier.fillMaxWidth().height(380.dp)) {
+                        AurefinBackdropImage(
+                            serverUrl = state.serverUrl,
+                            itemId = backdropId,
+                            imageTag = backdropTag,
+                            targetWidth = 1280.dp,
+                            contentDescription = detail?.name ?: item.name,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawBehind {
+                                    val c = surfaceColor.value
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0.0f to c.copy(alpha = 0.22f),
+                                            0.55f to c.copy(alpha = 0.68f),
+                                            1.0f to c,
+                                        ),
+                                    )
+                                },
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawBehind {
+                                    val c = surfaceColor.value
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            0.0f to c.copy(alpha = 0.72f),
+                                            0.52f to Color.Transparent,
+                                            1.0f to Color.Transparent,
+                                        ),
+                                    )
+                                },
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = detailHPad, vertical = 24.dp),
+                    ) {
+                        // Top Floating Pill Action Bar
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            AurefinFloatingToolbar {
+                                AurefinExpressiveIconButton(
+                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "返回",
+                                    onClick = onBack,
+                                    size = 36.dp,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                )
+                                AurefinExpressiveIconButton(
+                                    icon = if (state.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = "收藏",
+                                    onClick = controller::toggleFavorite,
+                                    enabled = !state.isUpdatingUserData,
+                                    selected = state.isFavorite,
+                                    size = 36.dp,
+                                    contentColor = if (state.isFavorite) {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                                AurefinExpressiveIconButton(
+                                    icon = if (state.played) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = "标记已看",
+                                    onClick = controller::togglePlayed,
+                                    enabled = !state.isUpdatingUserData,
+                                    selected = state.played,
+                                    size = 36.dp,
+                                    contentColor = if (state.played) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+
+                        }
+
+                        Spacer(Modifier.height(if (isCompactDetail) 56.dp else 104.dp))
+
+                        // Main Poster + Metadata + Actions Row (compact poster on narrow screens)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactDetail) 16.dp else 28.dp),
+                            verticalAlignment = Alignment.Bottom,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(if (isCompactDetail) 124.dp else 204.dp)
+                                    .aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(if (isCompactDetail) 16.dp else 22.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .border(
+                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                        RoundedCornerShape(if (isCompactDetail) 16.dp else 22.dp),
+                                    ),
+                            ) {
+                                AurefinPosterImage(
+                                    serverUrl = state.serverUrl,
+                                    itemId = detail?.id ?: item.id,
+                                    imageTag = posterTag,
+                                    targetWidth = 204.dp,
+                                    contentDescription = detail?.name ?: item.name,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    val year = detail?.productionYear ?: item.productionYear
+                                    val rating = detail?.communityRating ?: item.communityRating
+                                    val official = detail?.officialRating ?: item.officialRating
+                                    val runtime = formatRuntimeMinutes(detail?.runtimeTicks ?: item.runtimeTicks)
+                                    val activeSrc = state.activeSource
+
+                                    year?.let { AurefinMediaBadge(text = it.toString()) }
+                                    runtime?.let { AurefinMediaBadge(text = it) }
+                                    official?.let { AurefinMediaBadge(text = it) }
+                                    rating?.let { AurefinMediaBadge(text = "★ ${String.format("%.1f", it)}", emphasized = true) }
+                                    activeSrc?.videoResolution?.let { AurefinMediaBadge(text = it, emphasized = true) }
+                                    activeSrc?.videoRange?.let { AurefinMediaBadge(text = it, emphasized = true) }
+                                    activeSrc?.videoCodec?.let { AurefinMediaBadge(text = it) }
+                                    activeSrc?.audioSummary?.let { AurefinMediaBadge(text = it) }
+                                    if (activeSrc?.hasAssSubtitle == true) {
+                                        AurefinMediaBadge(text = "ASS")
+                                    }
+                                }
+
+                                Text(
+                                    text = detail?.name ?: item.name,
+                                    style = MaterialTheme.typography.displaySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+
+                                detail?.tagline?.takeIf { it.isNotBlank() }?.let { tagline ->
+                                    Text(
+                                        text = "“$tagline”",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontStyle = FontStyle.Italic),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                if (detail != null && detail.genres.isNotEmpty()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        detail.genres.take(6).forEach { genre ->
+                                            AurefinAnimatedSurface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            ) {
+                                                Text(
+                                                    text = genre,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(2.dp))
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val playLabel = when {
+                                        state.isSeries -> {
+                                            val nextEp = state.episodes.firstOrNull { !it.played }
+                                            if (nextEp != null) "播放 ${formatEpisodeCode(nextEp.seasonNumber, nextEp.episodeNumber)}" else "立即播放"
+                                        }
+                                        state.progressFraction > 0.01f && !state.played -> "继续播放"
+                                        else -> "立即播放"
+                                    }
+                                    AurefinMorphingButton(
+                                        text = playLabel,
+                                        icon = Icons.Rounded.PlayArrow,
+                                        onClick = { onPlay(controller.buildPlaybackRequest()) },
+                                    )
+                                    if (state.isLoading) {
+                                        Text(
+                                            text = "正在同步详情...",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                detail?.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                                    Text(
+                                        text = overview,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 5,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.graphicsLayer { alpha = detailBodyAlpha.value },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Multi-Version / Audio / Subtitle Pre-Selector (Movies & Episodes)
+            val sources = detail?.mediaSources
+            if (sources != null && sources.isNotEmpty()) {
+                item(key = "stream_selector", contentType = "stream_selector") {
+                    MediaStreamPreselectorCard(
+                        sources = sources,
+                        selectedSourceIndex = state.selectedSourceIndex,
+                        selectedAudioIndex = state.selectedAudioIndex,
+                        selectedSubtitleIndex = state.selectedSubtitleIndex,
+                        onSelectSource = controller::selectMediaSource,
+                        onSelectAudio = controller::selectAudioTrack,
+                        onSelectSubtitle = controller::selectSubtitleTrack,
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                    )
+                }
+            }
+
+            // Series Seasons & Episodes Section
+            if (state.isSeries && state.seasons.isNotEmpty()) {
+                item(key = "seasons_header", contentType = "seasons_header") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "剧集列表",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (state.isLoadingEpisodes) {
+                                Text(
+                                    text = "加载中...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        val seasonsRowState = rememberLazyListState()
+                        AurefinHorizontalShelf(listState = seasonsRowState) { shelfModifier ->
+                            LazyRow(
+                                state = seasonsRowState,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = shelfModifier.hoverBleed(verticalBleed = 12.dp, horizontalBleed = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                            ) {
+                                items(
+                                    items = state.seasons,
+                                    key = { it.id },
+                                    contentType = { "season_chip" },
+                                ) { season ->
+                                    val label = buildString {
+                                        append(season.name)
+                                        season.episodeCount?.let { append(" ($it)") }
+                                    }
+                                    AurefinExpressiveChip(
+                                        label = label,
+                                        selected = season.id == state.selectedSeasonId,
+                                        onClick = { controller.selectSeason(season.id) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // True LazyColumn virtualization: only composes visible episodes (eliminates 525ms stall!)
+                items(
+                    items = state.episodes,
+                    key = { it.id },
+                    contentType = { "episode_row" },
+                ) { ep ->
+                    EpisodeListRow(
+                        serverUrl = state.serverUrl,
+                        episode = ep,
+                        compact = isCompactDetail,
+                        onClick = { onPlay(controller.buildPlaybackRequest(ep)) },
+                        modifier = Modifier.padding(horizontal = detailHPad),
+                    )
+                }
+            }
+
+            // Cast & Crew Strip
+            val people = detail?.people
+            if (people != null && people.isNotEmpty()) {
+                item(key = "cast_section", contentType = "cast_row") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                    ) {
+                        Text(
+                            text = "演职员",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val castRowState = rememberLazyListState()
+                        AurefinHorizontalShelf(listState = castRowState) { shelfModifier ->
+                            LazyRow(
+                                state = castRowState,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = shelfModifier.hoverBleed(verticalBleed = 12.dp, horizontalBleed = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                            ) {
+                                itemsIndexed(
+                                    items = people,
+                                    key = { index, person -> "${person.id}_${person.type}_${person.role.orEmpty()}_$index" },
+                                    contentType = { _, _ -> "person_card" },
+                                ) { _, person ->
+                                    PersonChipCard(
+                                        serverUrl = state.serverUrl,
+                                        person = person,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Similar Recommendations Strip
+            if (state.similarItems.isNotEmpty()) {
+                item(key = "similar_section", contentType = "similar_row") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                    ) {
+                        Text(
+                            text = "相似推荐",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val similarRowState = rememberLazyListState()
+                        AurefinHorizontalShelf(listState = similarRowState) { shelfModifier ->
+                            LazyRow(
+                                state = similarRowState,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                modifier = shelfModifier.hoverBleed(verticalBleed = 12.dp, horizontalBleed = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                            ) {
+                                items(
+                                    items = state.similarItems,
+                                    key = { it.id },
+                                    contentType = { it.itemType },
+                                ) { sim ->
+                                    AurefinPosterCard(
+                                        title = sim.name,
+                                        subtitle = sim.productionYear?.toString(),
+                                        progressFraction = sim.progressFraction,
+                                        played = sim.played,
+                                        badge = sim.communityRating?.let { String.format("%.1f", it) },
+                                        onClick = { onOpenSimilar(sim) },
+                                        onHoverIntent = onPrefetchItem?.let { prefetch -> { prefetch(sim) } },
+                                        modifier = Modifier.width(156.dp),
+                                    ) {
+                                        AurefinPosterImage(
+                                            serverUrl = state.serverUrl,
+                                            itemId = sim.id,
+                                            imageTag = sim.primaryImageTag,
+                                            targetWidth = 156.dp,
+                                            contentDescription = sim.name,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            state.errorMessage?.let { msg ->
+                item(key = "detail_error", contentType = "error") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                }
+            }
+            }
+
+            AurefinVerticalScrollbar(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(end = 2.dp, top = 8.dp, bottom = 8.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MediaStreamPreselectorCard(
+    sources: ImmutableList<JellyfinMediaSourceOption>,
+    selectedSourceIndex: Int,
+    selectedAudioIndex: Int?,
+    selectedSubtitleIndex: Int?,
+    onSelectSource: (Int) -> Unit,
+    onSelectAudio: (Int) -> Unit,
+    onSelectSubtitle: (Int?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeSource = sources.getOrNull(selectedSourceIndex) ?: return
+
+    AurefinAnimatedSurface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(20.dp),
+        ) {
+            Text(
+                text = "播放规格与音轨字幕预选",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            if (sources.size > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.HighQuality, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text("视频版本", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        sources.forEachIndexed { idx, src ->
+                            val bitrate = src.bitrateMbps?.let { " · ${String.format("%.1f", it)} Mbps" } ?: ""
+                            AurefinExpressiveChip(
+                                label = "${src.name}$bitrate",
+                                selected = idx == selectedSourceIndex,
+                                onClick = { onSelectSource(idx) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (activeSource.audioTracks.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.Audiotrack, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text("音轨", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        activeSource.audioTracks.forEach { track ->
+                            AurefinExpressiveChip(
+                                label = track.title,
+                                selected = track.index == selectedAudioIndex,
+                                onClick = { onSelectAudio(track.index) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (activeSource.subtitleTracks.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.Subtitles, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text("字幕", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AurefinExpressiveChip(
+                            label = "关闭字幕",
+                            selected = selectedSubtitleIndex == null,
+                            onClick = { onSelectSubtitle(null) },
+                        )
+                        activeSource.subtitleTracks.forEach { sub ->
+                            AurefinExpressiveChip(
+                                label = sub.title,
+                                selected = sub.index == selectedSubtitleIndex,
+                                onClick = { onSelectSubtitle(sub.index) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeListRow(
+    serverUrl: String,
+    episode: JellyfinEpisodeSummary,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val (hoveredState, mouseHoverModifier) = rememberMouseOnlyHoverState()
+    val hovered = hoveredState.value
+    val pressed by interactionSource.collectIsPressedAsState()
+    val focused by interactionSource.collectIsFocusedAsState()
+    val corner = animateDpAsState(
+        targetValue = if (pressed) 12.dp else 18.dp,
+        animationSpec = AurefinMotion.fastSpatialSpring(),
+        label = "episodeCorner",
+    )
+    val bgColor = animateColorAsState(
+        targetValue = when {
+            pressed -> MaterialTheme.colorScheme.surfaceContainerHighest
+            hovered -> MaterialTheme.colorScheme.surfaceContainerHigh
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        animationSpec = AurefinMotion.fastEffectsSpring(),
+        label = "episodeBg",
+    )
+    val focusColor = MaterialTheme.colorScheme.primary
+    val focusStrokePx = with(LocalDensity.current) { 1.8.dp.toPx() }
+    val playNudgePx = animateFloatAsState(
+        targetValue = if (hovered) 4f else 0f,
+        animationSpec = AurefinMotion.fastSpatialSpring(),
+        label = "episodePlayNudge",
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(mouseHoverModifier)
+            .expressivePointerHand()
+            .expressiveInteractiveScale(
+                hovered = hovered,
+                pressed = pressed,
+                focused = focused,
+                hoverScale = 1.007f,
+                pressScale = 0.986f,
+            )
+            .drawBehind {
+                val r = corner.value.toPx().coerceIn(0f, size.minDimension / 2f)
+                val cr = CornerRadius(r, r)
+                drawRoundRect(color = bgColor.value, cornerRadius = cr)
+                if (focused) {
+                    drawInsetRoundedBorder(
+                        color = focusColor,
+                        widthPx = focusStrokePx,
+                        cornerRadiusPx = r,
+                    )
+                }
+            }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(if (compact) 128.dp else 196.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            ) {
+                AurefinPosterImage(
+                    serverUrl = serverUrl,
+                    itemId = episode.id,
+                    imageTag = episode.primaryImageTag,
+                    targetWidth = 196.dp,
+                    contentDescription = episode.name,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (episode.progressFraction > 0.01f && !episode.played) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(8.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(episode.progressFraction)
+                                .height(5.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                    }
+                }
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val code = formatEpisodeCode(episode.seasonNumber, episode.episodeNumber)
+                    if (code.isNotEmpty()) {
+                        AurefinMediaBadge(text = code, emphasized = !episode.played)
+                    }
+                    formatRuntimeMinutes(episode.runtimeTicks)?.let { AurefinMediaBadge(text = it) }
+                    if (episode.played) {
+                        AurefinMediaBadge(text = "已播")
+                    }
+                }
+                Text(
+                    text = episode.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                episode.overview?.takeIf { it.isNotBlank() }?.let { ov ->
+                    Text(
+                        text = ov,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = "播放本集",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .size(26.dp)
+                    .graphicsLayer { translationX = playNudgePx.value },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PersonChipCard(
+    serverUrl: String,
+    person: JellyfinPersonSummary,
+) {
+    AurefinAnimatedSurface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.width(136.dp),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(12.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            ) {
+                if (person.primaryImageTag != null) {
+                    AurefinPosterImage(
+                        serverUrl = serverUrl,
+                        itemId = person.id,
+                        imageTag = person.primaryImageTag,
+                        targetWidth = 72.dp,
+                        contentDescription = person.name,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(
+                        text = person.name.take(1).uppercase(),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Text(
+                text = person.name,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            person.role?.takeIf { it.isNotBlank() }?.let { role ->
+                Text(
+                    text = role,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}

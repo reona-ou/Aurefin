@@ -91,7 +91,7 @@ jobs:
       - name: Run unit test suite
         shell: pwsh
         run: |
-          .\gradlew.bat test --console=plain `
+          .\gradlew.bat test allTests --console=plain `
             "-PaurefinVersion=${{ steps.meta.outputs.version }}" `
             "-PaurefinUpdateUrl=${{ steps.meta.outputs.update_url }}" `
             "-PaurefinTargetArch=${{ matrix.arch }}"

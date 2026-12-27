@@ -6,6 +6,7 @@ import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.designsystem.AurefinColorSchemeCache
 import dev.aurefin.core.designsystem.warmUpAurefinTypography
 import dev.aurefin.core.image.AurefinImageLoaderFactory
+import dev.aurefin.core.image.warmUp
 import dev.aurefin.core.image.HctSeedColorExtractor
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
 import dev.aurefin.core.jellyfin.ClientHardwareDecodeCapabilities
@@ -15,21 +16,26 @@ import dev.aurefin.core.player.AurefinPlayerController
 import dev.aurefin.core.player.LibMpvPlayerController
 import dev.aurefin.core.player.SystemMediaControls
 import dev.aurefin.core.player.WindowsD3D11DecodeProbe
+import dev.aurefin.core.player.WindowsTabletModeObserver
+import dev.aurefin.core.player.createDesktopSystemMediaControls
 import dev.aurefin.desktop.update.AurefinBuildInfo
 import dev.aurefin.desktop.update.AurefinUpdateChecker
+import dev.aurefin.feature.settings.AppUpdateController
+import dev.aurefin.shared.AurefinAppContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.concurrent.thread
 
-class AppContainer {
+class AppContainer : AurefinAppContainer {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    val database: AurefinDatabase by lazy { AurefinDatabaseFactory.create() }
-    val localStore: AurefinLocalStore by lazy { AurefinLocalStore(database) }
-    val serverAddressManager: ServerAddressManager by lazy {
+    private val managedDatabaseLazy = lazy { AurefinDatabaseFactory.createManaged() }
+    val database: AurefinDatabase get() = managedDatabaseLazy.value.database
+    override val localStore: AurefinLocalStore by lazy { AurefinLocalStore(database) }
+    override val serverAddressManager: ServerAddressManager by lazy {
         ServerAddressManager(
             scope = appScope,
             onActiveUrlChanged = { newUrl ->
@@ -57,16 +63,19 @@ class AppContainer {
             },
         )
     }
-    val jellyfinClient: AurefinJellyfinClient by lazy {
+    override val jellyfinClient: AurefinJellyfinClient by lazy {
         AurefinJellyfinClient(clientVersion = AurefinBuildInfo.version).apply {
             setHardwareCapabilitiesProvider { probeClientHardwareCapabilities() }
             setFailoverHandler { failedUrl -> serverAddressManager.tryFailoverFrom(failedUrl) }
         }
     }
-    val colorExtractor: HctSeedColorExtractor by lazy { HctSeedColorExtractor() }
-    val playerController: AurefinPlayerController by lazy { LibMpvPlayerController.createOrFallback() }
-    val systemMediaControls: SystemMediaControls by lazy { SystemMediaControls.createDefault() }
-    val updateChecker: AurefinUpdateChecker by lazy { AurefinUpdateChecker() }
+    override val colorExtractor: HctSeedColorExtractor by lazy { HctSeedColorExtractor() }
+    private val playerControllerLazy = lazy { LibMpvPlayerController.createOrFallback() }
+    override val playerController: AurefinPlayerController by playerControllerLazy
+    private val systemMediaControlsLazy = lazy { createDesktopSystemMediaControls() }
+    override val systemMediaControls: SystemMediaControls by systemMediaControlsLazy
+    override val updateChecker: AppUpdateController by lazy { AurefinUpdateChecker() }
+    private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun probeClientHardwareCapabilities(): ClientHardwareDecodeCapabilities {
         val hw = WindowsD3D11DecodeProbe.getOrProbe()
@@ -98,29 +107,29 @@ class AppContainer {
      *   HotSpot JIT CPU during initial paint.
      */
     fun warmUpAsync() {
-        thread(isDaemon = true, name = "Aurefin-Warmup") {
-            Thread.currentThread().priority = Thread.NORM_PRIORITY - 1
+        appScope.launch(Dispatchers.IO) {
             runCatching { warmUpAurefinTypography() }
             runCatching { AurefinImageLoaderFactory.warmUp() }
             runCatching { AurefinColorSchemeCache.warmUp() }
-            runCatching { Thread.sleep(650) }
+            delay(650L)
+            if (closed.get()) return@launch
             runCatching { jellyfinClient.currentHardwareCapabilities() }
-            runCatching {
-                val recentColors = kotlinx.coroutines.runBlocking {
-                    localStore.loadRecentSeedColors(limit = 256)
-                }
-                colorExtractor.preloadMemoryCache(recentColors)
-            }
             // Defer native libmpv DLL load until initial Home paint & JIT warmup have settled
-            runCatching { Thread.sleep(2200) }
+            delay(2_200L)
+            if (closed.get()) return@launch
             runCatching { playerController }
         }
     }
 
     fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        runCatching { WindowsTabletModeObserver.stopMonitoring() }
         runCatching { serverAddressManager.clearSession() }
         runCatching { appScope.cancel() }
-        runCatching { systemMediaControls.close() }
-        playerController.shutdown()
+        // Only tear down subsystems that were actually created: touching a lazy here would load
+        // libmpv-2.dll / spin up the SMTC thread just to shut it down on early exit.
+        runCatching { if (systemMediaControlsLazy.isInitialized()) systemMediaControls.close() }
+        runCatching { if (playerControllerLazy.isInitialized()) playerController.shutdown() }
+        runCatching { if (managedDatabaseLazy.isInitialized()) managedDatabaseLazy.value.close() }
     }
 }

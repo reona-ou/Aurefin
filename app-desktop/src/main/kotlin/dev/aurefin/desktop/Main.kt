@@ -24,9 +24,11 @@ import androidx.compose.ui.window.rememberWindowState
 import coil3.SingletonImageLoader
 import dev.aurefin.core.designsystem.createAurefinWindowIconPainter
 import dev.aurefin.core.image.AurefinImageLoaderFactory
+import dev.aurefin.core.image.create
 import dev.aurefin.core.player.WindowsHwndHelper
 import dev.aurefin.core.player.WindowsTabletModeObserver
 import dev.aurefin.desktop.update.AurefinBuildInfo
+import dev.aurefin.shared.AurefinApp
 import org.jetbrains.skiko.SkikoProperties
 import kotlinx.coroutines.delay
 import java.awt.Dimension
@@ -96,10 +98,12 @@ fun main() {
         )
         val windowIcon = remember { createAurefinWindowIconPainter() }
         val searchFocusRequester = remember { FocusRequester() }
-        var backHandler: (() -> Boolean)? = remember { null }
-        var activeKeyHandler: ((KeyEvent) -> Boolean)? = remember { null }
+        // Holder state objects (not `remember { null }` local vars): a recomposition of this
+        // content lambda (e.g. on fullscreen toggle) must never wipe handlers registered by children.
+        val backHandler = remember { mutableStateOf<(() -> Boolean)?>(null) }
+        val activeKeyHandler = remember { mutableStateOf<((KeyEvent) -> Boolean)?>(null) }
         var isFullscreen by remember { mutableStateOf(false) }
-        var setFullscreenAction: ((Boolean) -> Unit)? = remember { null }
+        val setFullscreenAction = remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
 
         Window(
             onCloseRequest = {
@@ -110,14 +114,14 @@ fun main() {
             title = "Aurefin",
             icon = windowIcon,
             onPreviewKeyEvent = { event ->
-                if (activeKeyHandler?.invoke(event) == true) {
+                if (activeKeyHandler.value?.invoke(event) == true) {
                     true
                 } else if (event.type == KeyEventType.KeyDown) {
                     when {
-                        event.key == Key.Escape -> backHandler?.invoke() ?: false
-                        event.isAltPressed && event.key == Key.DirectionLeft -> backHandler?.invoke() ?: false
+                        event.key == Key.Escape -> backHandler.value?.invoke() ?: false
+                        event.isAltPressed && event.key == Key.DirectionLeft -> backHandler.value?.invoke() ?: false
                         event.key == Key.F11 -> {
-                            setFullscreenAction?.invoke(!isFullscreen)
+                            setFullscreenAction.value?.invoke(!isFullscreen)
                             true
                         }
                         event.isCtrlPressed && event.key == Key.K -> {
@@ -154,7 +158,7 @@ fun main() {
                     }
                 }
             }
-            setFullscreenAction = applyFullscreen
+            setFullscreenAction.value = applyFullscreen
 
             LaunchedEffect(window) {
                 WindowsHwndHelper.applyImmersiveDarkTitleBar(window, dark = true)
@@ -168,14 +172,16 @@ fun main() {
                 }
             }
 
+            val platformHost = remember(window) { DesktopAurefinPlatformHost(window) }
+
             AurefinApp(
                 container = container,
-                ownerWindow = window,
+                platformHost = platformHost,
                 isFullscreen = isFullscreen,
                 onSetFullscreen = applyFullscreen,
                 searchFocusRequester = searchFocusRequester,
-                onRegisterBackHandler = { handler -> backHandler = handler },
-                onRegisterKeyEventHandler = { handler -> activeKeyHandler = handler },
+                onRegisterBackHandler = { handler -> backHandler.value = handler },
+                onRegisterKeyEventHandler = { handler -> activeKeyHandler.value = handler },
                 onExitApplication = {
                     container.close()
                     exitApplication()

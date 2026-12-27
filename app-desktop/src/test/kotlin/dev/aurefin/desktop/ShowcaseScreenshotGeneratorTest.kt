@@ -85,12 +85,13 @@ import dev.aurefin.core.jellyfin.JellyfinMediaSegmentType
 import dev.aurefin.core.jellyfin.ServerAddressEntry
 import dev.aurefin.core.jellyfin.ServerAddressManager
 import dev.aurefin.core.player.PlayerTimeState
-import dev.aurefin.desktop.update.AurefinSettingsScreen
+import dev.aurefin.feature.settings.AurefinSettingsScreen
+import dev.aurefin.feature.settings.SettingsRuntimeInfo
 import dev.aurefin.desktop.update.AurefinUpdateChecker
-import dev.aurefin.desktop.update.SettingsSection
-import dev.aurefin.desktop.update.UpdateCheckResult
-import dev.aurefin.desktop.update.UpdateReleaseAsset
-import dev.aurefin.desktop.update.UpdateReleaseInfo
+import dev.aurefin.feature.settings.SettingsSection
+import dev.aurefin.feature.settings.UpdateCheckResult
+import dev.aurefin.feature.settings.UpdateReleaseAsset
+import dev.aurefin.feature.settings.UpdateReleaseInfo
 import dev.aurefin.feature.login.LoginController
 import dev.aurefin.feature.login.LoginScreen
 import dev.aurefin.feature.player.ExpressiveSeekBar
@@ -217,8 +218,14 @@ class ShowcaseScreenshotGeneratorTest {
                             updateChecker = checker,
                             updateResult = null,
                             isChecking = false,
-                            hardwareSummary = "D3D11VA · H.264 / HEVC 10-bit / AV1",
-                            mpvLibraryPath = "libmpv-2.dll",
+                            runtimeInfo = SettingsRuntimeInfo(
+                                appVersion = "0.1.0",
+                                platformArch = "win-x64",
+                                runtimeLabel = "JDK 25.0.4 (amd64)",
+                                graphicsLabel = "Skiko DIRECT3D · VSync=true",
+                                hardwareDecodeSummary = "D3D11VA · H.264 / HEVC 10-bit / AV1",
+                                mediaEnginePath = "libmpv-2.dll",
+                            ),
                             onCheckNow = {},
                             serverAddressManager = demoServerManager,
                             initialSection = SettingsSection.GENERAL,
@@ -242,8 +249,14 @@ class ShowcaseScreenshotGeneratorTest {
                             updateChecker = checker,
                             updateResult = null,
                             isChecking = false,
-                            hardwareSummary = "D3D11VA · H.264 / HEVC 10-bit / AV1",
-                            mpvLibraryPath = "libmpv-2.dll",
+                            runtimeInfo = SettingsRuntimeInfo(
+                                appVersion = "0.1.0",
+                                platformArch = "win-x64",
+                                runtimeLabel = "JDK 25.0.4 (amd64)",
+                                graphicsLabel = "Skiko DIRECT3D · VSync=true",
+                                hardwareDecodeSummary = "D3D11VA · H.264 / HEVC 10-bit / AV1",
+                                mediaEnginePath = "libmpv-2.dll",
+                            ),
                             onCheckNow = {},
                             serverAddressManager = demoServerManager,
                             initialSection = SettingsSection.SERVER,
@@ -267,8 +280,14 @@ class ShowcaseScreenshotGeneratorTest {
                             updateChecker = checker,
                             updateResult = demoUpdateAvailable,
                             isChecking = false,
-                            hardwareSummary = "D3D11VA · H.264 / HEVC 10-bit / AV1",
-                            mpvLibraryPath = "libmpv-2.dll",
+                            runtimeInfo = SettingsRuntimeInfo(
+                                appVersion = "0.1.0",
+                                platformArch = "win-x64",
+                                runtimeLabel = "JDK 25.0.4 (amd64)",
+                                graphicsLabel = "Skiko DIRECT3D · VSync=true",
+                                hardwareDecodeSummary = "D3D11VA · H.264 / HEVC 10-bit / AV1",
+                                mediaEnginePath = "libmpv-2.dll",
+                            ),
                             onCheckNow = {},
                             serverAddressManager = demoServerManager,
                             initialSection = SettingsSection.ABOUT,

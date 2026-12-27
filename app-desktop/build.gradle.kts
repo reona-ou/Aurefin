@@ -9,24 +9,33 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":app-shared"))
     implementation(project(":core:designsystem"))
     implementation(project(":core:jellyfin"))
     implementation(project(":core:database"))
     implementation(project(":core:image"))
+    implementation(project(":core:player-api"))
     implementation(project(":core:player-mpv"))
-    implementation(project(":feature:login"))
-    implementation(project(":feature:home"))
-    implementation(project(":feature:library"))
-    implementation(project(":feature:detail"))
     implementation(project(":feature:player"))
+    implementation(project(":feature:settings"))
 
-    implementation(compose.desktop.currentOs)
+    // Explicit Compose modules instead of the deprecated `compose.desktop.currentOs` alias;
+    // Skiko native runtime is supplied transitively via ui-skiko-desktop.
+    implementation(libs.compose.ui)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.kotlinx.serialization.json)
     runtimeOnly(libs.slf4j.simple)
 
     testImplementation(kotlin("test"))
+    testImplementation(project(":feature:login"))
+    testImplementation(project(":feature:home"))
+    testImplementation(project(":feature:library"))
+    testImplementation(project(":feature:detail"))
+    testImplementation(project(":feature:player"))
+    testImplementation(project(":feature:settings"))
 }
 
 val aurefinAppVersion: String = project.version.toString()
@@ -50,7 +59,7 @@ val targetArchSlug: String = providers.gradleProperty("aurefinTargetArch")
 val targetNativeSubdir: String = "win-$targetArchSlug"
 
 val generatedBuildPropsDir = layout.buildDirectory.dir("generated/aurefin-build-props")
-val generateAurefinBuildProperties by tasks.registering {
+val generateAurefinBuildProperties = tasks.register("generateAurefinBuildProperties") {
     group = "build"
     description = "Generates aurefin-build.properties with single-source app version and update URL"
     inputs.property("appVersion", aurefinAppVersion)
@@ -100,7 +109,7 @@ val aurefinPackagedJvmArgs = buildList {
  * (resolved automatically via `compose.application.resources.dir` in LibMpvLocator).
  */
 val jpackageResourcesDir = layout.buildDirectory.dir("jpackage-resources")
-val prepareJpackageNativeResources by tasks.registering(Sync::class) {
+val prepareJpackageNativeResources = tasks.register<Sync>("prepareJpackageNativeResources") {
     group = "distribution"
     description = "Copies matching architecture libmpv native binary into jpackage resources"
     into(jpackageResourcesDir.map { it.dir("windows/native/$targetNativeSubdir") })
@@ -185,7 +194,7 @@ tasks.matching { it.name == "run" }.configureEach {
  * skiko-windows-arm64.dll and sqlite-jdbc Windows/aarch64) for fast SSH deployment to
  * Windows on ARM64 without Fat-JAR service-loader merge issues.
  */
-val stagePortableDist by tasks.registering(Sync::class) {
+val stagePortableDist = tasks.register<Sync>("stagePortableDist") {
     group = "distribution"
     description = "Stages cross-arch runtime JARs and launch script into build/portable"
     dependsOn(tasks.named("jar"))
@@ -283,7 +292,7 @@ val stagePortableDist by tasks.registering(Sync::class) {
  * Builds an architecture-scoped portable release ZIP + SHA-256 checksum
  * (`Aurefin-<version>-win-<arch>-portable.zip`), excluding other architectures' native DLLs.
  */
-val packagePortableZip by tasks.registering(Zip::class) {
+val packagePortableZip = tasks.register<Zip>("packagePortableZip") {
     group = "distribution"
     description = "Packages an architecture-specific portable release ZIP and SHA-256 checksum"
     dependsOn(stagePortableDist)

@@ -1,0 +1,300 @@
+CREATE TABLE IF NOT EXISTS server_session (
+    server_id TEXT NOT NULL PRIMARY KEY,
+    server_name TEXT NOT NULL,
+    server_url TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    access_token TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS library_view (
+    id TEXT NOT NULL,
+    server_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    collection_type TEXT NOT NULL,
+    image_tag TEXT,
+    sort_order INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (server_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS media_item (
+    id TEXT NOT NULL,
+    server_id TEXT NOT NULL,
+    parent_id TEXT,
+    item_type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    series_name TEXT,
+    series_id TEXT,
+    season_number INTEGER,
+    episode_number INTEGER,
+    production_year INTEGER,
+    community_rating REAL,
+    official_rating TEXT,
+    runtime_ticks INTEGER NOT NULL DEFAULT 0,
+    playback_position_ticks INTEGER NOT NULL DEFAULT 0,
+    played INTEGER NOT NULL DEFAULT 0,
+    primary_image_tag TEXT,
+    backdrop_image_tag TEXT,
+    backdrop_item_id TEXT,
+    video_resolution TEXT,
+    video_range TEXT,
+    audio_channels TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (server_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_media_item_parent_nocase
+    ON media_item(server_id, parent_id, name COLLATE NOCASE);
+
+CREATE INDEX IF NOT EXISTS idx_media_item_parent_year
+    ON media_item(server_id, parent_id, production_year DESC, name COLLATE NOCASE);
+
+CREATE INDEX IF NOT EXISTS idx_media_item_parent_rating
+    ON media_item(server_id, parent_id, community_rating DESC, name COLLATE NOCASE);
+
+CREATE INDEX IF NOT EXISTS idx_media_item_name_nocase
+    ON media_item(server_id, name COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS home_section_item (
+    server_id TEXT NOT NULL,
+    section_key TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (server_id, section_key, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_home_section_order
+    ON home_section_item(server_id, section_key, position);
+
+CREATE TABLE IF NOT EXISTS color_cache (
+    item_id TEXT NOT NULL,
+    image_tag TEXT NOT NULL,
+    seed_argb INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (item_id, image_tag)
+);
+
+CREATE INDEX IF NOT EXISTS idx_color_cache_updated_at
+    ON color_cache(updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS app_preference (
+    pref_key TEXT NOT NULL PRIMARY KEY,
+    pref_value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+-- Server Session Queries
+selectActiveSession:
+SELECT * FROM server_session
+WHERE is_active = 1
+ORDER BY updated_at DESC
+LIMIT 1;
+
+selectAllSessions:
+SELECT * FROM server_session
+ORDER BY is_active DESC, updated_at DESC;
+
+deactivateAllSessions:
+UPDATE server_session SET is_active = 0;
+
+upsertSession:
+INSERT OR REPLACE INTO server_session (
+    server_id, server_name, server_url, user_id, username, access_token, device_id, is_active, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteSessionByServerId:
+DELETE FROM server_session WHERE server_id = ?;
+
+-- Library View Queries
+selectLibrariesByServer:
+SELECT * FROM library_view
+WHERE server_id = ?
+ORDER BY sort_order ASC, name ASC;
+
+upsertLibraryView:
+INSERT OR REPLACE INTO library_view (
+    id, server_id, name, collection_type, image_tag, sort_order, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+deleteLibrariesNotInIds:
+DELETE FROM library_view
+WHERE server_id = ? AND id NOT IN ?;
+
+deleteAllLibrariesForServer:
+DELETE FROM library_view WHERE server_id = ?;
+
+-- Media Item Queries
+selectMediaItemById:
+SELECT * FROM media_item
+WHERE server_id = ? AND id = ?;
+
+selectMediaItemsByParent:
+SELECT * FROM media_item
+WHERE server_id = ? AND parent_id = ?
+ORDER BY name COLLATE NOCASE ASC;
+
+selectMediaItemsByParentYearDesc:
+SELECT * FROM media_item
+WHERE server_id = ? AND parent_id = ?
+ORDER BY production_year DESC, name COLLATE NOCASE ASC;
+
+selectMediaItemsByParentRatingDesc:
+SELECT * FROM media_item
+WHERE server_id = ? AND parent_id = ?
+ORDER BY community_rating DESC, name COLLATE NOCASE ASC;
+
+searchMediaItemsAll:
+SELECT * FROM media_item
+WHERE server_id = ?
+  AND (name LIKE '%' || ? || '%' OR COALESCE(series_name, '') LIKE '%' || ? || '%')
+ORDER BY name COLLATE NOCASE ASC
+LIMIT ?;
+
+searchMediaItemsInParent:
+SELECT * FROM media_item
+WHERE server_id = ?
+  AND parent_id = ?
+  AND (name LIKE '%' || ? || '%' OR COALESCE(series_name, '') LIKE '%' || ? || '%')
+ORDER BY name COLLATE NOCASE ASC
+LIMIT ?;
+
+upsertMediaItem:
+INSERT INTO media_item (
+    id, server_id, parent_id, item_type, name, series_name, series_id,
+    season_number, episode_number, production_year, community_rating, official_rating,
+    runtime_ticks, playback_position_ticks, played, primary_image_tag,
+    backdrop_image_tag, backdrop_item_id, video_resolution, video_range, audio_channels,
+    updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(server_id, id) DO UPDATE SET
+    parent_id = COALESCE(excluded.parent_id, media_item.parent_id),
+    item_type = excluded.item_type,
+    name = excluded.name,
+    series_name = excluded.series_name,
+    series_id = excluded.series_id,
+    season_number = excluded.season_number,
+    episode_number = excluded.episode_number,
+    production_year = excluded.production_year,
+    community_rating = excluded.community_rating,
+    official_rating = excluded.official_rating,
+    runtime_ticks = excluded.runtime_ticks,
+    playback_position_ticks = excluded.playback_position_ticks,
+    played = excluded.played,
+    primary_image_tag = excluded.primary_image_tag,
+    backdrop_image_tag = excluded.backdrop_image_tag,
+    backdrop_item_id = excluded.backdrop_item_id,
+    video_resolution = COALESCE(excluded.video_resolution, media_item.video_resolution),
+    video_range = COALESCE(excluded.video_range, media_item.video_range),
+    audio_channels = COALESCE(excluded.audio_channels, media_item.audio_channels),
+    updated_at = excluded.updated_at
+WHERE
+    media_item.parent_id IS NOT COALESCE(excluded.parent_id, media_item.parent_id)
+    OR media_item.item_type IS NOT excluded.item_type
+    OR media_item.name IS NOT excluded.name
+    OR media_item.series_name IS NOT excluded.series_name
+    OR media_item.series_id IS NOT excluded.series_id
+    OR media_item.season_number IS NOT excluded.season_number
+    OR media_item.episode_number IS NOT excluded.episode_number
+    OR media_item.production_year IS NOT excluded.production_year
+    OR media_item.community_rating IS NOT excluded.community_rating
+    OR media_item.official_rating IS NOT excluded.official_rating
+    OR media_item.runtime_ticks IS NOT excluded.runtime_ticks
+    OR media_item.playback_position_ticks IS NOT excluded.playback_position_ticks
+    OR media_item.played IS NOT excluded.played
+    OR media_item.primary_image_tag IS NOT excluded.primary_image_tag
+    OR media_item.backdrop_image_tag IS NOT excluded.backdrop_image_tag
+    OR media_item.backdrop_item_id IS NOT excluded.backdrop_item_id
+    OR media_item.video_resolution IS NOT COALESCE(excluded.video_resolution, media_item.video_resolution)
+    OR media_item.video_range IS NOT COALESCE(excluded.video_range, media_item.video_range)
+    OR media_item.audio_channels IS NOT COALESCE(excluded.audio_channels, media_item.audio_channels);
+
+selectMediaItemIdsByParent:
+SELECT id FROM media_item
+WHERE server_id = ? AND parent_id = ?;
+
+deleteMediaItemsByParent:
+DELETE FROM media_item
+WHERE server_id = ? AND parent_id = ?;
+
+deleteMediaItemsByParentAndIds:
+DELETE FROM media_item
+WHERE server_id = ? AND parent_id = ? AND id IN ?;
+
+updateMediaItemPlayed:
+UPDATE media_item
+SET played = ?, playback_position_ticks = CASE WHEN ? = 1 THEN 0 ELSE playback_position_ticks END, updated_at = ?
+WHERE server_id = ? AND id = ?;
+
+updateMediaItemPlaybackProgress:
+UPDATE media_item
+SET playback_position_ticks = ?, played = ?, updated_at = ?
+WHERE server_id = ? AND id = ?;
+
+-- Home Section Queries
+selectHomeSectionItems:
+SELECT m.*
+FROM home_section_item h
+INNER JOIN media_item m
+    ON h.server_id = m.server_id AND h.item_id = m.id
+WHERE h.server_id = ? AND h.section_key = ?
+ORDER BY h.position ASC;
+
+selectHomeSectionKeys:
+SELECT item_id, position
+FROM home_section_item
+WHERE server_id = ? AND section_key = ?
+ORDER BY position ASC;
+
+upsertHomeSectionItem:
+INSERT OR REPLACE INTO home_section_item (
+    server_id, section_key, item_id, position, updated_at
+) VALUES (?, ?, ?, ?, ?);
+
+deleteHomeSectionItem:
+DELETE FROM home_section_item
+WHERE server_id = ? AND section_key = ? AND item_id = ?;
+
+clearHomeSection:
+DELETE FROM home_section_item
+WHERE server_id = ? AND section_key = ?;
+
+-- Color Cache Queries
+selectSeedColor:
+SELECT seed_argb FROM color_cache
+WHERE item_id = ? AND image_tag = ?;
+
+selectRecentSeedColors:
+SELECT item_id, image_tag, seed_argb FROM color_cache
+ORDER BY updated_at DESC
+LIMIT ?;
+
+upsertSeedColor:
+INSERT OR REPLACE INTO color_cache (
+    item_id, image_tag, seed_argb, updated_at
+) VALUES (?, ?, ?, ?);
+
+pruneOldSeedColors:
+DELETE FROM color_cache
+WHERE (item_id, image_tag) NOT IN (
+    SELECT item_id, image_tag FROM color_cache
+    ORDER BY updated_at DESC
+    LIMIT ?
+);
+
+-- App Preference Queries
+selectPreference:
+SELECT pref_value FROM app_preference
+WHERE pref_key = ?;
+
+selectAllPreferences:
+SELECT pref_key, pref_value FROM app_preference;
+
+upsertPreference:
+INSERT OR REPLACE INTO app_preference (
+    pref_key, pref_value, updated_at
+) VALUES (?, ?, ?);

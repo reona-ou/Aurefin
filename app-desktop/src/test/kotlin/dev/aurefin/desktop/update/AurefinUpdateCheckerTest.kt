@@ -1,6 +1,7 @@
 package dev.aurefin.desktop.update
 
 import com.sun.net.httpserver.HttpServer
+import dev.aurefin.feature.settings.UpdateReleaseAsset
 import kotlinx.coroutines.runBlocking
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -101,8 +102,8 @@ class AurefinUpdateCheckerTest {
         val checker = AurefinUpdateChecker()
         val msiCmd = checker.buildInstallerCommand(Path.of("C:\\temp\\Aurefin-0.2.0-win-x64.msi"), delayForSelfExit = true)
         assertNotNull(msiCmd)
-        assertEquals("cmd.exe", msiCmd.first())
-        assertTrue(msiCmd.last().contains("msiexec /i"))
+        assertEquals("powershell.exe", msiCmd.first())
+        assertTrue(msiCmd.last().contains("msiexec"))
         assertTrue(msiCmd.last().contains("/passive"))
 
         val directMsiCmd = checker.buildInstallerCommand(Path.of("C:\\temp\\Aurefin-0.2.0-win-x64.msi"), delayForSelfExit = false)
@@ -111,7 +112,7 @@ class AurefinUpdateCheckerTest {
 
         val exeCmd = checker.buildInstallerCommand(Path.of("C:\\temp\\Aurefin-0.2.0-win-x64.exe"), delayForSelfExit = true)
         assertNotNull(exeCmd)
-        assertEquals("cmd.exe", exeCmd.first())
+        assertEquals("powershell.exe", exeCmd.first())
 
         val zipCmd = checker.buildInstallerCommand(Path.of("C:\\temp\\Aurefin-0.2.0-win-x64-portable.zip"), delayForSelfExit = true)
         assertNull(zipCmd)

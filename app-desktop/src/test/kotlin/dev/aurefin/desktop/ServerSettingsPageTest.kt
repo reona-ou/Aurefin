@@ -26,9 +26,10 @@ import dev.aurefin.core.designsystem.AurefinTheme
 import dev.aurefin.core.jellyfin.AddressProbeResult
 import dev.aurefin.core.jellyfin.ServerAddressEntry
 import dev.aurefin.core.jellyfin.ServerAddressManager
-import dev.aurefin.desktop.update.AurefinSettingsScreen
+import dev.aurefin.feature.settings.AurefinSettingsScreen
+import dev.aurefin.feature.settings.SettingsRuntimeInfo
 import dev.aurefin.desktop.update.AurefinUpdateChecker
-import dev.aurefin.desktop.update.SettingsSection
+import dev.aurefin.feature.settings.SettingsSection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -89,8 +90,14 @@ class ServerSettingsPageTest {
                         updateChecker = checker,
                         updateResult = null,
                         isChecking = false,
-                        hardwareSummary = "Intel Iris Xe",
-                        mpvLibraryPath = null,
+                        runtimeInfo = SettingsRuntimeInfo(
+                            appVersion = "0.1.0",
+                            platformArch = "win-x64",
+                            runtimeLabel = "JDK 25.0.4 (amd64)",
+                            graphicsLabel = "Skiko DIRECT3D · VSync=true",
+                            hardwareDecodeSummary = "Intel Iris Xe",
+                            mediaEnginePath = null,
+                        ),
                         onCheckNow = {},
                         serverAddressManager = manager,
                         initialSection = SettingsSection.SERVER,
@@ -238,8 +245,14 @@ class ServerSettingsTouchAndMotionTest {
                             updateChecker = checker,
                             updateResult = null,
                             isChecking = false,
-                            hardwareSummary = "Intel Iris Xe",
-                            mpvLibraryPath = null,
+                            runtimeInfo = SettingsRuntimeInfo(
+                                appVersion = "0.1.0",
+                                platformArch = "win-x64",
+                                runtimeLabel = "JDK 25.0.4 (amd64)",
+                                graphicsLabel = "Skiko DIRECT3D · VSync=true",
+                                hardwareDecodeSummary = "Intel Iris Xe",
+                                mediaEnginePath = null,
+                            ),
                             onCheckNow = {},
                             serverAddressManager = manager,
                             initialSection = SettingsSection.SERVER,
@@ -387,8 +400,14 @@ class ServerSettingsTouchHoverFlashTest {
                             updateChecker = checker,
                             updateResult = null,
                             isChecking = false,
-                            hardwareSummary = "Intel Iris Xe",
-                            mpvLibraryPath = null,
+                            runtimeInfo = SettingsRuntimeInfo(
+                                appVersion = "0.1.0",
+                                platformArch = "win-x64",
+                                runtimeLabel = "JDK 25.0.4 (amd64)",
+                                graphicsLabel = "Skiko DIRECT3D · VSync=true",
+                                hardwareDecodeSummary = "Intel Iris Xe",
+                                mediaEnginePath = null,
+                            ),
                             onCheckNow = {},
                             serverAddressManager = manager,
                             initialSection = SettingsSection.SERVER,

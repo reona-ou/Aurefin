@@ -4,6 +4,7 @@ plugins {
 }
 
 dependencies {
+    api(project(":core:player-api"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.jna)

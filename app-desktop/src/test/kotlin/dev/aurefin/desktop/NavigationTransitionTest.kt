@@ -33,6 +33,10 @@ import dev.aurefin.core.designsystem.NavRailCollapsedWidth
 import dev.aurefin.core.designsystem.NavRailDestination
 import dev.aurefin.core.designsystem.NavRailExpandedWidth
 import dev.aurefin.core.designsystem.NavRailMotionMath
+import dev.aurefin.shared.AppRoute
+import dev.aurefin.shared.baseTabKey
+import dev.aurefin.shared.computeRenderedDetailStack
+import dev.aurefin.shared.resolveTabDirection
 import kotlinx.collections.immutable.persistentListOf
 import kotlin.math.roundToInt
 import kotlin.test.Test

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        Minimal platform theme for the Compose-only shell:
+        - NoActionBar: Compose draws all chrome.
+        - Transparent system bars: MainActivity calls enableEdgeToEdge() and toggles bar icon
+          appearance from AndroidAurefinPlatformHost.applyDarkTitleBar(darkTheme).
+        - Window background follows the dark AURORA surface to avoid a white splash flash.
+    -->
+    <style name="Theme.Aurefin" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF101318</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

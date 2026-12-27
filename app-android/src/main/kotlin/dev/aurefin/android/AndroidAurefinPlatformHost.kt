@@ -25,6 +25,7 @@ import dev.aurefin.feature.player.PlayerSessionController
 import dev.aurefin.shared.AurefinPlatformHost
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.io.File
 
 /**
  * Android implementation of [AurefinPlatformHost].
@@ -63,6 +64,9 @@ class AndroidAurefinPlatformHost(
     override val graphicsLabel: String = "${Build.MANUFACTURER} ${Build.MODEL} · ${currentAbi()}"
 
     override val updateFeedUrl: String = ""
+
+    override val offlineDownloadsDirPath: String =
+        (context.getExternalFilesDir("downloads") ?: File(context.filesDir, "downloads")).absolutePath
 
     override fun applyDarkTitleBar(darkTheme: Boolean) {
         // Android has no title bar; the host toggles system status/navigation bar icon contrast.

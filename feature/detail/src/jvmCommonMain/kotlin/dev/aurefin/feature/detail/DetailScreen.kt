@@ -144,6 +144,13 @@ fun DetailScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var adminBusy by remember { mutableStateOf(false) }
     var adminError by remember { mutableStateOf<String?>(null) }
+    var downloadNotice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(downloadNotice) {
+        if (downloadNotice != null) {
+            kotlinx.coroutines.delay(2500L)
+            downloadNotice = null
+        }
+    }
 
     run {
         val listState = rememberLazyListState()
@@ -307,14 +314,32 @@ fun DetailScreen(
                                     size = 36.dp,
                                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                if (onDownloadItem != null) {
+                                val downloadTarget = if (state.isSeries) {
+                                    state.episodes.firstOrNull { !it.played } ?: state.episodes.firstOrNull()
+                                } else {
+                                    null
+                                }
+                                val canDownloadCurrent = onDownloadItem != null && !state.isContainer && (!state.isSeries || downloadTarget != null)
+                                if (canDownloadCurrent) {
                                     AurefinExpressiveIconButton(
                                         icon = Icons.Rounded.DownloadForOffline,
                                         contentDescription = "离线下载",
                                         onClick = {
-                                            val title = state.detail?.name ?: state.seedItem.name
-                                            val sub = state.detail?.seriesName ?: state.seedItem.seriesName
-                                            onDownloadItem(state.detail?.id ?: state.seedItem.id, title, sub)
+                                            if (downloadTarget != null) {
+                                                val epCode = formatEpisodeCode(downloadTarget.seasonNumber, downloadTarget.episodeNumber)
+                                                val seriesTitle = state.detail?.name ?: state.seedItem.name
+                                                onDownloadItem(
+                                                    downloadTarget.id,
+                                                    "$seriesTitle · $epCode",
+                                                    downloadTarget.name,
+                                                )
+                                                downloadNotice = "已加入下载队列：$epCode"
+                                            } else {
+                                                val title = state.detail?.name ?: state.seedItem.name
+                                                val sub = state.detail?.seriesName ?: state.seedItem.seriesName
+                                                onDownloadItem(state.detail?.id ?: state.seedItem.id, title, sub)
+                                                downloadNotice = "已加入下载队列：$title"
+                                            }
                                         },
                                         size = 36.dp,
                                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -374,6 +399,20 @@ fun DetailScreen(
                                             }
                                         }
                                     }
+                                }
+                            }
+                            val notice = downloadNotice
+                            if (notice != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                ) {
+                                    Text(
+                                        text = notice,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    )
                                 }
                             }
 

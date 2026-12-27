@@ -385,11 +385,16 @@ class Media3PlayerController(
                             when (group.type) {
                                 C.TRACK_TYPE_AUDIO -> {
                                     if (selected) activeAudio = id
+                                    val audioTitle = fmt.label?.takeIf { it.isNotBlank() } ?: buildList {
+                                        fmt.language?.takeIf { it.isNotBlank() && it != "und" }?.let { add(it.uppercase()) }
+                                        fmt.sampleMimeType?.substringAfter('/')?.takeIf { it.isNotBlank() }?.let { add(it.uppercase()) }
+                                        if (fmt.channelCount > 0) add("${fmt.channelCount}ch")
+                                    }.joinToString(" · ").ifBlank { "音轨 ${audio.size + 1}" }
                                     audio.add(
                                         PlayerTrack(
                                             id = id,
                                             type = PlayerTrackType.AUDIO,
-                                            title = fmt.label ?: fmt.language?.uppercase() ?: "音轨 $id",
+                                            title = audioTitle,
                                             language = fmt.language,
                                             codec = fmt.sampleMimeType,
                                             channels = fmt.channelCount.takeIf { it > 0 },

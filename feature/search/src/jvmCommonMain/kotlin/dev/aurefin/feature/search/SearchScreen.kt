@@ -50,6 +50,7 @@ import dev.aurefin.core.database.CachedMediaItem
 import dev.aurefin.core.designsystem.AurefinAnimatedSurface
 import dev.aurefin.core.designsystem.AurefinHorizontalShelf
 import dev.aurefin.core.designsystem.AurefinMorphingLoadingIndicator
+import dev.aurefin.core.designsystem.LocalInputMode
 import dev.aurefin.core.designsystem.AurefinPosterCard
 import dev.aurefin.core.designsystem.Text
 import dev.aurefin.core.designsystem.aurefinStrings
@@ -150,10 +151,18 @@ fun SearchScreen(
                 .fillMaxWidth()
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .requestTouchKeyboardOnFocus()
+            val isTouch = LocalInputMode.current.isTouchLike
+            val searchHint = if (isTouch) {
+                strings.searchPlaceholder
+                    .replace("（Ctrl+K）", "")
+                    .replace(" (Ctrl+K)", "")
+            } else {
+                strings.searchPlaceholder
+            }
             OutlinedTextField(
                 value = state.query,
                 onValueChange = controller::onQueryChange,
-                placeholder = { Text(strings.searchPlaceholder) },
+                placeholder = { Text(searchHint) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (state.query.isNotEmpty()) {

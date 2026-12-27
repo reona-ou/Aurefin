@@ -635,7 +635,10 @@ private fun AuthenticatedShell(
     var searchVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
     var downloadsVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
     val downloadManager = remember(session.serverId, session.userId) {
-        val baseDir = java.io.File(System.getProperty("user.home"), ".aurefin/downloads")
+        val baseDir = platformHost.offlineDownloadsDirPath
+            ?.takeIf { it.isNotBlank() }
+            ?.let { java.io.File(it) }
+            ?: java.io.File(System.getProperty("user.home"), ".aurefin/downloads")
         OfflineDownloadManager(
             localStore = container.localStore,
             downloadDir = baseDir,
@@ -955,13 +958,11 @@ private fun AuthenticatedShell(
 
     val openFavoritesAction by rememberUpdatedState { switchBaseTab(AppRoute.Favorites) }
     val openFavoritesCallback = remember { { openFavoritesAction() } }
-    val openDownloadsCallback = remember {
-        {
-            downloadsVisited = true
-            baseTab = AppRoute.Downloads
-            lastContentBaseTab = AppRoute.Downloads
-        }
+    val openDownloadsAction by rememberUpdatedState {
+        downloadsVisited = true
+        switchBaseTab(AppRoute.Downloads)
     }
+    val openDownloadsCallback = remember { { openDownloadsAction() } }
 
     val openSettingsAction by rememberUpdatedState { switchBaseTab(AppRoute.Settings) }
     val openSettingsCallback = remember { { openSettingsAction() } }

@@ -129,8 +129,8 @@ fun PlayerTrackDrawer(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         shadowElevation = 12.dp,
         modifier = modifier
+            .widthIn(max = 420.dp)
             .fillMaxWidth(0.92f)
-            .widthIn(max = 380.dp)
             .fillMaxHeight()
             .pointerInput(onClose) {
                 var swipeRightPx = 0f

@@ -1176,7 +1176,12 @@ private fun buildLiveHeaderSummary(
     plan: JellyfinPlaybackPlan?,
 ): String {
     val parts = buildList {
-        subtitle?.takeIf { it.isNotBlank() }?.let { add(it) }
+        subtitle
+            ?.lineSequence()
+            ?.firstOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { line -> add(if (line.length > 48) line.take(48) + "…" else line) }
         if (mpvState.videoWidth > 0 && mpvState.videoHeight > 0) {
             add("${mpvState.videoWidth}×${mpvState.videoHeight}")
         } else {

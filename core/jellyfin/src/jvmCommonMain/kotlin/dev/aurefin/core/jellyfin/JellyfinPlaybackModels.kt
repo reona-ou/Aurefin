@@ -45,7 +45,7 @@ enum class PlaybackQualityPreset(
     ),
     DIRECT_PLAY_FORCE(
         displayLabel = "强制原画直出",
-        description = "所有格式均由本地 libmpv 直接播放，不支持硬解时回落 CPU 软解",
+        description = "所有格式均优先直接播放原画，不支持硬解时自动回落软解",
         badge = "原画",
         maxBitrateBps = 140_000_000,
         maxHeight = null,

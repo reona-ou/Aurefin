@@ -1,0 +1,42 @@
+-- Schema v3: add offline_downloads and pending_playback_sync tables for Stage 3 Batch 4 (§5.4).
+-- Leaves server_session and all existing tables untouched.
+CREATE TABLE IF NOT EXISTS offline_downloads (
+    server_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    series_id TEXT,
+    season_id TEXT,
+    title TEXT NOT NULL,
+    subtitle TEXT,
+    status TEXT NOT NULL,
+    progress REAL NOT NULL DEFAULT 0.0,
+    file_size_bytes INTEGER NOT NULL DEFAULT 0,
+    downloaded_bytes INTEGER NOT NULL DEFAULT 0,
+    local_media_path TEXT,
+    local_subtitle_paths_json TEXT NOT NULL DEFAULT '[]',
+    media_source_json TEXT,
+    chapters_json TEXT,
+    segments_json TEXT,
+    error_message TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (server_id, user_id, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_offline_downloads_user_updated
+    ON offline_downloads(server_id, user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS pending_playback_sync (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    server_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    action_type TEXT NOT NULL,
+    position_ticks INTEGER NOT NULL DEFAULT 0,
+    played INTEGER,
+    is_favorite INTEGER,
+    recorded_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_sync_user_time
+    ON pending_playback_sync(server_id, user_id, recorded_at ASC, id ASC);

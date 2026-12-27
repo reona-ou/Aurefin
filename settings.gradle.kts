@@ -35,4 +35,5 @@ include(
     ":feature:favorites",
     ":feature:search",
     ":feature:person",
+    ":feature:downloads",
 )

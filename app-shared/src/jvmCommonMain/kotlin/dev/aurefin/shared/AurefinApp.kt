@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LightMode
@@ -112,6 +113,12 @@ import dev.aurefin.feature.detail.DetailScreen
 import dev.aurefin.feature.detail.PlaybackLaunchRequest
 import dev.aurefin.feature.detail.SHUFFLE_QUEUE_LIMIT
 import dev.aurefin.feature.detail.buildShuffleLaunchRequest
+import dev.aurefin.feature.downloads.DownloadsScreen
+import dev.aurefin.feature.downloads.OfflineDownloadManager
+import dev.aurefin.feature.downloads.OfflineDownloadRequest
+import dev.aurefin.feature.downloads.OfflineSyncReplayer
+import dev.aurefin.feature.downloads.ResumableDownloadEngine
+import dev.aurefin.feature.downloads.buildJellyfinDownloadUrl
 import dev.aurefin.feature.favorites.FavoritesController
 import dev.aurefin.feature.favorites.FavoritesScreen
 import dev.aurefin.feature.home.HomeController
@@ -158,6 +165,7 @@ sealed interface AppRoute {
     data object Home : AppRoute
     data object Search : AppRoute
     data object Favorites : AppRoute
+    data object Downloads : AppRoute
     data class Library(val library: CachedLibraryView) : AppRoute
     data object Settings : AppRoute
     data class Detail(
@@ -180,6 +188,7 @@ fun baseTabKey(route: AppRoute): String = when (route) {
     AppRoute.Home -> "home"
     AppRoute.Search -> "search"
     AppRoute.Favorites -> "favorites"
+    AppRoute.Downloads -> "downloads"
     is AppRoute.Library -> "lib:${route.library.id}"
     AppRoute.Settings -> "settings"
     else -> "home"
@@ -619,6 +628,51 @@ private fun AuthenticatedShell(
     var settingsVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
     var favoritesVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
     var searchVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
+    var downloadsVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
+    val downloadManager = remember(session.serverId, session.userId) {
+        val baseDir = java.io.File(System.getProperty("user.home"), ".aurefin/downloads")
+        OfflineDownloadManager(
+            localStore = container.localStore,
+            downloadDir = baseDir,
+            engine = ResumableDownloadEngine(),
+            scope = bgScope,
+        )
+    }
+    val offlineSyncReplayer = remember(session.serverId, session.userId) {
+        OfflineSyncReplayer(
+            localStore = container.localStore,
+            onReportProgress = { itemId, posTicks ->
+                container.jellyfinClient.reportPlaybackProgress(
+                    itemId = itemId,
+                    mediaSourceId = itemId,
+                    playSessionId = "offline-sync",
+                    playMethod = dev.aurefin.core.jellyfin.JellyfinPlayMethod.DIRECT_PLAY,
+                    positionTicks = posTicks,
+                    audioStreamIndex = null,
+                    subtitleStreamIndex = null,
+                    isPaused = true,
+                    isMuted = false,
+                    volumeLevel = 100,
+                )
+            },
+            onSetPlayed = { itemId, played ->
+                container.jellyfinClient.setItemPlayed(itemId, played).map { }
+            },
+            onSetFavorite = { itemId, isFav ->
+                container.jellyfinClient.setItemFavorite(itemId, isFav).map { }
+            },
+        )
+    }
+    val offlineDownloads by remember(session.serverId, session.userId) {
+        downloadManager.observeDownloads(session.serverId, session.userId)
+    }.collectAsState(initial = kotlinx.collections.immutable.persistentListOf())
+    val pendingSyncCount by remember(session.serverId, session.userId) {
+        container.localStore.observePendingSyncCount(session.serverId, session.userId)
+    }.collectAsState(initial = 0L)
+    var offlineStorageBytes by remember(session.serverId, session.userId) { mutableStateOf(0L) }
+    LaunchedEffect(offlineDownloads) {
+        offlineStorageBytes = container.localStore.totalOfflineStorageBytes(session.serverId, session.userId)
+    }
     var isAdministrator by remember(session.serverId, session.userId) { mutableStateOf(false) }
     LaunchedEffect(session.serverId, session.userId) {
         isAdministrator = container.jellyfinClient.fetchCurrentUserIsAdministrator().getOrDefault(false)
@@ -712,6 +766,7 @@ private fun AuthenticatedShell(
             AppRoute.Home -> "Home"
             AppRoute.Search -> "Search"
             AppRoute.Favorites -> "Favorites"
+            AppRoute.Downloads -> "Downloads"
             is AppRoute.Library -> "Library(${activeRoute.library.name})"
             AppRoute.Settings -> "Settings"
             is AppRoute.Detail -> "Detail(${activeRoute.item.name})"
@@ -895,6 +950,13 @@ private fun AuthenticatedShell(
 
     val openFavoritesAction by rememberUpdatedState { switchBaseTab(AppRoute.Favorites) }
     val openFavoritesCallback = remember { { openFavoritesAction() } }
+    val openDownloadsCallback = remember {
+        {
+            downloadsVisited = true
+            baseTab = AppRoute.Downloads
+            lastContentBaseTab = AppRoute.Downloads
+        }
+    }
 
     val openSettingsAction by rememberUpdatedState { switchBaseTab(AppRoute.Settings) }
     val openSettingsCallback = remember { { openSettingsAction() } }
@@ -1251,6 +1313,46 @@ private fun AuthenticatedShell(
                             )
                         }
 
+                        if (downloadsVisited || baseTab is AppRoute.Downloads) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .parked { isBaseTabHidden("downloads") }
+                                    .applyTabCrossfade("downloads"),
+                            ) {
+                                DownloadsScreen(
+                                    downloads = offlineDownloads,
+                                    pendingSyncCount = pendingSyncCount,
+                                    storageUsedBytes = offlineStorageBytes,
+                                    onPlayOffline = { record ->
+                                        val localPath = record.localMediaPath
+                                        if (!localPath.isNullOrBlank()) {
+                                            openPlayCallback(
+                                                PlaybackLaunchRequest(
+                                                    itemId = record.itemId,
+                                                    title = record.title,
+                                                    subtitle = record.subtitle,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    onPauseDownload = { record ->
+                                        scope.launch {
+                                            downloadManager.pause(record.serverId, record.userId, record.itemId)
+                                        }
+                                    },
+                                    onRemoveDownload = { record ->
+                                        scope.launch {
+                                            downloadManager.remove(record.serverId, record.userId, record.itemId)
+                                        }
+                                    },
+                                    onSyncNow = {
+                                        offlineSyncReplayer.replayPending(session.serverId, session.userId)
+                                    },
+                                )
+                            }
+                        }
+
                         if (favoritesVisited || baseTab is AppRoute.Favorites) {
                             val favoritesController = remember(session.serverId, session.userId) {
                                 FavoritesController(
@@ -1516,6 +1618,25 @@ private fun AuthenticatedShell(
                                             onOpenPerson = openPersonCallback,
                                             onPrefetchItem = prefetchItemCallback,
                                             isAdministrator = isAdministrator,
+                                            onDownloadItem = { id, title, subtitle ->
+                                                scope.launch {
+                                                    val url = buildJellyfinDownloadUrl(
+                                                        serverUrl = session.serverUrl,
+                                                        itemId = id,
+                                                        accessToken = session.accessToken,
+                                                    )
+                                                    downloadManager.enqueue(
+                                                        OfflineDownloadRequest(
+                                                            serverId = session.serverId,
+                                                            userId = session.userId,
+                                                            itemId = id,
+                                                            title = title,
+                                                            subtitle = subtitle,
+                                                            downloadUrl = url,
+                                                        ),
+                                                    )
+                                                }
+                                            },
                                             onRefreshMetadata = { id, mode ->
                                                 container.jellyfinClient.refreshItemMetadata(id, mode)
                                             },
@@ -1630,6 +1751,7 @@ private fun AuthenticatedShell(
                         onSelectHome = openHomeCallback,
                         onSelectSearch = openSearchCallback,
                         onSelectFavorites = openFavoritesCallback,
+                        onSelectDownloads = openDownloadsCallback,
                         onSelectLibrary = openLibraryCallback,
                         onOpenSettings = openSettingsCallback,
                         onOpenAccountSwitcher = onOpenAccountSwitcher,
@@ -1724,6 +1846,7 @@ private fun ShellNavigationRail(
     onSelectHome: () -> Unit,
     onSelectSearch: () -> Unit,
     onSelectFavorites: () -> Unit,
+    onSelectDownloads: () -> Unit = {},
     onSelectLibrary: (CachedLibraryView) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAccountSwitcher: () -> Unit = {},
@@ -1737,6 +1860,7 @@ private fun ShellNavigationRail(
             add(NavRailDestination(id = "home", label = strings.navHome, icon = Icons.Rounded.Home))
             add(NavRailDestination(id = "search", label = strings.navSearch, icon = Icons.Rounded.Search))
             add(NavRailDestination(id = "favorites", label = strings.navFavorites, icon = Icons.Rounded.Favorite))
+            add(NavRailDestination(id = "downloads", label = "离线下载", icon = Icons.Rounded.DownloadForOffline))
             libraries.forEach { lib ->
                 val icon = when (lib.collectionType.lowercase()) {
                     "movies" -> Icons.Rounded.Movie
@@ -1762,6 +1886,8 @@ private fun ShellNavigationRail(
                 onSelectSearch()
             } else if (destId == "favorites") {
                 onSelectFavorites()
+            } else if (destId == "downloads") {
+                onSelectDownloads()
             } else if (destId.startsWith("lib:")) {
                 val libId = destId.removePrefix("lib:")
                 libraries.firstOrNull { it.id == libId }?.let(onSelectLibrary)

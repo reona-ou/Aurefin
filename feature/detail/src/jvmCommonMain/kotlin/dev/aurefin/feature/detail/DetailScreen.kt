@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
@@ -127,6 +128,7 @@ fun DetailScreen(
     onOpenPerson: (JellyfinPersonSummary) -> Unit = {},
     onPrefetchItem: ((CachedMediaItem) -> Unit)? = null,
     isAdministrator: Boolean = false,
+    onDownloadItem: ((itemId: String, title: String, subtitle: String?) -> Unit)? = null,
     onRefreshMetadata: (suspend (itemId: String, mode: JellyfinMetadataRefreshMode) -> Result<Unit>)? = null,
     onUpdateMetadata: (suspend (itemId: String, patch: JellyfinMetadataPatch) -> Result<Unit>)? = null,
     onDeleteItem: (suspend (itemId: String) -> Result<Unit>)? = null,
@@ -305,6 +307,19 @@ fun DetailScreen(
                                     size = 36.dp,
                                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if (onDownloadItem != null) {
+                                    AurefinExpressiveIconButton(
+                                        icon = Icons.Rounded.DownloadForOffline,
+                                        contentDescription = "离线下载",
+                                        onClick = {
+                                            val title = state.detail?.name ?: state.seedItem.name
+                                            val sub = state.detail?.seriesName ?: state.seedItem.seriesName
+                                            onDownloadItem(state.detail?.id ?: state.seedItem.id, title, sub)
+                                        },
+                                        size = 36.dp,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 if (isAdministrator) {
                                     Box {
                                         AurefinExpressiveIconButton(

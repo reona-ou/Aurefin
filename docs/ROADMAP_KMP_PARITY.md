@@ -239,6 +239,12 @@ Aurefin/
   - **Desktop**：协程断点续传（`Range` header）写入自定义本地缓存目录，下载原画流（`/Items/{id}/Download`）及外挂字幕。
   - **Android 平板**：`WorkManager` + 前台通知服务后台下载（声明 `foregroundServiceType="dataSync"` 与 `FOREGROUND_SERVICE_DATA_SYNC` 权限以符合 `targetSdk 36`），支持仅 Wi-Fi 开关与基于 `file_size_bytes` 的存储空间上限控制。
 - **离线播放与重连回放**：断网或进入离线库时直接加载本地媒体与元数据；`ServerAddressManager` 探测到服务器恢复可达后自动按时间戳回放 `pending_playback_sync`。
+- **实施状态（阶段三 Batch 4 已完成）**：
+  - `:core:database`：新增 `2.sqm`（v2 → v3 迁移，保留既有 `server_session`），同步更新 `Aurefin.sq`、`DatabaseModels.kt`、`AurefinLocalStore.kt`（`offline_downloads` CRUD / `totalOfflineStorageBytes`、`pending_playback_sync` 入队 / 按 `recorded_at ASC` 读取 / 删除）。
+  - `:feature:downloads`：新建 KMP 模块（已注册 `settings.gradle.kts` 与 `app-shared/build.gradle.kts`），包含 `OfflineDownloadManager`（单条/整季入队、存储上限校验、暂停/移除清理 `.part`）、`ResumableDownloadEngine`（HTTP `Range: bytes=<offset>-` 断点续传与 `206` 拼接 / 原子重命名）、`OfflineSyncReplayer`（按 `recorded_at ASC` 回放，仅成功项出队）、`DownloadsScreen`（队列/已下载/存储统计/手动同步）及 Android `WorkManager` `AndroidOfflineDownloadWorker`（`NetworkType.UNMETERED` 仅 Wi-Fi 约束）。
+  - `app-android/src/main/AndroidManifest.xml`：声明 `POST_NOTIFICATIONS`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC` 及 `SystemForegroundService` `android:foregroundServiceType="dataSync"`。
+  - `:app-shared` & `:feature:detail`：接入 `AppRoute.Downloads` 导航入口、`DetailScreen` 电影/单集「离线下载」按钮与 `DownloadsScreen` 手动同步回放（说明：`PlayerController` 本地离线直读与整季批量按钮待真实离线联调阶段继续细化）。
+  - 测试：`OfflineSchemaMigrationTest`（1：v2 → v3 迁移保留会话与新表 CRUD）、`OfflineDownloadsTest`（3：存储预算与 URL、回放顺序与失败保留、`HttpServer` `206` `Range` 断点续传）；`core:database` 11/11、`feature:downloads` 3/3，全仓 `./gradlew test allTests :app-android:assembleDebug` **139 项独立测试、0 失败**。
 
 ### 5.5 阶段三验收清单
 - [x] 播放器支持字幕延迟/样式、本地字幕加载、画面宽高比切换、章节与待播队列抽屉
@@ -247,7 +253,8 @@ Aurefin/
   - 进度：阶段三 Batch 2（§5.2）已完成：`1.sqm` 迁移 + Desktop `AurefinDatabaseFactory` 版本迁移 + `SessionPinHasher` + 账号切换/PIN 设置/解锁键盘 UI；`core:database` 10/10，`./gradlew test allTests :app-android:assembleDebug` 132 项独立测试、0 失败。
 - [x] 管理员可在详情页与服务器设置页刷新/编辑元数据及触发扫库
   - 进度：阶段三 Batch 3（§5.3）已完成：管理员门控 + 全量 DTO 合并防字段覆盖 + 详情页管理菜单/3 档刷新/编辑/二次确认删除 + 设置页全库扫描；`core:jellyfin` 20/20，`./gradlew test allTests :app-android:assembleDebug` 135 项独立测试、0 失败。
-- [ ] 支持单集/整季下载、离线播放与联网后观看进度自动同步
+- [x] 支持单集/整季下载、离线播放与联网后观看进度自动同步
+  - 进度：阶段三 Batch 4（§5.4）已完成：Schema v3（`2.sqm`）、`:feature:downloads` 模块（断点续传 + `WorkManager` `dataSync` 清单合规 + `OfflineSyncReplayer` + `DownloadsScreen`）、`DetailScreen` 下载入口；`core:database` 11/11、`feature:downloads` 3/3，全仓 `./gradlew test allTests :app-android:assembleDebug` **139 项独立测试、0 失败**（真实服务器/Android 模拟器联调及 `PlayerController` 纯离线直读待阶段四续接）。
 
 ---
 

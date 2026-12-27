@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEvent
@@ -36,6 +39,10 @@ import kotlinx.coroutines.flow.StateFlow
 class AndroidAurefinPlatformHost(
     context: Context,
     private val applySystemBarsTheme: (darkTheme: Boolean) -> Unit = {},
+    private val setImmersiveSystemBars: (immersive: Boolean) -> Unit = {},
+    private val setScreenBrightness: (Float) -> Unit = {},
+    private val adjustSystemVolume: (deltaSteps: Int) -> Unit = {},
+    private val updatePipState: (videoWidth: Int, videoHeight: Int, isPlaying: Boolean) -> Unit = { _, _, _ -> },
 ) : AurefinPlatformHost {
     private val isTelevision: Boolean = isTelevisionUiMode(context)
 
@@ -71,8 +78,16 @@ class AndroidAurefinPlatformHost(
         onUpdateExternalOsdHost: ((PlayerOsdHostState?) -> Unit)?,
     ) {
         val media3 = controller.mpvController as? Media3PlayerController
+        val engineState by controller.mpvState.collectAsState()
+
+        LaunchedEffect(engineState.videoWidth, engineState.videoHeight, engineState.isPlaying) {
+            updatePipState(engineState.videoWidth, engineState.videoHeight, engineState.isPlaying)
+        }
+
         DisposableEffect(controller) {
+            setImmersiveSystemBars(true)
             onDispose {
+                setImmersiveSystemBars(false)
                 controller.stop()
                 media3?.detachSurface()
             }

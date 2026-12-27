@@ -10,6 +10,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.database.CachedSession
+import dev.aurefin.core.database.OfflineDownloadRecord
+import dev.aurefin.core.database.OfflineDownloadStatus
 import dev.aurefin.core.database.PlayerPreferences
 import dev.aurefin.core.image.TrickplayTileCache
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
@@ -604,6 +606,43 @@ class PlayerSessionController(
         generation: Long = loadGeneration.get(),
     ) {
         val effectiveStartTicks = overrideStartTicks ?: launch.startPositionTicks
+        val offlineRecord = runCatching {
+            localStore.getOfflineDownload(session.serverId, session.userId, launch.itemId)
+        }.getOrNull()
+        val offlinePath = resolveOfflineMediaPath(offlineRecord)
+        if (offlinePath != null) {
+            val offlinePlan = JellyfinPlaybackPlan(
+                itemId = launch.itemId,
+                playSessionId = "offline-${launch.itemId}",
+                mediaSourceId = launch.itemId,
+                streamUrl = offlinePath,
+                authHeader = null,
+                playMethod = JellyfinPlayMethod.DIRECT_PLAY,
+                container = null,
+                videoResolution = null,
+                videoRange = null,
+                videoCodec = null,
+                runtimeTicks = 0L,
+                qualityPreset = preset,
+            )
+            _uiState.update {
+                it.copy(
+                    isLoadingPlan = false,
+                    plan = offlinePlan,
+                    errorMessage = null,
+                )
+            }
+            val startSeconds = (effectiveStartTicks / 10_000_000.0).coerceAtLeast(0.0)
+            mpvController.loadMedia(
+                MediaLoadOptions(
+                    url = offlinePath,
+                    startSeconds = startSeconds,
+                ),
+            )
+            showToast("正在播放本地离线文件")
+            scheduleOsdAutoHide()
+            return
+        }
         val result = jellyfinClient.resolvePlaybackPlan(
             itemId = launch.itemId,
             mediaSourceId = launch.mediaSourceId,
@@ -1528,4 +1567,14 @@ fun resolvePlayerBackAction(
     isOsdVisible -> PlayerBackAction.HIDE_OSD
     isFullscreen -> PlayerBackAction.EXIT_FULLSCREEN
     else -> PlayerBackAction.EXIT_PLAYER
+}
+
+/**
+ * Returns the local media file path when [record] is a completed offline download whose file
+ * still exists on disk; otherwise returns `null` so playback falls back to network streaming.
+ */
+fun resolveOfflineMediaPath(record: OfflineDownloadRecord?): String? {
+    if (record == null || record.status != OfflineDownloadStatus.COMPLETED) return null
+    val path = record.localMediaPath?.takeIf { it.isNotBlank() } ?: return null
+    return path.takeIf { java.io.File(it).exists() }
 }

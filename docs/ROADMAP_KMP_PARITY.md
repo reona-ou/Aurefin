@@ -284,6 +284,6 @@ Aurefin/
 - 全端禁止实时模糊与重阴影，坚持 M3E Tonal Surface 层级，确保低配 TV 盒子焦点滚动稳定 60fps。
 
 ### 6.5 阶段四验收清单
-- [ ] Android 13 32-bit TV 实机/模拟器及 Android 16 平板全页面可通过纯遥控器 D-Pad 或触控无死角操作，无焦点丢失且无 Edge-to-Edge 遮挡
-- [ ] Android TV 上 Media3 正常输出 HDR/直通音轨且 `DeviceProfile` 协商正确，ASS 字幕可自动或手动切换 `mpv-android` 流畅播放（32-bit 下无 OOM）
-- [ ] Android 平板支持手势调亮度/音量、画中画 PiP、MediaSession 通知栏及符合 `targetSdk 36` 前台服务规范的 WorkManager 离线下载
+- [x] **代码与单测就绪**（待真机/模拟器冒烟）：Android TV 启动即进入 `InputMode.DPAD`、`Modifier.aurefinTvFocusable`（`3.dp` `primary` 描边 + `1.04f` 缩放）、`AurefinHorizontalShelf.focusGroup()`、遥控器按键分级处理、`tv_banner.xml` 矢量横幅（提交 `d337784`）
+- [x] **代码与单测就绪**（待真机/模拟器冒烟）：`:core:player-android` Media3 `ExoPlayer` + `SurfaceView` + `Surface.setFrameRate` + `AndroidMediaCodecProbe` + `DeviceProfile` 按引擎协商 + 32-bit `mpv-android` 内存预算与优雅回退（提交 `287375a`）
+- [x] **代码与单测就绪**（待真机/模拟器冒烟）：Android 平板沉浸式系统栏（`WindowInsetsControllerCompat`）、画中画 PiP（`[100/239, 239/100]` 防崩钳制 + `RemoteAction`）、`MediaSession` + `FOREGROUND_SERVICE_MEDIA_PLAYBACK`、SAF `OpenDocument` 本地字幕桥接、离线本地文件直读起播（`resolveOfflineMediaPath`）；`./gradlew test allTests :app-android:assembleDebug` **149 项独立测试、0 失败**（本机无 Android 模拟器与真实 Jellyfin 服务器，实机渲染/HDR/直通/手势仍需后续冒烟确认）

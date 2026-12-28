@@ -17,9 +17,24 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
+$HostArch = if ($env:PROCESSOR_ARCHITECTURE -match "ARM64") { "arm64" } else { "x64" }
 if ([string]::IsNullOrWhiteSpace($TargetArch)) {
-    $procArch = $env:PROCESSOR_ARCHITECTURE
-    $TargetArch = if ($procArch -match "ARM64") { "arm64" } else { "x64" }
+    $TargetArch = $HostArch
+}
+
+function Get-PeMachineHex {
+    param([string]$FilePath)
+    $fs = [System.IO.File]::OpenRead($FilePath)
+    try {
+        $br = New-Object System.IO.BinaryReader($fs)
+        $fs.Seek(0x3C, [System.IO.SeekOrigin]::Begin) | Out-Null
+        $peOffset = $br.ReadInt32()
+        $fs.Seek($peOffset + 4, [System.IO.SeekOrigin]::Begin) | Out-Null
+        $machine = $br.ReadUInt16()
+        return ("0x{0:X4}" -f $machine)
+    } finally {
+        $fs.Dispose()
+    }
 }
 
 function Resolve-InnoSetupCompiler {
@@ -67,6 +82,14 @@ if (-not (Test-Path $NativeDll)) {
 
 $IsccExe = $null
 if ($IncludeExe) {
+    if ($TargetArch -ne $HostArch) {
+        throw @"
+Cannot build a native Windows $TargetArch EXE installer on a $HostArch host.
+Compose Desktop's createReleaseDistributable (jpackage) always bundles the host JDK runtime ($HostArch).
+To build Aurefin-$Version-win-$TargetArch.exe, run this script on a Windows $TargetArch machine (with an $TargetArch JDK 25).
+You can still build the arch-independent portable ZIP here by omitting -IncludeExe.
+"@
+    }
     $IsccExe = Resolve-InnoSetupCompiler -ExplicitPath $InnoSetupPath
     Write-Host "[Aurefin Release] Using Inno Setup compiler: $IsccExe" -ForegroundColor Green
 }
@@ -94,6 +117,12 @@ try {
 
     $Tasks = @(":app-desktop:packagePortableZip")
     if ($IncludeExe) {
+        # Clear staged app-resources and previous app-image so switching -PaurefinTargetArch never
+        # hits a stale UP-TO-DATE cache or carries over another architecture's DLL.
+        $JpackageResDir = Join-Path $RepoRoot "app-desktop\build\jpackage-resources"
+        $AppImageDir = Join-Path $RepoRoot "app-desktop\build\compose\binaries\main-release\app\Aurefin"
+        if (Test-Path $JpackageResDir) { Remove-Item -Path $JpackageResDir -Recurse -Force }
+        if (Test-Path $AppImageDir) { Remove-Item -Path $AppImageDir -Recurse -Force }
         $Tasks += ":app-desktop:createReleaseDistributable"
     }
 
@@ -118,8 +147,41 @@ try {
 
     if ($IncludeExe) {
         $AppImageDir = Join-Path $RepoRoot "app-desktop\build\compose\binaries\main-release\app\Aurefin"
-        if (-not (Test-Path (Join-Path $AppImageDir "Aurefin.exe"))) {
+        $AppExePath = Join-Path $AppImageDir "Aurefin.exe"
+        if (-not (Test-Path $AppExePath)) {
             throw "Release app-image not found at $AppImageDir"
+        }
+
+        # Verify PE architecture of launcher and bundled JVM runtime match TargetArch
+        $ExpectedMachine = if ($TargetArch -eq "arm64") { "0xAA64" } else { "0x8664" }
+        $AppMachine = Get-PeMachineHex -FilePath $AppExePath
+        if ($AppMachine -ne $ExpectedMachine) {
+            throw "Architecture mismatch in Aurefin.exe: expected $ExpectedMachine ($TargetArch), got $AppMachine"
+        }
+        $JvmDllPath = Join-Path $AppImageDir "runtime\bin\server\jvm.dll"
+        if (Test-Path $JvmDllPath) {
+            $JvmMachine = Get-PeMachineHex -FilePath $JvmDllPath
+            if ($JvmMachine -ne $ExpectedMachine) {
+                throw "Architecture mismatch in runtime jvm.dll: expected $ExpectedMachine ($TargetArch), got $JvmMachine"
+            }
+        }
+
+        # Verify bundled native libmpv-2.dll belongs strictly to TargetArch
+        $BundledNativeRoot = Join-Path $AppImageDir "app\resources\native"
+        if (Test-Path $NativeDll) {
+            $ArchDirs = @(Get-ChildItem -Path $BundledNativeRoot -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
+            if ($ArchDirs.Count -ne 1 -or $ArchDirs[0] -ne $Subdir) {
+                throw "Unexpected native directories in app-image ($BundledNativeRoot): expected only '$Subdir', got '$($ArchDirs -join ', ')'"
+            }
+            $BundledDll = Join-Path $BundledNativeRoot "$Subdir\libmpv-2.dll"
+            if (-not (Test-Path $BundledDll)) {
+                throw "Bundled libmpv-2.dll not found at $BundledDll"
+            }
+            $ExpectedHash = (Get-FileHash -Path $NativeDll -Algorithm SHA256).Hash
+            $ActualHash = (Get-FileHash -Path $BundledDll -Algorithm SHA256).Hash
+            if ($ActualHash -ne $ExpectedHash) {
+                throw "Bundled libmpv-2.dll SHA-256 mismatch for $Subdir (expected $ExpectedHash, got $ActualHash)"
+            }
         }
 
         $IssScript = Join-Path $RepoRoot "scripts\packaging\aurefin.iss"
@@ -157,7 +219,7 @@ try {
     [System.IO.File]::WriteAllText(
         (Join-Path $OutDir "SHA256SUMS.txt"),
         (($ChecksumLines -join "`n") + "`n"),
-        [System.Text.Encoding]::ASCII,
+        [System.Text.Encoding]::ASCII
     )
 
     Write-Host ""

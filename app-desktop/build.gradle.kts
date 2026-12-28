@@ -125,11 +125,13 @@ val jpackageResourcesDir = layout.buildDirectory.dir("jpackage-resources")
 val prepareJpackageNativeResources = tasks.register<Sync>("prepareJpackageNativeResources") {
     group = "distribution"
     description = "Copies matching architecture libmpv native binary into jpackage resources"
-    into(jpackageResourcesDir.map { it.dir("windows/native/$targetNativeSubdir") })
+    inputs.property("targetNativeSubdir", targetNativeSubdir)
+    into(jpackageResourcesDir.map { it.dir("windows") })
     val archSourceDir = rootProject.file("native-libs/$targetNativeSubdir")
     if (archSourceDir.exists()) {
         from(archSourceDir) {
             include("*.dll")
+            into("native/$targetNativeSubdir")
         }
     }
 }

@@ -101,12 +101,12 @@ class MainActivity : ComponentActivity() {
             adjustSystemVolume = ::adjustSystemMusicVolume,
             updatePipState = ::updatePictureInPictureParams,
             onImmersiveChanged = { immersive -> inImmersivePlayer = immersive },
+            setPlaybackOrientation = ::applyPlaybackOrientation,
         )
 
         setContent {
             val backHandler = remember { mutableStateOf<(() -> Boolean)?>(null) }
             val searchFocusRequester = remember { FocusRequester() }
-            var isFullscreen by remember { mutableStateOf(false) }
 
             BackHandler {
                 if (backHandler.value?.invoke() != true) {
@@ -115,7 +115,7 @@ class MainActivity : ComponentActivity() {
             }
 
             Box(
-                modifier = if (inImmersivePlayer || isFullscreen) {
+                modifier = if (inImmersivePlayer) {
                     Modifier
                         .fillMaxSize()
                         .background(ComposeColor.Black)
@@ -131,8 +131,8 @@ class MainActivity : ComponentActivity() {
                 AurefinApp(
                     container = container,
                     platformHost = platformHost,
-                    isFullscreen = isFullscreen,
-                    onSetFullscreen = { isFullscreen = it },
+                    isFullscreen = false,
+                    onSetFullscreen = {},
                     searchFocusRequester = searchFocusRequester,
                     onRegisterBackHandler = { handler -> backHandler.value = handler },
                     onRegisterKeyEventHandler = { handler -> activeKeyHandler = handler },
@@ -166,6 +166,13 @@ class MainActivity : ComponentActivity() {
             controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun applyPlaybackOrientation(requested: Int) {
+        if (isInPictureInPictureMode) return
+        if (requestedOrientation != requested) {
+            requestedOrientation = requested
         }
     }
 

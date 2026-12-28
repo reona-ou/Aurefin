@@ -85,6 +85,7 @@ fun MpvVideoSurface(
     val canvas = remember { MpvRenderCanvas() }
 
     DisposableEffect(canvas, ownerWindow) {
+        DesktopOsdBoundsCoordinator.registerCanvas(ownerWindow, canvas)
         var lastHwnd = 0L
         var lastBounds = OverlayHostBounds()
         var lastMouseX = -1
@@ -112,12 +113,17 @@ fun MpvVideoSurface(
                 } else {
                     lastBounds.copy(isVisible = false)
                 }
+                DesktopOsdBoundsCoordinator.syncOverlayToCanvas(ownerWindow, next)
                 if (next != lastBounds) {
+                    val emitToCompose = DesktopOsdBoundsCoordinator.shouldEmitComposeBoundsUpdate(lastBounds, next)
                     lastBounds = next
-                    latestBoundsChanged(next)
+                    if (emitToCompose) {
+                        latestBoundsChanged(next)
+                    }
                 }
             } else {
                 val hidden = lastBounds.copy(isVisible = false)
+                DesktopOsdBoundsCoordinator.updateBounds(ownerWindow, hidden)
                 if (hidden != lastBounds) {
                     lastBounds = hidden
                     latestBoundsChanged(hidden)
@@ -259,6 +265,7 @@ fun MpvVideoSurface(
         EventQueue.invokeLater { publishState() }
 
         onDispose {
+            DesktopOsdBoundsCoordinator.unregisterCanvas(ownerWindow, canvas)
             canvas.cursor = Cursor.getDefaultCursor()
             canvas.removeComponentListener(componentListener)
             canvas.removeHierarchyListener(hierarchyListener)

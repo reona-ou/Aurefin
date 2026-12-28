@@ -25,6 +25,8 @@ kotlin {
             dependsOn(commonMain)
         }
 
+        val desktopTest = getByName("desktopTest")
+
         desktopMain.dependsOn(jvmCommonMain)
         androidMain.dependsOn(jvmCommonMain)
 
@@ -33,6 +35,11 @@ kotlin {
             implementation(project(":core:jellyfin"))
             implementation(project(":core:database"))
             implementation(libs.kotlinx.coroutines.core)
+        }
+        desktopTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.slf4j.simple)
         }
     }
 }

@@ -133,6 +133,7 @@ fun PlayerOsdContent(
     onToggleFullscreen: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    supportsFullscreenToggle: Boolean = true,
     touchGestureEngine: PlayerTouchGestureEngine? = null,
 ) {
     val isTouch = LocalInputMode.current.isTouchLike
@@ -280,7 +281,7 @@ fun PlayerOsdContent(
                                     }
                                 },
                                 onDoubleTap = {
-                                    if (!uiState.isScreenLocked) {
+                                    if (!uiState.isScreenLocked && supportsFullscreenToggle) {
                                         onToggleFullscreen()
                                         controller.pokeOsd()
                                     }
@@ -333,11 +334,12 @@ fun PlayerOsdContent(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val liveInfoSummary = remember(mpvState, uiState.plan, uiState.launch.subtitle) {
+                        val liveInfoSummary = remember(mpvState, uiState.plan, uiState.launch.subtitle, isNarrow) {
                             buildLiveHeaderSummary(
                                 subtitle = uiState.launch.subtitle,
                                 mpvState = mpvState,
                                 plan = uiState.plan,
+                                compact = isNarrow,
                             )
                         }
                         if (liveInfoSummary.isNotBlank()) {
@@ -345,7 +347,7 @@ fun PlayerOsdContent(
                                 text = liveInfoSummary,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.82f),
-                                maxLines = 1,
+                                maxLines = if (isNarrow) 2 else 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -379,23 +381,27 @@ fun PlayerOsdContent(
                                 contentColor = MaterialTheme.colorScheme.onSurface,
                             )
                         }
-                        AurefinExpressiveIconButton(
-                            icon = Icons.Rounded.Info,
-                            contentDescription = "播放信息 (I)",
-                            onClick = { controller.toggleStatsOverlay() },
-                            selected = uiState.showStatsOverlay,
-                            size = 40.dp,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        )
-                        AurefinExpressiveIconButton(
-                            icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                            contentDescription = if (isFullscreen) "退出全屏" else "全屏",
-                            onClick = onToggleFullscreen,
-                            size = 40.dp,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        )
+                        if (isNarrow) {
+                            AurefinExpressiveIconButton(
+                                icon = Icons.Rounded.Info,
+                                contentDescription = "播放信息 (I)",
+                                onClick = { controller.toggleStatsOverlay() },
+                                selected = uiState.showStatsOverlay,
+                                size = 40.dp,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        if (supportsFullscreenToggle) {
+                            AurefinExpressiveIconButton(
+                                icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = if (isFullscreen) "退出全屏" else "全屏",
+                                onClick = onToggleFullscreen,
+                                size = 40.dp,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                 }
             }
@@ -794,12 +800,14 @@ fun PlayerOsdContent(
                                     onClick = { controller.toggleDrawer(PlayerDrawerTab.SETTINGS) },
                                     contentColor = MaterialTheme.colorScheme.onSurface,
                                 )
-                                AurefinExpressiveIconButton(
-                                    icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                    contentDescription = if (isFullscreen) "退出全屏" else "全屏",
-                                    onClick = onToggleFullscreen,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                )
+                                if (supportsFullscreenToggle) {
+                                    AurefinExpressiveIconButton(
+                                        icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                        contentDescription = if (isFullscreen) "退出全屏" else "全屏",
+                                        onClick = onToggleFullscreen,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1193,18 +1201,20 @@ fun MpvUnavailableCard(
     }
 }
 
-private fun buildLiveHeaderSummary(
+internal fun buildLiveHeaderSummary(
     subtitle: String?,
     mpvState: PlayerEngineState,
     plan: JellyfinPlaybackPlan?,
+    compact: Boolean = false,
 ): String {
     val parts = buildList {
+        val maxSubLen = if (compact) 24 else 48
         subtitle
             ?.lineSequence()
             ?.firstOrNull()
             ?.trim()
             ?.takeIf { it.isNotBlank() }
-            ?.let { line -> add(if (line.length > 48) line.take(48) + "…" else line) }
+            ?.let { line -> add(if (line.length > maxSubLen) line.take(maxSubLen) + "…" else line) }
         if (mpvState.videoWidth > 0 && mpvState.videoHeight > 0) {
             add("${mpvState.videoWidth}×${mpvState.videoHeight}")
         } else {
@@ -1213,10 +1223,22 @@ private fun buildLiveHeaderSummary(
         (mpvState.videoCodec ?: plan?.videoCodec)?.takeIf { it.isNotBlank() }?.let { add(it.uppercase()) }
         plan?.videoRange?.takeIf { it.isNotBlank() }?.let { add(it) }
         if (mpvState.fps > 1.0) {
-            add(String.format(Locale.US, "%.2f fps", mpvState.fps))
+            add(
+                if (compact) {
+                    String.format(Locale.US, "%.0ffps", mpvState.fps)
+                } else {
+                    String.format(Locale.US, "%.2f fps", mpvState.fps)
+                },
+            )
         }
         if (mpvState.isNativeAvailable) {
-            add("解码 ${mpvState.hardwareDecoder}")
+            if (compact) {
+                val hw = mpvState.hardwareDecoder.trim().lowercase()
+                val isSw = hw.isBlank() || hw == "no" || hw == "none" || hw == "sw" || hw == "software"
+                add(if (isSw) "软解" else "硬解")
+            } else {
+                add("解码 ${mpvState.hardwareDecoder}")
+            }
         }
     }
     return parts.distinct().joinToString(" · ")

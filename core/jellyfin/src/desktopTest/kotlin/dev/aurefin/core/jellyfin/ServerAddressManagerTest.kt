@@ -102,20 +102,114 @@ class ServerAddressManagerTest {
     @Test
     fun normalizeUrlConvertsFullWidthPunctuationAndScheme() {
         assertEquals(
-            "http://192.168.2.140:8096",
-            ServerAddressCodec.normalizeUrl("192.168.2.140：8096"),
+            "http://192.168.1.10:8096",
+            ServerAddressCodec.normalizeUrl("192.168.1.10：8096"),
         )
         assertEquals(
-            "http://192.168.2.140:8096",
-            ServerAddressCodec.normalizeUrl("HTTP：／／192.168.2.140：8096／"),
+            "http://192.168.1.10:8096",
+            ServerAddressCodec.normalizeUrl("HTTP：／／192.168.1.10：8096／"),
         )
         assertEquals(
-            "http://192.168.2.140:8096",
-            ServerAddressCodec.normalizeUrl("　192。168。2。140：8096　"),
+            "http://192.168.1.10:8096",
+            ServerAddressCodec.normalizeUrl("　192。168。1。10：8096　"),
         )
         assertEquals(
             "https://jellyfin.example.com",
             ServerAddressCodec.normalizeUrl("https://jellyfin.example.com/"),
         )
+    }
+
+    @Test
+    fun probeReturningDuringSignOutDoesNotPolluteClearedState() = runTest {
+        val lanUrl = "http://192.168.1.10:8096"
+        val vpnUrl = "http://100.64.0.10:8096"
+        val gate = kotlinx.coroutines.CompletableDeferred<AddressProbeResult>()
+        val switchedUrls = mutableListOf<String>()
+
+        val manager = ServerAddressManager(
+            scope = backgroundScope,
+            probeEndpoint = { _, _ -> gate.await() },
+            onActiveUrlChanged = { switchedUrls += it },
+            watcherDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        manager.configureSession(
+            serverId = "srv-signout",
+            serverName = "SignOut Test",
+            currentUrl = lanUrl,
+            savedAddresses = listOf(
+                ServerAddressEntry(id = "a", label = "局域网", url = lanUrl),
+                ServerAddressEntry(id = "b", label = "VPN", url = vpnUrl),
+            ),
+            autoSwitchEnabled = true,
+        )
+        runCurrent()
+
+        // User signs out while the startup probe is still suspended.
+        manager.clearSession()
+        gate.complete(AddressProbeResult(reachable = true, latencyMs = 12L))
+        runCurrent()
+
+        assertEquals("", manager.state.value.serverId)
+        assertEquals("", manager.state.value.activeUrl)
+        assertEquals(0, manager.state.value.probeResults.size)
+        assertEquals(emptyList(), switchedUrls)
+    }
+
+    @Test
+    fun rapidManualSwitchIsNotOverwrittenBySlowerPreviousProbe() = runTest {
+        val urlA = "http://192.168.1.10:8096"
+        val urlB = "http://100.64.0.10:8096"
+        val slowGateA = kotlinx.coroutines.CompletableDeferred<AddressProbeResult>()
+
+        val manager = ServerAddressManager(
+            scope = backgroundScope,
+            probeEndpoint = { url, _ ->
+                if (url == urlA) {
+                    slowGateA.await()
+                } else {
+                    AddressProbeResult(reachable = true, latencyMs = 15L)
+                }
+            },
+            watcherDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        manager.configureSession(
+            serverId = "srv-manual",
+            serverName = "Manual Switch",
+            currentUrl = urlA,
+            savedAddresses = listOf(
+                ServerAddressEntry(id = "a", label = "局域网", url = urlA),
+                ServerAddressEntry(id = "b", label = "VPN", url = urlB),
+            ),
+            autoSwitchEnabled = false,
+        )
+
+        manager.selectManualAddress("a")
+        runCurrent()
+        manager.selectManualAddress("b")
+        runCurrent()
+
+        assertEquals(urlB, manager.state.value.activeUrl)
+        assertEquals(ServerConnectionStatus.CONNECTED, manager.state.value.status)
+
+        // Slow probe for A finishes later as unreachable; active route B must remain CONNECTED.
+        slowGateA.complete(AddressProbeResult(reachable = false, error = "timeout"))
+        runCurrent()
+
+        assertEquals(urlB, manager.state.value.activeUrl)
+        assertEquals(ServerConnectionStatus.CONNECTED, manager.state.value.status)
+        assertEquals(false, manager.state.value.probeResults[urlA]?.reachable)
+
+        manager.clearSession()
+    }
+
+    @Test
+    fun suggestLabelDistinguishesRfc1918Private172FromPublic172() {
+        assertEquals("局域网", ServerAddressCodec.suggestLabel("172.16.0.1:8096"))
+        assertEquals("局域网", ServerAddressCodec.suggestLabel("172.31.255.1:8096"))
+        assertEquals("外网", ServerAddressCodec.suggestLabel("172.15.0.1:8096"))
+        assertEquals("外网", ServerAddressCodec.suggestLabel("172.32.0.1:8096"))
+        assertEquals("外网", ServerAddressCodec.suggestLabel("172.217.0.1:8096"))
     }
 }

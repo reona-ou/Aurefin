@@ -246,6 +246,7 @@ fun AurefinApp(
     var activeSession by remember { mutableStateOf<CachedSession?>(null) }
     var isAddingAccount by remember { mutableStateOf(false) }
     var showAccountSwitcher by remember { mutableStateOf(false) }
+    var sessionExpiredNotice by remember { mutableStateOf<String?>(null) }
     val allSessions by remember(container) {
         container.localStore.observeAllSessions()
     }.collectAsState(initial = kotlinx.collections.immutable.persistentListOf())
@@ -377,6 +378,24 @@ fun AurefinApp(
         sessionLoaded = true
     }
 
+    LaunchedEffect(container) {
+        container.jellyfinClient.sessionExpiredEvents.collect { _ ->
+            val expired = activeSession ?: return@collect
+            onSetFullscreen(false)
+            runCatching {
+                container.localStore.setPreference(AurefinLocalStore.PREF_LAST_SERVER_URL, expired.serverUrl)
+            }
+            runCatching { container.localStore.clearServerContentCache(expired.serverId) }
+            runCatching { container.localStore.clearActiveSession() }
+            container.serverAddressManager.clearSession()
+            container.jellyfinClient.clearSession()
+            showAccountSwitcher = false
+            sessionExpiredNotice = "登录状态已过期，请重新登录"
+            activeSession = null
+            isAddingAccount = false
+        }
+    }
+
     val systemDarkTheme = isSystemInDarkTheme()
     val darkTheme = when (appearanceMode) {
         AppearanceMode.SYSTEM -> systemDarkTheme
@@ -432,13 +451,15 @@ fun AurefinApp(
                     }
 
                     "login" -> {
-                        val loginController = remember(container) {
+                        val loginController = remember(container, sessionExpiredNotice) {
                             LoginController(
                                 jellyfinClient = container.jellyfinClient,
                                 localStore = container.localStore,
                                 scope = scope,
+                                initialErrorMessage = sessionExpiredNotice,
                                 onAuthenticated = { newSession ->
                                     scope.launch {
+                                        sessionExpiredNotice = null
                                         activateSessionRuntime(
                                             target = newSession,
                                             previousSession = activeSession,
@@ -486,10 +507,14 @@ fun AurefinApp(
                                 onSignOut = {
                                     onSetFullscreen(false)
                                     scope.launch {
+                                        runCatching {
+                                            container.localStore.setPreference(AurefinLocalStore.PREF_LAST_SERVER_URL, session.serverUrl)
+                                        }
+                                        container.jellyfinClient.logoutSession()
                                         runCatching { container.localStore.clearServerContentCache(session.serverId) }
                                         container.serverAddressManager.clearSession()
                                         container.localStore.clearActiveSession()
-                                        container.jellyfinClient.clearSession()
+                                        sessionExpiredNotice = null
                                         activeSession = null
                                         isAddingAccount = false
                                     }
@@ -521,9 +546,16 @@ fun AurefinApp(
                 onRemoveSession = { target ->
                     val previous = activeSession ?: return@AccountSwitcherDialog
                     scope.launch {
+                        val isRemovingActive = target.serverId == previous.serverId && target.userId == previous.userId
+                        if (isRemovingActive) {
+                            runCatching {
+                                container.localStore.setPreference(AurefinLocalStore.PREF_LAST_SERVER_URL, previous.serverUrl)
+                            }
+                            container.jellyfinClient.logoutSession()
+                        }
                         container.localStore.removeSession(target.serverId, target.userId)
                         val remaining = container.localStore.getAllSessions()
-                        if (target.serverId == previous.serverId && target.userId == previous.userId) {
+                        if (isRemovingActive) {
                             showAccountSwitcher = false
                             val next = remaining.firstOrNull()
                             val switched = next?.let { container.localStore.switchActiveSession(it.serverId, it.userId) }
@@ -535,7 +567,7 @@ fun AurefinApp(
                             } else {
                                 runCatching { container.localStore.clearServerContentCache(previous.serverId) }
                                 container.serverAddressManager.clearSession()
-                                container.jellyfinClient.clearSession()
+                                sessionExpiredNotice = null
                                 activeSession = null
                             }
                         }

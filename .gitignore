@@ -20,6 +20,7 @@ local.properties
 *.env
 .env.*
 AGENTS.md
+docs/
 docs/ARCHITECTURE.md
 docs/DESIGN_M3E.md
 

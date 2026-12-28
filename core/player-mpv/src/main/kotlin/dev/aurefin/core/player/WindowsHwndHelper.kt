@@ -23,10 +23,10 @@ object WindowsHwndHelper {
 
     // WinUser constants for owner-window attachment, borderless fullscreen, and taskbar suppression
     private const val GWLP_HWNDPARENT = -8
-    private const val WS_EX_TRANSPARENT = 0x00000020
-    private const val WS_EX_TOOLWINDOW = 0x00000080
-    private const val WS_EX_APPWINDOW = 0x00040000
-    private const val WS_EX_NOACTIVATE = 0x08000000
+    internal const val WS_EX_TRANSPARENT = 0x00000020
+    internal const val WS_EX_TOOLWINDOW = 0x00000080
+    internal const val WS_EX_APPWINDOW = 0x00040000
+    internal const val WS_EX_NOACTIVATE = 0x08000000
     private const val WS_OVERLAPPEDWINDOW = 0x00CF0000
     private const val WS_MAXIMIZE = 0x01000000
     private const val DWMWA_USE_IMMERSIVE_DARK_MODE = 20
@@ -222,11 +222,31 @@ object WindowsHwndHelper {
         }.getOrDefault(false)
     }
 
+    enum class OverlaySyncResult {
+        SKIPPED,
+        UNCHANGED,
+        MOVED_ONLY,
+        RESIZED,
+    }
+
+    internal fun computeOverlayAttachExStyle(currentExStyle: Int): Int =
+        (currentExStyle or WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE) and WS_EX_APPWINDOW.inv()
+
+    internal fun computeOverlayClickThroughExStyle(currentExStyle: Int, clickThrough: Boolean): Int {
+        val base = computeOverlayAttachExStyle(currentExStyle)
+        return if (clickThrough) {
+            base or WS_EX_TRANSPARENT
+        } else {
+            base and WS_EX_TRANSPARENT.inv()
+        }
+    }
+
     /**
      * Configures a transparent Compose OSD overlay Window on Windows so that:
      * 1. It is owned by [ownerWindow] (stays strictly above the owner's mpv HWND in Z-order,
      *    without floating over unrelated apps like alwaysOnTop would).
-     * 2. It carries WS_EX_TOOLWINDOW so it never pollutes the Windows taskbar or Alt+Tab switcher.
+     * 2. It carries WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE so it never pollutes the taskbar / Alt+Tab
+     *    and never steals activation or triggers background SetForegroundWindow taskbar flashing.
      */
     fun attachOverlayToOwner(overlayWindow: Window, ownerWindow: Window) {
         if (!isWindows || !overlayWindow.isDisplayable || !ownerWindow.isDisplayable) return
@@ -242,7 +262,7 @@ object WindowsHwndHelper {
                 )
             }
             val exStyle = User32.INSTANCE.GetWindowLong(overlayHwnd, WinUser.GWL_EXSTYLE)
-            val desiredExStyle = (exStyle or WS_EX_TOOLWINDOW) and WS_EX_APPWINDOW.inv()
+            val desiredExStyle = computeOverlayAttachExStyle(exStyle)
             if (desiredExStyle != exStyle) {
                 User32.INSTANCE.SetWindowLong(overlayHwnd, WinUser.GWL_EXSTYLE, desiredExStyle)
             }
@@ -259,9 +279,9 @@ object WindowsHwndHelper {
     }
 
     /**
-     * Dynamically toggles Win32 click-through (`WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`) on the
-     * transparent OSD overlay window so lightweight gesture HUDs never steal pointer capture
-     * from an in-progress drag or long-press on the underlying `MpvRenderCanvas`.
+     * Dynamically toggles Win32 click-through (`WS_EX_TRANSPARENT`) on the transparent OSD overlay
+     * window while always keeping `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` intact so lightweight
+     * gesture HUDs never steal pointer capture and the OSD never attempts foreground activation.
      */
     fun setOverlayClickThrough(overlayWindow: Window, clickThrough: Boolean) {
         if (!isWindows || !overlayWindow.isDisplayable) return
@@ -269,12 +289,7 @@ object WindowsHwndHelper {
             val overlayPtr = Native.getWindowPointer(overlayWindow) ?: return
             val overlayHwnd = WinDef.HWND(overlayPtr)
             val exStyle = User32.INSTANCE.GetWindowLong(overlayHwnd, WinUser.GWL_EXSTYLE)
-            val flags = WS_EX_TRANSPARENT or WS_EX_NOACTIVATE
-            val desired = if (clickThrough) {
-                exStyle or flags
-            } else {
-                exStyle and flags.inv()
-            }
+            val desired = computeOverlayClickThroughExStyle(exStyle, clickThrough)
             if (desired != exStyle) {
                 User32.INSTANCE.SetWindowLong(overlayHwnd, WinUser.GWL_EXSTYLE, desired)
                 User32.INSTANCE.SetWindowPos(
@@ -289,6 +304,73 @@ object WindowsHwndHelper {
                 )
             }
         }
+    }
+
+    /**
+     * Synchronously aligns [overlayWindow]'s Win32 physical screen rect to [canvas]'s HWND rect via
+     * `GetWindowRect` + `SetWindowPos`, bypassing Compose recomposition and AWT layout during drags.
+     * Both Win32 APIs operate in physical pixels, guaranteeing exact alignment at any DPI scale.
+     */
+    fun syncOverlayBoundsToCanvas(overlayWindow: Window, canvas: Component): OverlaySyncResult {
+        if (!isWindows || !overlayWindow.isDisplayable || !canvas.isDisplayable) {
+            return OverlaySyncResult.SKIPPED
+        }
+        return runCatching {
+            val overlayPtr = Native.getWindowPointer(overlayWindow) ?: return OverlaySyncResult.SKIPPED
+            val canvasId = getComponentHwnd(canvas)
+            if (canvasId == 0L) return OverlaySyncResult.SKIPPED
+
+            val overlayHwnd = WinDef.HWND(overlayPtr)
+            val canvasHwnd = WinDef.HWND(Pointer.createConstant(canvasId))
+            val user32 = User32.INSTANCE
+
+            val canvasRect = WinDef.RECT()
+            if (!user32.GetWindowRect(canvasHwnd, canvasRect)) {
+                return OverlaySyncResult.SKIPPED
+            }
+            val targetW = canvasRect.right - canvasRect.left
+            val targetH = canvasRect.bottom - canvasRect.top
+            if (targetW <= 0 || targetH <= 0) {
+                return OverlaySyncResult.SKIPPED
+            }
+
+            val overlayRect = WinDef.RECT()
+            if (user32.GetWindowRect(overlayHwnd, overlayRect)) {
+                val curW = overlayRect.right - overlayRect.left
+                val curH = overlayRect.bottom - overlayRect.top
+                if (overlayRect.left == canvasRect.left &&
+                    overlayRect.top == canvasRect.top &&
+                    curW == targetW &&
+                    curH == targetH
+                ) {
+                    return OverlaySyncResult.UNCHANGED
+                }
+                val sizeChanged = curW != targetW || curH != targetH
+                val flags = WinUser.SWP_NOZORDER or WinUser.SWP_NOACTIVATE or WinUser.SWP_NOOWNERZORDER or
+                    (if (sizeChanged) 0 else WinUser.SWP_NOSIZE)
+                user32.SetWindowPos(
+                    overlayHwnd,
+                    null,
+                    canvasRect.left,
+                    canvasRect.top,
+                    if (sizeChanged) targetW else 0,
+                    if (sizeChanged) targetH else 0,
+                    flags,
+                )
+                return if (sizeChanged) OverlaySyncResult.RESIZED else OverlaySyncResult.MOVED_ONLY
+            }
+
+            user32.SetWindowPos(
+                overlayHwnd,
+                null,
+                canvasRect.left,
+                canvasRect.top,
+                targetW,
+                targetH,
+                WinUser.SWP_NOZORDER or WinUser.SWP_NOACTIVATE or WinUser.SWP_NOOWNERZORDER,
+            )
+            OverlaySyncResult.RESIZED
+        }.getOrDefault(OverlaySyncResult.SKIPPED)
     }
 
     /**

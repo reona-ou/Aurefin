@@ -26,26 +26,28 @@ import javax.swing.RootPaneContainer
 /** Window title shared by every OSD overlay instance; used to route keyboard input to the player. */
 internal const val OSD_WINDOW_TITLE: String = "Aurefin OSD"
 
+internal fun shouldRedirectComposeFocus(ownerVisible: Boolean, ownerFocused: Boolean): Boolean =
+    ownerVisible && ownerFocused
+
 /**
- * Returns keyboard focus to the window's Compose content component instead of the AWT frame
- * itself. Focusing the frame directly leaves the Compose layer without a focus owner, which
- * silently disables window-level `onPreviewKeyEvent` shortcuts until the user clicks again.
+ * Returns keyboard focus to the owner window's Compose content component when the owner window is
+ * already focused in the foreground. Focusing the AWT frame directly leaves the Compose layer
+ * without a focus owner, which disables window-level `onPreviewKeyEvent` shortcuts until clicked.
+ *
+ * Never invokes `requestFocus()` on a background/unfocused window: on Windows that calls
+ * `SetForegroundWindow`, which the foreground lock blocks and turns into a persistent red-orange
+ * taskbar flash.
  */
 private fun focusComposeContent(ownerWindow: AwtWindow) {
-    val content = (ownerWindow as? RootPaneContainer)?.contentPane
+    if (!shouldRedirectComposeFocus(ownerWindow.isVisible, ownerWindow.isFocused)) return
+    val content = (ownerWindow as? RootPaneContainer)?.contentPane ?: return
     val candidates = mutableListOf<Component>()
-    content?.let { collectFocusableComponents(it, candidates) }
+    collectFocusableComponents(content, candidates)
     // Prefer the component Compose attaches its key handling to (the Skia surface carries AWT key
     // listeners); this skips wrapper panels and Compose's internal InvisibleComponent focus helper.
-    val target = candidates.firstOrNull { it.keyListeners.isNotEmpty() } ?: candidates.lastOrNull()
-    val ok = target?.requestFocusInWindow() ?: false
-    if (target == null) {
-        ownerWindow.requestFocus()
-    } else if (!ok && !target.isFocusOwner) {
-        // requestFocusInWindow can return false while the window is still activating; retry with
-        // the plain requestFocus, but never fall back to focusing the frame itself (that is the
-        // state that silently disables Compose key handling).
-        target.requestFocus()
+    val target = candidates.firstOrNull { it.keyListeners.isNotEmpty() } ?: candidates.lastOrNull() ?: return
+    if (!target.isFocusOwner) {
+        target.requestFocusInWindow()
     }
 }
 
@@ -109,7 +111,6 @@ fun TransparentOsdOverlayWindow(
     val boundsOk = bounds.isVisible && bounds.width > 0 && bounds.height > 0
     val contentRequested = visible && boundsOk
     var windowAlive by remember { mutableStateOf(false) }
-    var wasAlive by remember { mutableStateOf(false) }
 
     LaunchedEffect(contentRequested, boundsOk) {
         when {
@@ -123,26 +124,19 @@ fun TransparentOsdOverlayWindow(
         }
     }
 
-    // Return keyboard focus to owner window only once the overlay OS window actually disappears
-    LaunchedEffect(windowAlive, ownerWindow) {
-        if (!windowAlive && wasAlive) {
-            EventQueue.invokeLater {
-                if (ownerWindow.isVisible && !ownerWindow.isFocused) {
-                    focusComposeContent(ownerWindow)
-                }
-            }
-        }
-        wasAlive = windowAlive
+    val initialBounds = remember(ownerWindow) {
+        val latest = DesktopOsdBoundsCoordinator.getLatestBounds(ownerWindow)
+        if (latest.isVisible && latest.width > 0 && latest.height > 0) latest else bounds
     }
 
     val overlayState = rememberWindowState(
         position = WindowPosition(
-            bounds.x.dp,
-            bounds.y.dp,
+            initialBounds.x.dp,
+            initialBounds.y.dp,
         ),
         size = DpSize(
-            bounds.width.coerceAtLeast(1).dp,
-            bounds.height.coerceAtLeast(1).dp,
+            initialBounds.width.coerceAtLeast(1).dp,
+            initialBounds.height.coerceAtLeast(1).dp,
         ),
     )
 
@@ -154,55 +148,52 @@ fun TransparentOsdOverlayWindow(
         undecorated = true,
         transparent = true,
         resizable = false,
-        focusable = true,
+        focusable = false,
         alwaysOnTop = false,
         onPreviewKeyEvent = onPreviewKeyEvent,
     ) {
         LaunchedEffect(window, ownerWindow, windowAlive, isFullscreen, clickThrough) {
+            DesktopOsdBoundsCoordinator.registerOverlay(ownerWindow, window, windowAlive)
             if (windowAlive) {
                 WindowsHwndHelper.attachOverlayToOwner(window, ownerWindow)
                 WindowsHwndHelper.disableWindowsPressAndHold(window)
                 WindowsHwndHelper.disableImeForWindow(window)
                 setWindowInputMethodsEnabled(window, false)
                 WindowsHwndHelper.setOverlayClickThrough(window, clickThrough)
-                if (bounds.width > 0 && bounds.height > 0 &&
-                    (window.x != bounds.x || window.y != bounds.y || window.width != bounds.width || window.height != bounds.height)
+                val latest = DesktopOsdBoundsCoordinator.getLatestBounds(ownerWindow)
+                val effectiveBounds = if (latest.isVisible && latest.width > 0 && latest.height > 0) latest else bounds
+                if (effectiveBounds.width > 0 && effectiveBounds.height > 0 &&
+                    (window.x != effectiveBounds.x || window.y != effectiveBounds.y ||
+                        window.width != effectiveBounds.width || window.height != effectiveBounds.height)
                 ) {
-                    window.setBounds(bounds.x, bounds.y, bounds.width, bounds.height)
+                    window.setBounds(effectiveBounds.x, effectiveBounds.y, effectiveBounds.width, effectiveBounds.height)
                 }
+                DesktopOsdBoundsCoordinator.syncOverlayToCanvas(ownerWindow, effectiveBounds)
             }
         }
 
-        // Windows hands keyboard focus to the AWT frame itself when the OSD window is shown and
-        // when the owner window regains focus after the OSD hides. In that state Compose's
-        // window-level `onPreviewKeyEvent` never fires (it listens on the Compose layer), so
-        // shortcuts like I / N / Esc appear dead until the user clicks the video. Redirect focus
-        // to the Compose content component whenever either window gains focus.
+        // Keep Compose's key listener focused whenever the owner window gains focus in the
+        // foreground. Because the OSD overlay is non-focusable (`focusable = false` +
+        // `WS_EX_NOACTIVATE`), showing/hiding or clicking the OSD never steals activation from the
+        // owner window and never triggers background taskbar flashing.
         DisposableEffect(window, ownerWindow) {
-            val overlayListener = object : WindowAdapter() {
-                override fun windowGainedFocus(e: WindowEvent?) {
-                    EventQueue.invokeLater { focusComposeContent(window) }
-                }
-            }
+            DesktopOsdBoundsCoordinator.registerOverlay(ownerWindow, window, windowAlive)
             val ownerListener = object : WindowAdapter() {
                 override fun windowGainedFocus(e: WindowEvent?) {
                     EventQueue.invokeLater { focusComposeContent(ownerWindow) }
                 }
             }
-            window.addWindowFocusListener(overlayListener)
             ownerWindow.addWindowFocusListener(ownerListener)
             onDispose {
-                window.removeWindowFocusListener(overlayListener)
                 ownerWindow.removeWindowFocusListener(ownerListener)
+                DesktopOsdBoundsCoordinator.unregisterOverlay(ownerWindow, window)
                 WindowsHwndHelper.restoreImeForWindow(window)
             }
         }
 
-        LaunchedEffect(window, bounds.x, bounds.y, bounds.width, bounds.height, windowAlive) {
+        LaunchedEffect(window, ownerWindow, bounds.width, bounds.height, windowAlive) {
             if (windowAlive && bounds.width > 0 && bounds.height > 0) {
-                if (window.x != bounds.x || window.y != bounds.y || window.width != bounds.width || window.height != bounds.height) {
-                    window.setBounds(bounds.x, bounds.y, bounds.width, bounds.height)
-                }
+                DesktopOsdBoundsCoordinator.syncOverlayToCanvas(ownerWindow)
             }
         }
 

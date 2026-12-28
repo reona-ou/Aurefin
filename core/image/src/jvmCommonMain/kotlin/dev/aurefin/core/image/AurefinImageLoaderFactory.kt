@@ -33,6 +33,13 @@ object AurefinImageLoaderFactory {
     const val DISK_CACHE_MAX_BYTES: Long = 512L * 1024L * 1024L
 
     /**
+     * Optional active Jellyfin access token attached as `X-Emby-Token` to image requests so
+     * servers or reverse proxies requiring authentication on `/Items/{id}/Images/Primary` succeed.
+     */
+    @Volatile
+    var activeAccessToken: String? = null
+
+    /**
      * Single shared OkHttpClient reused across Coil 3 image fetching, [HctSeedColorExtractor],
      * and Android Media3 HTTP streaming to avoid duplicate connection/thread pools.
      */
@@ -46,6 +53,18 @@ object AurefinImageLoaderFactory {
             .connectionPool(ConnectionPool(12, 2, TimeUnit.MINUTES))
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val token = activeAccessToken?.takeIf { it.isNotBlank() }
+                val next = if (token != null && req.header("X-Emby-Token") == null) {
+                    req.newBuilder()
+                        .header("X-Emby-Token", token)
+                        .build()
+                } else {
+                    req
+                }
+                chain.proceed(next)
+            }
             .build()
     }
 

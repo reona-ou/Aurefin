@@ -5,6 +5,8 @@ import dev.aurefin.core.database.CachedSession
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
 import dev.aurefin.core.jellyfin.DiscoveredServer
 import dev.aurefin.core.jellyfin.JellyfinAuthSession
+import dev.aurefin.core.jellyfin.JellyfinErrorContext
+import dev.aurefin.core.jellyfin.JellyfinErrorMapper
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -21,12 +23,26 @@ class LoginController(
     private val localStore: AurefinLocalStore,
     private val scope: CoroutineScope,
     private val onAuthenticated: (CachedSession) -> Unit,
+    initialErrorMessage: String? = null,
 ) {
-    private val _state = MutableStateFlow(LoginUiState())
+    private val _state = MutableStateFlow(LoginUiState(errorMessage = initialErrorMessage))
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
 
     private var discoveryJob: Job? = null
     private var quickConnectPollJob: Job? = null
+
+    init {
+        scope.launch {
+            val lastUrl = runCatching {
+                localStore.getPreference(AurefinLocalStore.PREF_LAST_SERVER_URL)
+            }.getOrNull()?.trim().orEmpty()
+            if (lastUrl.isNotBlank()) {
+                _state.update { current ->
+                    if (current.serverUrlInput.isBlank()) current.copy(serverUrlInput = lastUrl) else current
+                }
+            }
+        }
+    }
 
     fun onServerUrlChange(value: String) {
         _state.update { it.copy(serverUrlInput = value, errorMessage = null) }
@@ -70,6 +86,9 @@ class LoginController(
         scope.launch {
             jellyfinClient.probeServer(rawUrl)
                 .onSuccess { server ->
+                    runCatching {
+                        localStore.setPreference(AurefinLocalStore.PREF_LAST_SERVER_URL, server.url)
+                    }
                     _state.update {
                         it.copy(
                             isBusy = false,
@@ -81,10 +100,11 @@ class LoginController(
                     }
                 }
                 .onFailure { err ->
+                    val reason = JellyfinErrorMapper.toUserMessage(err, JellyfinErrorContext.SERVER_CONNECT)
                     _state.update {
                         it.copy(
                             isBusy = false,
-                            errorMessage = "无法连接到服务器：${err.message ?: "请检查地址与网络"}",
+                            errorMessage = "无法连接到服务器：$reason",
                         )
                     }
                 }
@@ -130,10 +150,11 @@ class LoginController(
             ).onSuccess { session ->
                 persistAndFinish(session)
             }.onFailure { err ->
+                val reason = JellyfinErrorMapper.toUserMessage(err, JellyfinErrorContext.LOGIN)
                 _state.update {
                     it.copy(
                         isBusy = false,
-                        errorMessage = "登录失败：${err.message ?: "用户名或密码错误"}",
+                        errorMessage = "登录失败：$reason",
                     )
                 }
             }
@@ -146,10 +167,11 @@ class LoginController(
         _state.update { it.copy(mode = LoginMode.QUICK_CONNECT, isBusy = true, errorMessage = null, quickConnect = null) }
         quickConnectPollJob = scope.launch {
             val challenge = jellyfinClient.initiateQuickConnect(server.url).getOrElse { err ->
+                val reason = JellyfinErrorMapper.toUserMessage(err, JellyfinErrorContext.QUICK_CONNECT)
                 _state.update {
                     it.copy(
                         isBusy = false,
-                        errorMessage = "Quick Connect 启动失败：${err.message ?: "服务器未开启"}",
+                        errorMessage = "Quick Connect 启动失败：$reason",
                     )
                 }
                 return@launch
@@ -181,6 +203,9 @@ class LoginController(
             updatedAt = System.currentTimeMillis(),
         )
         localStore.saveActiveSession(cached)
+        runCatching {
+            localStore.setPreference(AurefinLocalStore.PREF_LAST_SERVER_URL, session.serverUrl)
+        }
         cancelBackgroundJobs()
         _state.update { it.copy(isBusy = false, passwordInput = "", errorMessage = null) }
         onAuthenticated(cached)

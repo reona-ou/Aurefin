@@ -61,6 +61,9 @@ data class DetailUiState(
     val isSeries: Boolean
         get() = (detail?.itemType ?: seedItem.itemType).equals("Series", ignoreCase = true)
 
+    val isEpisode: Boolean
+        get() = (detail?.itemType ?: seedItem.itemType).equals("Episode", ignoreCase = true)
+
     val isBoxSet: Boolean
         get() = (detail?.itemType ?: seedItem.itemType).equals("BoxSet", ignoreCase = true)
 

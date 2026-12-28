@@ -2,7 +2,7 @@
 
 A fast, lightweight, **Material 3 Expressive** native desktop client for **Jellyfin**, built with **Kotlin Compose Multiplatform (Skiko Direct3D)** and **`libmpv`**.
 
-Natively supports **Windows x64** and **Windows ARM64** with hardware-accelerated playback, local-first SQLite caching, and built-in **English / 简体中文 / 日本語** UI localization.
+Natively supports **Windows x64**, **Windows ARM64**, **Android**, and **Android TV** with hardware-accelerated playback, local-first SQLite caching, and built-in **English / 简体中文 / 日本語** UI localization.
 
 ---
 
@@ -34,10 +34,11 @@ Natively supports **Windows x64** and **Windows ARM64** with hardware-accelerate
 
 ## Installation
 
-Download the latest **Windows x64** or **Windows ARM64** installer (`.exe`) or portable archive (`.zip`) from [GitHub Releases](https://github.com/reona-ou/Aurefin/releases).
+Download the latest **Windows x64**, **Windows ARM64**, **Android**, or **Android TV** artifacts from [GitHub Releases](https://github.com/reona-ou/Aurefin/releases).
 
-- **EXE Installer (Inno Setup)**: Bundles a trimmed JDK 25 runtime and matching-architecture `libmpv-2.dll` — per-user install by default, ready to run out of the box.
-- **Portable ZIP**: Extract anywhere and run `run-aurefin.bat` (requires JDK 21+ / 25+).
+- **Windows EXE Installer (Inno Setup)**: Bundles a trimmed JDK 25 runtime and matching-architecture `libmpv-2.dll` — per-user install by default, ready to run out of the box.
+- **Windows Portable ZIP**: Extract anywhere and run `run-aurefin.bat` (requires JDK 21+ / 25+).
+- **Android / Android TV APK**: Sideload the matching ABI APK (`arm64-v8a` / `armeabi-v7a`) or `universal` APK.
 
 ---
 
@@ -72,8 +73,11 @@ Prerequisites: **JDK 21 / 25** (Microsoft Build of OpenJDK recommended), `libmpv
 # Run full unit test suite
 .\gradlew.bat test
 
-# Package portable ZIP (+ optional Inno Setup .exe installer) with SHA256SUMS.txt
-.\scripts\package-release.ps1 -Version 0.2.2 -TargetArch x64 -IncludeExe
+# Package portable ZIP (+ optional Inno Setup .exe installer) and Android TV APKs with SHA256SUMS.txt
+.\scripts\package-release.ps1 -Version 0.3.0 -VersionCode 5 -TargetArch x64 -IncludeExe -IncludeAndroidTv
+
+# Build Android phone/tablet APK
+.\gradlew.bat --no-daemon --no-parallel :app-android:assembleRelease -PaurefinVersion=0.3.0 -PaurefinVersionCode=5
 ```
 
 ---

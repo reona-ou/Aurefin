@@ -27,6 +27,7 @@ import java.net.HttpURLConnection
 import java.net.NetworkInterface
 import java.net.URI
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 @Serializable
 data class ServerAddressEntry(
@@ -101,10 +102,16 @@ object ServerAddressCodec {
         val host = runCatching { URI(normalizeUrl(url)).host.orEmpty().lowercase() }.getOrDefault("")
         return when {
             host.startsWith("100.") -> "VPN"
-            host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.") || host.endsWith(".local") -> "局域网"
+            host.startsWith("192.168.") || host.startsWith("10.") || isRfc1918Private172(host) || host.endsWith(".local") -> "局域网"
             host.isNotBlank() -> "外网"
             else -> "备用线路"
         }
+    }
+
+    private fun isRfc1918Private172(host: String): Boolean {
+        if (!host.startsWith("172.")) return false
+        val secondOctet = host.substringAfter("172.").substringBefore('.').toIntOrNull() ?: return false
+        return secondOctet in 16..31
     }
 }
 
@@ -150,6 +157,7 @@ class ServerAddressManager(
     val state: StateFlow<ServerConnectionState> = _state.asStateFlow()
 
     private val probeMutex = Mutex()
+    private val sessionGeneration = AtomicLong(0L)
     private var networkWatchJob: Job? = null
     private var lastNetworkFingerprint: String = ""
 
@@ -163,6 +171,7 @@ class ServerAddressManager(
         savedAddresses: List<ServerAddressEntry>,
         autoSwitchEnabled: Boolean,
     ) {
+        sessionGeneration.incrementAndGet()
         val normalizedCurrent = ServerAddressCodec.normalizeUrl(currentUrl)
         val merged = buildList {
             val seen = HashSet<String>()
@@ -209,6 +218,7 @@ class ServerAddressManager(
     }
 
     fun clearSession() {
+        sessionGeneration.incrementAndGet()
         networkWatchJob?.cancel()
         networkWatchJob = null
         _state.value = ServerConnectionState()
@@ -226,8 +236,10 @@ class ServerAddressManager(
         _state.update { it.copy(addresses = updated) }
         persistCurrentAsync()
         syncNetworkWatcher()
+        val gen = sessionGeneration.get()
         scope.launch {
             val res = probeEndpoint(normalized, PROBE_TIMEOUT_MS)
+            if (sessionGeneration.get() != gen) return@launch
             _state.update { st ->
                 val nextMap = st.probeResults.toMutableMap().apply { put(normalized, res) }.toImmutableMap()
                 st.copy(probeResults = nextMap)
@@ -277,12 +289,19 @@ class ServerAddressManager(
     fun selectManualAddress(id: String) {
         val entry = _state.value.addresses.firstOrNull { it.id == id } ?: return
         applyActiveEntry(entry, reason = "手动切换至 ${entry.label}")
+        val gen = sessionGeneration.get()
         scope.launch {
             val res = probeEndpoint(entry.url, PROBE_TIMEOUT_MS)
+            if (sessionGeneration.get() != gen) return@launch
             _state.update { st ->
                 val nextMap = st.probeResults.toMutableMap().apply { put(entry.url, res) }.toImmutableMap()
+                val nextStatus = if (st.activeUrl.equals(entry.url, ignoreCase = true)) {
+                    if (res.reachable) ServerConnectionStatus.CONNECTED else ServerConnectionStatus.FAILED
+                } else {
+                    st.status
+                }
                 st.copy(
-                    status = if (res.reachable) ServerConnectionStatus.CONNECTED else ServerConnectionStatus.FAILED,
+                    status = nextStatus,
                     probeResults = nextMap,
                 )
             }
@@ -298,6 +317,7 @@ class ServerAddressManager(
         reason: String,
         probeAll: Boolean = true,
     ): Boolean = probeMutex.withLock {
+        val gen = sessionGeneration.get()
         val current = _state.value
         val entries = current.addresses
         if (entries.isEmpty()) return false
@@ -308,6 +328,7 @@ class ServerAddressManager(
 
         for (entry in entries) {
             val res = probeEndpoint(entry.url, PROBE_TIMEOUT_MS)
+            if (sessionGeneration.get() != gen) return@withLock false
             results[entry.url] = res
             if (chosen == null && res.reachable) {
                 chosen = entry
@@ -315,6 +336,7 @@ class ServerAddressManager(
             }
         }
 
+        if (sessionGeneration.get() != gen) return@withLock false
         val immutableResults = results.toImmutableMap()
         if (chosen != null) {
             val changed = !chosen.url.equals(_state.value.activeUrl, ignoreCase = true)
@@ -359,6 +381,7 @@ class ServerAddressManager(
         }
 
         return probeMutex.withLock {
+            val gen = sessionGeneration.get()
             val latest = _state.value
             if (!latest.activeUrl.equals(failedUrl, ignoreCase = true) && latest.activeUrl.isNotBlank()) {
                 return@withLock latest.activeUrl
@@ -372,6 +395,7 @@ class ServerAddressManager(
             val candidates = latest.addresses.filterNot { it.url.equals(failedUrl, ignoreCase = true) }
             for (candidate in candidates) {
                 val res = probeEndpoint(candidate.url, PROBE_TIMEOUT_MS)
+                if (sessionGeneration.get() != gen) return@withLock null
                 results[candidate.url] = res
                 if (res.reachable) {
                     _state.update {
@@ -388,6 +412,7 @@ class ServerAddressManager(
                 }
             }
 
+            if (sessionGeneration.get() != gen) return@withLock null
             _state.update {
                 it.copy(
                     status = ServerConnectionStatus.FAILED,

@@ -276,7 +276,7 @@ class Media3PlayerController(
     }
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mediaLoadGen = AtomicInteger(0)
-    private val loadedFontUrls = mutableSetOf<String>()
+    private val loadedFontUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val _state = MutableStateFlow(
         PlayerEngineState(
             isReady = true,
@@ -328,6 +328,9 @@ class Media3PlayerController(
     private val _subtitleCues = MutableStateFlow<List<AndroidSubtitleCue>>(emptyList())
     val subtitleCues: StateFlow<List<AndroidSubtitleCue>> = _subtitleCues.asStateFlow()
 
+    private val _hasActiveAssSubtitle = MutableStateFlow(false)
+    val hasActiveAssSubtitle: StateFlow<Boolean> = _hasActiveAssSubtitle.asStateFlow()
+
     private val _events = MutableSharedFlow<PlayerEvent>(extraBufferCapacity = 16)
     override val events: SharedFlow<PlayerEvent> = _events.asSharedFlow()
 
@@ -342,6 +345,11 @@ class Media3PlayerController(
 
     @Volatile
     private var activeSubtitleIsAss: Boolean = false
+
+    private fun setActiveSubtitleIsAss(active: Boolean) {
+        activeSubtitleIsAss = active
+        _hasActiveAssSubtitle.value = active
+    }
 
     @Volatile
     private var attachedSurfaceView: SurfaceView? = null
@@ -459,7 +467,7 @@ class Media3PlayerController(
 
     private fun releasePlaybackResourcesOnMain() {
         _subtitleCues.value = emptyList()
-        activeSubtitleIsAss = false
+        setActiveSubtitleIsAss(false)
         trackMappings.clear()
         extraExternalSubtitles.clear()
         lastLoadOptions = null
@@ -517,7 +525,7 @@ class Media3PlayerController(
             val gen = mediaLoadGen.incrementAndGet()
             val startPosMs = (options.startSeconds * 1000.0).toLong().coerceAtLeast(0L)
 
-            activeSubtitleIsAss = false
+            setActiveSubtitleIsAss(false)
             _state.update {
                 it.copy(
                     status = PlayerPlaybackStatus.LOADING,
@@ -1076,7 +1084,7 @@ class Media3PlayerController(
                     val isAssMime = selectedSubTrack?.codec?.lowercase()?.let {
                         it == MimeTypes.TEXT_SSA.lowercase() || it.contains("ssa") || it.contains("ass")
                     } == true
-                    activeSubtitleIsAss = isAssMime || selectedSubTrack?.isAssOrSsa == true
+                    setActiveSubtitleIsAss(isAssMime || selectedSubTrack?.isAssOrSsa == true)
                     if (activeSubtitleIsAss) {
                         _subtitleCues.value = emptyList()
                         applySubtitleScaleToAss(_state.value.subtitleStyle.scale)
@@ -1094,11 +1102,12 @@ class Media3PlayerController(
                                 }
                             }
                         }
+                        val preferredSubOrder = pendingPreferredSubtitleOrder
                         if (pendingDisableSubtitles) {
                             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                             changed = true
-                        } else if (pendingPreferredSubtitleOrder != null) {
-                            subs.getOrNull(pendingPreferredSubtitleOrder!!)?.let { targetTrack ->
+                        } else if (preferredSubOrder != null) {
+                            subs.getOrNull(preferredSubOrder)?.let { targetTrack ->
                                 trackMappings[targetTrack.id]?.let { (group, idx) ->
                                     builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                                     builder.setOverrideForType(TrackSelectionOverride(group, idx))

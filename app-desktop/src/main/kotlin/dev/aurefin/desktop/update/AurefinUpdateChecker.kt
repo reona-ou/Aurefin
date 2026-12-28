@@ -46,8 +46,29 @@ data class SemVer(
             preRelease == null && other.preRelease == null -> 0
             preRelease == null -> 1 // stable > pre-release
             other.preRelease == null -> -1
-            else -> preRelease.compareTo(other.preRelease, ignoreCase = true)
+            else -> comparePreRelease(preRelease, other.preRelease)
         }
+    }
+
+    private fun comparePreRelease(a: String, b: String): Int {
+        val partsA = a.split('.')
+        val partsB = b.split('.')
+        val minLen = minOf(partsA.size, partsB.size)
+        for (i in 0 until minLen) {
+            val segA = partsA[i]
+            val segB = partsB[i]
+            if (segA == segB) continue
+            val numA = if (segA.isNotEmpty() && segA.all { it.isDigit() }) segA.toLongOrNull() else null
+            val numB = if (segB.isNotEmpty() && segB.all { it.isDigit() }) segB.toLongOrNull() else null
+            val cmp = when {
+                numA != null && numB != null -> numA.compareTo(numB)
+                numA != null -> -1
+                numB != null -> 1
+                else -> segA.compareTo(segB)
+            }
+            if (cmp != 0) return cmp
+        }
+        return partsA.size.compareTo(partsB.size)
     }
 
     override fun toString(): String = buildString {
@@ -113,7 +134,7 @@ class AurefinUpdateChecker(
         val cached = etagCache[feedUrl]
         val fetchResult = runCatching {
             val requestBuilder = HttpRequest.newBuilder()
-                .uri(URI.create(feedUrl))
+                .uri(parseAllowedHttpUri(feedUrl))
                 .timeout(Duration.ofSeconds(12))
                 .header("Accept", "application/vnd.github+json, application/json")
                 .header("User-Agent", "Aurefin/$currentVersion (${platformArchProvider()})")
@@ -222,7 +243,7 @@ class AurefinUpdateChecker(
             }
 
             val request = HttpRequest.newBuilder()
-                .uri(URI.create(asset.downloadUrl))
+                .uri(parseAllowedHttpUri(asset.downloadUrl))
                 .timeout(Duration.ofMinutes(5))
                 .header("User-Agent", "Aurefin/${currentVersionProvider()}")
                 .GET()
@@ -349,9 +370,18 @@ class AurefinUpdateChecker(
     }
 
     override fun openReleasePage(url: String): Result<Unit> = runCatching {
+        val uri = parseAllowedHttpUri(url)
         if (Desktop.isDesktopSupported()) {
-            Desktop.getDesktop().browse(URI.create(url))
+            Desktop.getDesktop().browse(uri)
         }
+    }
+
+    private fun parseAllowedHttpUri(rawUrl: String): URI {
+        val uri = URI.create(rawUrl.trim())
+        val scheme = uri.scheme?.lowercase(Locale.US)
+        require(scheme == "https" || scheme == "http") { "仅允许 http/https 更新链接：$rawUrl" }
+        require(!uri.host.isNullOrBlank()) { "更新链接缺少有效主机名：$rawUrl" }
+        return uri
     }
 
     internal fun parseReleasePayload(rawJson: String, platformArch: String): UpdateReleaseInfo? {

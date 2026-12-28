@@ -3,6 +3,7 @@ package dev.aurefin.feature.search
 import dev.aurefin.core.database.CachedMediaItem
 import dev.aurefin.core.database.CachedSession
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
+import dev.aurefin.core.jellyfin.JellyfinErrorMapper
 import dev.aurefin.core.jellyfin.JellyfinGlobalSearchResult
 import dev.aurefin.core.jellyfin.JellyfinMediaSummary
 import kotlinx.collections.immutable.persistentListOf
@@ -105,7 +106,11 @@ class SearchController(
                                 episodes = persistentListOf(),
                                 collections = persistentListOf(),
                                 people = persistentListOf(),
-                                errorMessage = "搜索失败：${err.message ?: "请检查网络连接"}",
+                                errorMessage = if (JellyfinErrorMapper.isUnauthorizedError(err)) {
+                                    null
+                                } else {
+                                    "搜索失败：${JellyfinErrorMapper.toUserMessage(err)}"
+                                },
                             )
                         },
                     )

@@ -1,10 +1,11 @@
 package dev.aurefin.android
 
+import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Process
-import android.app.UiModeManager
 import android.view.SurfaceView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -90,6 +91,7 @@ class AndroidAurefinPlatformHost(
     private val adjustSystemVolume: (deltaSteps: Int) -> Unit = {},
     private val updatePipState: (videoWidth: Int, videoHeight: Int, isPlaying: Boolean) -> Unit = { _, _, _ -> },
     private val onImmersiveChanged: (Boolean) -> Unit = {},
+    private val setPlaybackOrientation: (Int) -> Unit = {},
 ) : AurefinPlatformHost {
     private val isTelevision: Boolean = isTelevisionUiMode(context)
 
@@ -165,8 +167,7 @@ class AndroidAurefinPlatformHost(
                         }
                     }
                     override fun onDesktopDoubleClick() {
-                        latestOnToggleFullscreen()
-                        controller.pokeOsd()
+                        controller.togglePlayPauseFromGesture()
                     }
                     override fun onCenterDoubleTap() = controller.togglePlayPauseFromGesture()
                     override fun onSideDoubleTapSeek(deltaSeconds: Double, accumulatedSeconds: Int) {
@@ -190,6 +191,14 @@ class AndroidAurefinPlatformHost(
             updatePipState(engineState.videoWidth, engineState.videoHeight, engineState.isPlaying)
         }
 
+        LaunchedEffect(engineState.videoWidth, engineState.videoHeight) {
+            if (!isTelevision) {
+                setPlaybackOrientation(
+                    resolveAndroidPlaybackOrientation(engineState.videoWidth, engineState.videoHeight),
+                )
+            }
+        }
+
         val shouldKeepScreenOn = engineState.shouldKeepScreenOn
         LaunchedEffect(shouldKeepScreenOn) {
             setKeepScreenOn(shouldKeepScreenOn)
@@ -198,6 +207,9 @@ class AndroidAurefinPlatformHost(
         DisposableEffect(controller) {
             onImmersiveChanged(true)
             setImmersiveSystemBars(true)
+            if (!isTelevision) {
+                setPlaybackOrientation(resolveAndroidPlaybackOrientation(0, 0))
+            }
             onRegisterKeyEventHandler { keyEvent ->
                 controller.handleKeyEvent(
                     event = keyEvent,
@@ -213,6 +225,9 @@ class AndroidAurefinPlatformHost(
                 updatePipState(0, 0, false)
                 setKeepScreenOn(false)
                 setScreenBrightness(-1f)
+                if (!isTelevision) {
+                    setPlaybackOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+                }
                 setImmersiveSystemBars(false)
                 onImmersiveChanged(false)
                 controller.stop()
@@ -277,6 +292,7 @@ class AndroidAurefinPlatformHost(
                 isFullscreen = isFullscreen,
                 onToggleFullscreen = onToggleFullscreen,
                 onBack = onBack,
+                supportsFullscreenToggle = false,
                 touchGestureEngine = touchGestureEngine,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -552,7 +568,7 @@ internal fun isTelevisionUiMode(context: Context): Boolean {
 @Suppress("DEPRECATION")
 internal fun readAppVersionName(context: Context): String = runCatching {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName
-}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.1.0"
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.3.0"
 
 internal fun currentAbi(): String {
     val abis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS

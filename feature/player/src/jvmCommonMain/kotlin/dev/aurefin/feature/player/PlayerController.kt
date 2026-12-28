@@ -116,6 +116,9 @@ class PlayerSessionController(
     private var debouncedReportJob: Job? = null
     private var nextEpisodeCountdownJob: Job? = null
     private var playbackLoadJob: Job? = null
+    private var prefsInitJob: Job? = null
+    private var chaptersJob: Job? = null
+    private var segmentsJob: Job? = null
 
     @Volatile
     private var osdHideDeadlineMs: Long = 0L
@@ -199,7 +202,8 @@ class PlayerSessionController(
 
         mpvController.setStatsObservingEnabled(_uiState.value.showStatsOverlay)
         val initial = currentLaunch
-        scope.launch {
+        prefsInitJob?.cancel()
+        prefsInitJob = scope.launch {
             val prefs = runCatching { localStore.loadPlayerPreferences() }.getOrDefault(PlayerPreferences())
             mpvController.setSubtitleDelay(prefs.subtitleDelaySeconds)
             mpvController.setSubtitleStyle(
@@ -255,9 +259,11 @@ class PlayerSessionController(
             )
         }
 
+        chaptersJob?.cancel()
+        chaptersJob = null
         if (launch.chapters.isEmpty()) {
             val targetItemId = launch.itemId
-            scope.launch {
+            chaptersJob = scope.launch {
                 jellyfinClient.fetchItemChapters(targetItemId).onSuccess { chapters ->
                     if (chapters.isNotEmpty() && _uiState.value.launch.itemId == targetItemId) {
                         _uiState.update { it.copy(chapters = chapters) }
@@ -267,7 +273,8 @@ class PlayerSessionController(
         }
 
         val segmentItemId = launch.itemId
-        scope.launch {
+        segmentsJob?.cancel()
+        segmentsJob = scope.launch {
             jellyfinClient.fetchMediaSegments(segmentItemId).onSuccess { segments ->
                 if (_uiState.value.launch.itemId == segmentItemId) {
                     _uiState.update { it.copy(mediaSegments = segments) }
@@ -1425,6 +1432,9 @@ class PlayerSessionController(
     fun stop() {
         if (!stopped.compareAndSet(false, true)) return
         loadGeneration.incrementAndGet()
+        prefsInitJob?.cancel()
+        chaptersJob?.cancel()
+        segmentsJob?.cancel()
         playbackLoadJob?.cancel()
         osdHideJob?.cancel()
         toastHideJob?.cancel()

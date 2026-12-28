@@ -6,6 +6,7 @@ import dev.aurefin.core.database.CachedMediaItem
 import dev.aurefin.core.database.CachedSession
 import dev.aurefin.core.database.HomeSectionKey
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
+import dev.aurefin.core.jellyfin.JellyfinErrorMapper
 import dev.aurefin.core.jellyfin.JellyfinMediaSummary
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -214,7 +215,9 @@ class HomeController(
             _state.update {
                 it.copy(
                     isSyncing = false,
-                    errorMessage = syncError?.let { err -> "后台刷新失败：${err.message ?: "请检查网络"}" },
+                    errorMessage = syncError?.takeUnless { err -> JellyfinErrorMapper.isUnauthorizedError(err) }?.let { err ->
+                        "后台刷新失败：${JellyfinErrorMapper.toUserMessage(err)}"
+                    },
                 )
             }
         }

@@ -40,6 +40,7 @@ class AurefinLocalStore(
     }
 
     suspend fun saveActiveSession(session: CachedSession) = withContext(ioDispatcher) {
+        val encryptedToken = SessionTokenCipher.encrypt(session.accessToken)
         queries.transaction {
             queries.deactivateAllSessions()
             queries.upsertSession(
@@ -48,7 +49,7 @@ class AurefinLocalStore(
                 server_url = session.serverUrl,
                 user_id = session.userId,
                 username = session.username,
-                access_token = session.accessToken,
+                access_token = encryptedToken,
                 device_id = session.deviceId,
                 is_active = 1L,
                 updated_at = session.updatedAt,
@@ -369,9 +370,9 @@ class AurefinLocalStore(
         const val PREF_APPEARANCE_MODE = "ui.appearance_mode"
         const val PREF_APP_LANGUAGE = "ui.app_language"
         const val PREF_NAV_RAIL_EXPANDED = "ui.nav_rail_expanded"
-        const val PREF_REDUCE_MOTION = "ui.reduce_motion"
         const val PREF_TOUCH_MODE = "ui.touch_mode"
         const val PREF_SERVER_AUTO_SWITCH = "server.auto_switch_enabled"
+        const val PREF_LAST_SERVER_URL = "login.last_server_url"
 
         fun serverAddressesKey(serverId: String): String = "server.addresses.$serverId"
     }
@@ -409,7 +410,7 @@ class AurefinLocalStore(
         serverUrl = server_url,
         userId = user_id,
         username = username,
-        accessToken = access_token,
+        accessToken = SessionTokenCipher.decrypt(access_token),
         deviceId = device_id,
         isActive = is_active != 0L,
         updatedAt = updated_at,

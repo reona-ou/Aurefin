@@ -7,12 +7,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.JellyfinOptions
 import org.jellyfin.sdk.api.client.ApiClient
@@ -92,6 +97,11 @@ class AurefinJellyfinClient(
 
     private val _activeServerUrl = MutableStateFlow("")
     val activeServerUrl: StateFlow<String> = _activeServerUrl.asStateFlow()
+
+    private val _sessionExpiredEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val sessionExpiredEvents: SharedFlow<Unit> = _sessionExpiredEvents.asSharedFlow()
+
+    private val sessionExpiredEmitted = AtomicBoolean(false)
 
     fun setFailoverHandler(handler: (suspend (failedUrl: String) -> String?)?) {
         failoverHandler = handler
@@ -233,6 +243,7 @@ class AurefinJellyfinClient(
             activeUserId = user.id
             activeDeviceId = deviceId
             activeAccessToken = token
+            sessionExpiredEmitted.set(false)
             _activeServerUrl.value = server.url.trimEnd('/')
 
             JellyfinAuthSession(
@@ -284,6 +295,7 @@ class AurefinJellyfinClient(
             activeApi = api
             activeUserId = user.id
             activeAccessToken = token
+            sessionExpiredEmitted.set(false)
             _activeServerUrl.value = server.url.trimEnd('/')
 
             JellyfinAuthSession(
@@ -309,6 +321,7 @@ class AurefinJellyfinClient(
         activeDeviceId = session.deviceId
         activeUserId = UUID.fromString(session.userId)
         activeAccessToken = session.accessToken
+        sessionExpiredEmitted.set(false)
         _activeServerUrl.value = normalized
         activeApi = sdk.createApi(
             baseUrl = normalized,
@@ -317,11 +330,30 @@ class AurefinJellyfinClient(
         )
     }
 
+    /**
+     * Best-effort server-side session revocation (`POST /Sessions/Logout`) with bounded timeout,
+     * followed unconditionally by [clearSession] so local sign-out never blocks on network failures.
+     */
+    suspend fun logoutSession(timeoutMs: Long = 3_000L) {
+        val api = activeApi
+        if (api != null) {
+            withContext(Dispatchers.IO) {
+                withTimeoutOrNull(timeoutMs) {
+                    runSuspendCatching {
+                        api.sessionApi.reportSessionEnded()
+                    }
+                }
+            }
+        }
+        clearSession()
+    }
+
     fun clearSession() {
         adminGateCache.clear()
         activeApi = null
         activeUserId = null
         activeAccessToken = null
+        sessionExpiredEmitted.set(false)
         _activeServerUrl.value = ""
     }
 
@@ -383,6 +415,14 @@ class AurefinJellyfinClient(
         Unit
     }
 
+    private fun notifyIfSessionExpired(error: Throwable?) {
+        if (error != null && activeAccessToken != null && JellyfinErrorMapper.isUnauthorizedError(error)) {
+            if (sessionExpiredEmitted.compareAndSet(false, true)) {
+                _sessionExpiredEvents.tryEmit(Unit)
+            }
+        }
+    }
+
     private suspend fun <T> executeWithFailover(
         block: suspend (ApiClient) -> T,
     ): Result<T> = withContext(Dispatchers.IO) {
@@ -391,6 +431,7 @@ class AurefinJellyfinClient(
         if (firstResult.isSuccess) return@withContext firstResult
 
         val err = firstResult.exceptionOrNull()
+        notifyIfSessionExpired(err)
         val failedUrl = firstApi.baseUrl?.trimEnd('/').orEmpty()
         val handler = failoverHandler
         if (err != null && handler != null && failedUrl.isNotBlank() && isFailoverEligible(err)) {
@@ -399,7 +440,11 @@ class AurefinJellyfinClient(
                 switchBaseUrl(switchedUrl)
                 val retryApi = runSuspendCatching { requireApi() }.getOrNull()
                 if (retryApi != null) {
-                    return@withContext runSuspendCatching { block(retryApi) }
+                    val retryResult = runSuspendCatching { block(retryApi) }
+                    if (retryResult.isFailure) {
+                        notifyIfSessionExpired(retryResult.exceptionOrNull())
+                    }
+                    return@withContext retryResult
                 }
             }
         }
@@ -1316,6 +1361,9 @@ class AurefinJellyfinClient(
             originalTitle = originalTitle,
             seriesId = seriesId?.toString(),
             seriesName = seriesName,
+            seasonId = seasonId?.toString(),
+            seasonNumber = parentIndexNumber,
+            episodeNumber = indexNumber,
             tagline = taglines?.firstOrNull(),
             overview = overview,
             productionYear = productionYear,

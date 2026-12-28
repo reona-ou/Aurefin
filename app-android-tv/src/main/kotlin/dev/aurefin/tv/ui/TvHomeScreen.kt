@@ -1,0 +1,394 @@
+package dev.aurefin.tv.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.aurefin.core.database.CachedLibraryView
+import dev.aurefin.core.database.CachedMediaItem
+import dev.aurefin.core.image.AurefinBackdropImage
+import dev.aurefin.feature.home.HomeController
+import java.util.Locale
+
+@Composable
+fun TvHomeScreen(
+    controller: HomeController,
+    listState: LazyListState,
+    contentEntryRequester: FocusRequester,
+    activeRailRequester: FocusRequester,
+    restoreFocusKey: String?,
+    onClearRestoreFocusKey: () -> Unit,
+    onRememberFocusKey: (String) -> Unit,
+    onOpenDetail: (CachedMediaItem) -> Unit,
+    onOpenLibrary: (CachedLibraryView) -> Unit,
+) {
+    val state by controller.state.collectAsState()
+    val colors = MaterialTheme.colorScheme
+    val featuredItem = state.heroItems.firstOrNull() ?: state.latestItems.firstOrNull()
+    val restoreRequester = remember { FocusRequester() }
+
+    LaunchedEffect(restoreFocusKey, state.continueWatching.size, state.nextUp.size, state.latestItems.size) {
+        if (restoreFocusKey != null) {
+            runCatching { restoreRequester.requestFocus() }
+            onClearRestoreFocusKey()
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(start = 32.dp, end = 40.dp, top = 28.dp, bottom = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .focusGroup(),
+    ) {
+        if (featuredItem != null) {
+            item(key = "tv_home_hero") {
+                TvHomeHeroBanner(
+                    serverUrl = state.serverUrl,
+                    item = featuredItem,
+                    isSyncing = state.isSyncing,
+                    primaryButtonModifier = Modifier
+                        .then(
+                            if (restoreFocusKey == "hero:${featuredItem.id}") {
+                                Modifier.focusRequester(restoreRequester)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .tvBridgeLeftToRail(activeRailRequester),
+                    onOpenDetail = {
+                        onRememberFocusKey("hero:${featuredItem.id}")
+                        onOpenDetail(featuredItem)
+                    },
+                    onRefresh = { controller.refresh() },
+                )
+            }
+        } else {
+            item(key = "tv_home_empty") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = if (state.isSyncing) "正在同步媒体库…" else "欢迎使用 Aurefin TV",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = colors.onBackground,
+                    )
+                    state.errorMessage?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.error,
+                        )
+                    }
+                    TvButton(
+                        label = "刷新首页",
+                        icon = Icons.Rounded.Refresh,
+                        primary = true,
+                        onClick = { controller.refresh() },
+                        modifier = Modifier.tvBridgeLeftToRail(activeRailRequester),
+                    )
+                }
+            }
+        }
+
+        if (state.continueWatching.isNotEmpty()) {
+            item(key = "tv_home_continue") {
+                TvHomeShelfHeader(title = "继续观看")
+                Spacer(Modifier.height(12.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
+                        .focusRestorer(),
+                ) {
+                    itemsIndexed(state.continueWatching, key = { _, it -> "cw_${it.id}" }) { index, item ->
+                        val focusKey = "cw:${item.id}"
+                        TvLandscapeCard(
+                            serverUrl = state.serverUrl,
+                            item = item,
+                            onClick = {
+                                onRememberFocusKey(focusKey)
+                                onOpenDetail(item)
+                            },
+                            modifier = Modifier
+                                .then(
+                                    if (restoreFocusKey == focusKey) {
+                                        Modifier.focusRequester(restoreRequester)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .then(
+                                    if (index == 0) {
+                                        Modifier.tvBridgeLeftToRail(activeRailRequester)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.nextUp.isNotEmpty()) {
+            item(key = "tv_home_next_up") {
+                TvHomeShelfHeader(title = "接下来")
+                Spacer(Modifier.height(12.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
+                        .focusRestorer(),
+                ) {
+                    itemsIndexed(state.nextUp, key = { _, it -> "nu_${it.id}" }) { index, item ->
+                        val focusKey = "nu:${item.id}"
+                        TvLandscapeCard(
+                            serverUrl = state.serverUrl,
+                            item = item,
+                            onClick = {
+                                onRememberFocusKey(focusKey)
+                                onOpenDetail(item)
+                            },
+                            modifier = Modifier
+                                .then(
+                                    if (restoreFocusKey == focusKey) {
+                                        Modifier.focusRequester(restoreRequester)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .then(
+                                    if (index == 0) {
+                                        Modifier.tvBridgeLeftToRail(activeRailRequester)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.libraries.isNotEmpty()) {
+            item(key = "tv_home_libraries") {
+                TvHomeShelfHeader(title = "媒体库")
+                Spacer(Modifier.height(12.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
+                        .focusRestorer(),
+                ) {
+                    itemsIndexed(state.libraries, key = { _, it -> "lib_${it.id}" }) { index, lib ->
+                        TvLibraryCard(
+                            serverUrl = state.serverUrl,
+                            library = lib,
+                            onClick = { onOpenLibrary(lib) },
+                            modifier = if (index == 0) {
+                                Modifier.tvBridgeLeftToRail(activeRailRequester)
+                            } else {
+                                Modifier
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.latestItems.isNotEmpty()) {
+            item(key = "tv_home_latest") {
+                TvHomeShelfHeader(title = "最新添加")
+                Spacer(Modifier.height(12.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
+                        .focusRestorer(),
+                ) {
+                    itemsIndexed(state.latestItems, key = { _, it -> "latest_${it.id}" }) { index, item ->
+                        val focusKey = "latest:${item.id}"
+                        TvPosterCard(
+                            serverUrl = state.serverUrl,
+                            item = item,
+                            onClick = {
+                                onRememberFocusKey(focusKey)
+                                onOpenDetail(item)
+                            },
+                            modifier = Modifier
+                                .then(
+                                    if (restoreFocusKey == focusKey) {
+                                        Modifier.focusRequester(restoreRequester)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .then(
+                                    if (index == 0) {
+                                        Modifier.tvBridgeLeftToRail(activeRailRequester)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvHomeShelfHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+}
+
+@Composable
+private fun TvHomeHeroBanner(
+    serverUrl: String,
+    item: CachedMediaItem,
+    isSyncing: Boolean,
+    primaryButtonModifier: Modifier,
+    onOpenDetail: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(24.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(276.dp)
+            .clip(shape)
+            .background(colors.surfaceContainerHigh),
+    ) {
+        AurefinBackdropImage(
+            serverUrl = serverUrl,
+            itemId = item.backdropItemId ?: item.id,
+            imageTag = item.backdropImageTag,
+            fallbackPrimaryItemId = item.id,
+            fallbackPrimaryTag = item.primaryImageTag,
+            targetWidth = 800.dp,
+            contentDescription = item.name,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.88f),
+                            Color.Black.copy(alpha = 0.52f),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(0.65f)
+                .padding(32.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.headlineLarge,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            val meta = buildList {
+                item.productionYear?.let { add(it.toString()) }
+                item.officialRating?.takeIf { it.isNotBlank() }?.let { add(it) }
+                item.communityRating?.let { add("★ ${String.format(Locale.US, "%.1f", it)}") }
+                formatTvRuntime(item.runtimeTicks)?.let { add(it) }
+            }.joinToString("  ·  ")
+
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White.copy(alpha = 0.82f),
+                    maxLines = 1,
+                )
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.focusGroup(),
+            ) {
+                TvButton(
+                    label = "查看详情",
+                    icon = Icons.Rounded.PlayArrow,
+                    primary = true,
+                    onClick = onOpenDetail,
+                    modifier = primaryButtonModifier,
+                )
+                TvButton(
+                    label = if (isSyncing) "刷新中…" else "刷新",
+                    icon = Icons.Rounded.Refresh,
+                    enabled = !isSyncing,
+                    onClick = onRefresh,
+                )
+            }
+        }
+    }
+}

@@ -40,6 +40,7 @@ kotlin {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.compose.ui)
+            implementation(libs.slf4j.simple)
         }
     }
 }

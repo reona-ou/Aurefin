@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Dark tonal M3E backdrop -->
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="320"
+                android:endY="180"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item
+                    android:color="#FF141933"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF0C1022"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle primary accent circle -->
+    <path
+        android:fillColor="#222C42"
+        android:pathData="M160,90m-68,0a68,68 0,1 1,136 0a68,68 0,1 1,-136 0" />
+
+    <!-- Stylized Aurefin play mark -->
+    <path
+        android:fillColor="#5B7CFA"
+        android:pathData="M138,56L196,90L138,124Z" />
+
+    <path
+        android:fillColor="#C6D5FF"
+        android:pathData="M150,71L183,90L150,109Z" />
+</vector>

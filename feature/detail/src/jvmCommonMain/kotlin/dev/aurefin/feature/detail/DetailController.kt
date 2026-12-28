@@ -7,11 +7,13 @@ import dev.aurefin.core.image.HctSeedColorExtractor
 import dev.aurefin.core.image.JellyfinImageUrlBuilder
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
 import dev.aurefin.core.jellyfin.JellyfinEpisodeSummary
+import dev.aurefin.core.jellyfin.JellyfinErrorMapper
 import dev.aurefin.core.jellyfin.JellyfinMediaSummary
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class DetailController(
     private val session: CachedSession,
@@ -74,6 +77,7 @@ class DetailController(
     private var loadJob: Job? = null
     private var episodeJob: Job? = null
     private var urlSyncJob: Job? = null
+    private var sameSeasonEpisodesDeferred: Deferred<ImmutableList<JellyfinEpisodeSummary>>? = null
 
     init {
         urlSyncJob = scope.launch {
@@ -100,6 +104,7 @@ class DetailController(
             val cachedEpisodes = cachedSelectedSeasonId?.let { initialBundle?.episodesBySeason?.get(it) }
             val seedItemType = prefetched?.itemType ?: seedItem.itemType
             val isLikelySeries = seedItemType.equals("Series", ignoreCase = true)
+            val isLikelyEpisode = seedItemType.equals("Episode", ignoreCase = true)
             val isLikelyPlaylist = seedItemType.equals("Playlist", ignoreCase = true)
             val isLikelyContainer = isLikelyPlaylist || seedItemType.equals("BoxSet", ignoreCase = true)
 
@@ -147,6 +152,31 @@ class DetailController(
                 } else {
                     null
                 }
+                val episodeSeasonJob = if (isLikelyEpisode) {
+                    async {
+                        val resolvedDetail = prefetched ?: detailDeferred?.await()?.getOrNull()
+                        val resolvedSeriesId = resolvedDetail?.seriesId ?: seedItem.seriesId
+                        val resolvedSeasonId = resolvedDetail?.seasonId
+                        val targetSeasonNumber = resolvedDetail?.seasonNumber ?: seedItem.seasonNumber
+                        if (resolvedSeriesId.isNullOrBlank()) {
+                            persistentListOf()
+                        } else {
+                            val fetched = jellyfinClient.fetchEpisodes(
+                                seriesId = resolvedSeriesId,
+                                seasonId = resolvedSeasonId,
+                            ).getOrNull().orEmpty()
+                            val scoped = if (resolvedSeasonId == null && targetSeasonNumber != null) {
+                                fetched.filter { it.seasonNumber == targetSeasonNumber }.ifEmpty { fetched }
+                            } else {
+                                fetched
+                            }
+                            scoped.distinctBy { it.id }.toImmutableList()
+                        }
+                    }
+                } else {
+                    null
+                }
+                sameSeasonEpisodesDeferred = episodeSeasonJob
 
                 // 1. Publish detail as soon as its own HTTP call returns (no color/HCT gating, no quiet window)
                 launch {
@@ -172,7 +202,11 @@ class DetailController(
                         _state.update {
                             it.copy(
                                 isLoading = false,
-                                errorMessage = "加载详情失败：${err?.message ?: "请检查网络"}",
+                                errorMessage = if (JellyfinErrorMapper.isUnauthorizedError(err)) {
+                                    null
+                                } else {
+                                    "加载详情失败：${JellyfinErrorMapper.toUserMessage(err)}"
+                                },
                             )
                         }
                     }
@@ -257,6 +291,21 @@ class DetailController(
                         _state.update {
                             it.copy(
                                 episodes = episodesList,
+                                isLoadingEpisodes = false,
+                            )
+                        }
+                    }
+                }
+
+                if (episodeSeasonJob != null) {
+                    launch {
+                        _state.update { it.copy(isLoadingEpisodes = true) }
+                        val seasonEpisodes = episodeSeasonJob.await()
+                        val resolvedSeasonId = _state.value.detail?.seasonId
+                        _state.update {
+                            it.copy(
+                                selectedSeasonId = resolvedSeasonId ?: it.selectedSeasonId,
+                                episodes = seasonEpisodes,
                                 isLoadingEpisodes = false,
                             )
                         }
@@ -374,36 +423,69 @@ class DetailController(
         }
     }
 
+    suspend fun buildPlaybackRequestAwaitingEpisodes(timeoutMs: Long = 1_500L): PlaybackLaunchRequest {
+        if (_state.value.isEpisode && _state.value.episodes.isEmpty()) {
+            val pending = sameSeasonEpisodesDeferred
+            if (pending != null) {
+                val loaded = withTimeoutOrNull(timeoutMs) { pending.await() }
+                if (!loaded.isNullOrEmpty() && _state.value.episodes.isEmpty()) {
+                    _state.update { it.copy(episodes = loaded, isLoadingEpisodes = false) }
+                }
+            }
+        }
+        return buildPlaybackRequest()
+    }
+
     fun buildPlaybackRequest(episode: JellyfinEpisodeSummary? = null): PlaybackLaunchRequest {
         val current = _state.value
         val serverUrl = current.serverUrl
+        val currentItemId = current.detail?.id ?: seedItem.id
         val fallbackPosterTag = current.detail?.primaryImageTag ?: seedItem.primaryImageTag
-        val fallbackPosterItemId = current.detail?.id ?: seedItem.id
-        val fallbackPosterUrl = JellyfinImageUrlBuilder.smtcThumbnailUrl(serverUrl, fallbackPosterItemId, fallbackPosterTag)
+        val fallbackPosterUrl = JellyfinImageUrlBuilder.smtcThumbnailUrl(serverUrl, currentItemId, fallbackPosterTag)
+        val seriesTitle = if (current.isEpisode) {
+            current.detail?.seriesName?.takeIf { it.isNotBlank() } ?: seedItem.seriesName.orEmpty()
+        } else {
+            current.detail?.name ?: seedItem.name
+        }
+
+        fun formatQueueTitle(ep: JellyfinEpisodeSummary): String {
+            val code = formatEpisodeCode(ep.seasonNumber, ep.episodeNumber)
+            val epLabel = listOf(code, ep.name).filter { it.isNotBlank() }.joinToString(" ")
+            return if (seriesTitle.isNotBlank()) "$seriesTitle · $epLabel" else epLabel
+        }
+
+        fun buildEpisodeQueueEntries(): ImmutableList<PlaybackQueueEntry> = current.episodes.map { ep ->
+            val epThumb = JellyfinImageUrlBuilder.smtcThumbnailUrl(serverUrl, ep.id, ep.primaryImageTag)
+                ?: fallbackPosterUrl
+            PlaybackQueueEntry(
+                itemId = ep.id,
+                title = formatQueueTitle(ep),
+                subtitle = ep.overview,
+                startPositionTicks = ep.playbackPositionTicks,
+                posterUrl = epThumb,
+            )
+        }.toImmutableList()
 
         if (episode != null) {
-            val seriesTitle = current.detail?.name ?: seedItem.name
-            val queue = current.episodes.map { ep ->
-                val code = formatEpisodeCode(ep.seasonNumber, ep.episodeNumber)
-                val epThumb = JellyfinImageUrlBuilder.smtcThumbnailUrl(serverUrl, ep.id, ep.primaryImageTag)
-                    ?: fallbackPosterUrl
-                PlaybackQueueEntry(
-                    itemId = ep.id,
-                    title = "$seriesTitle · $code ${ep.name}".trim(),
-                    subtitle = ep.overview,
-                    startPositionTicks = ep.playbackPositionTicks,
-                    posterUrl = epThumb,
-                )
-            }.toImmutableList()
+            val queue = buildEpisodeQueueEntries()
             val idx = queue.indexOfFirst { it.itemId == episode.id }
-            val epCode = formatEpisodeCode(episode.seasonNumber, episode.episodeNumber)
             val epThumb = JellyfinImageUrlBuilder.smtcThumbnailUrl(serverUrl, episode.id, episode.primaryImageTag)
                 ?: fallbackPosterUrl
+            val isCurrentDetailEpisode = current.isEpisode && episode.id == currentItemId
+            val source = if (isCurrentDetailEpisode) current.activeSource else null
             return PlaybackLaunchRequest(
                 itemId = episode.id,
-                title = "$seriesTitle · $epCode ${episode.name}".trim(),
-                subtitle = episode.overview,
-                startPositionTicks = episode.playbackPositionTicks,
+                title = formatQueueTitle(episode),
+                subtitle = if (isCurrentDetailEpisode) source?.name ?: episode.overview else episode.overview,
+                mediaSourceId = source?.id,
+                audioStreamIndex = if (isCurrentDetailEpisode) current.selectedAudioIndex else null,
+                subtitleStreamIndex = if (isCurrentDetailEpisode) current.selectedSubtitleIndex else null,
+                startPositionTicks = if (isCurrentDetailEpisode) {
+                    current.detail?.playbackPositionTicks ?: episode.playbackPositionTicks
+                } else {
+                    episode.playbackPositionTicks
+                },
+                chapters = if (isCurrentDetailEpisode) current.detail?.chapters ?: persistentListOf() else persistentListOf(),
                 posterUrl = epThumb,
                 episodeQueue = queue,
                 queueIndex = idx,
@@ -417,8 +499,28 @@ class DetailController(
             if (targetEp != null) return buildPlaybackRequest(targetEp)
         }
         val source = current.activeSource
+        if (current.isEpisode && current.episodes.isNotEmpty()) {
+            val queue = buildEpisodeQueueEntries()
+            val idx = queue.indexOfFirst { it.itemId == currentItemId }
+            if (idx >= 0) {
+                val entry = queue[idx]
+                return PlaybackLaunchRequest(
+                    itemId = currentItemId,
+                    title = entry.title,
+                    subtitle = source?.name ?: entry.subtitle,
+                    mediaSourceId = source?.id,
+                    audioStreamIndex = current.selectedAudioIndex,
+                    subtitleStreamIndex = current.selectedSubtitleIndex,
+                    startPositionTicks = current.detail?.playbackPositionTicks ?: seedItem.playbackPositionTicks,
+                    chapters = current.detail?.chapters ?: persistentListOf(),
+                    posterUrl = entry.posterUrl ?: fallbackPosterUrl,
+                    episodeQueue = queue,
+                    queueIndex = idx,
+                )
+            }
+        }
         return PlaybackLaunchRequest(
-            itemId = current.detail?.id ?: seedItem.id,
+            itemId = currentItemId,
             title = current.detail?.name ?: seedItem.name,
             subtitle = source?.name,
             mediaSourceId = source?.id,

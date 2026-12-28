@@ -480,7 +480,15 @@ fun DetailScreen(
                                         text = if (state.isContainer) "播放全部" else playLabel,
                                         icon = Icons.Rounded.PlayArrow,
                                         enabled = containerReady,
-                                        onClick = { onPlay(controller.buildPlaybackRequest()) },
+                                        onClick = {
+                                            if (state.isEpisode && state.isLoadingEpisodes) {
+                                                actionScope.launch {
+                                                    onPlay(controller.buildPlaybackRequestAwaitingEpisodes())
+                                                }
+                                            } else {
+                                                onPlay(controller.buildPlaybackRequest())
+                                            }
+                                        },
                                     )
                                     if (state.canShuffle) {
                                         AurefinMorphingButton(
@@ -675,6 +683,44 @@ fun DetailScreen(
                 items(
                     items = state.episodes,
                     key = { it.id },
+                    contentType = { "episode_row" },
+                ) { ep ->
+                    EpisodeListRow(
+                        serverUrl = state.serverUrl,
+                        episode = ep,
+                        compact = isCompactDetail,
+                        onClick = { onPlay(controller.buildPlaybackRequest(ep)) },
+                        modifier = Modifier.padding(horizontal = detailHPad),
+                    )
+                }
+            }
+
+            // Same-Season Episodes Section for single Episode detail pages
+            if (state.isEpisode && (state.episodes.isNotEmpty() || state.isLoadingEpisodes)) {
+                item(key = "episode_season_header", contentType = "seasons_header") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                    ) {
+                        Text(
+                            text = "本季剧集",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (state.isLoadingEpisodes) {
+                            Text(
+                                text = "加载中...",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                items(
+                    items = state.episodes,
+                    key = { "season_ep_${it.id}" },
                     contentType = { "episode_row" },
                 ) { ep ->
                     EpisodeListRow(

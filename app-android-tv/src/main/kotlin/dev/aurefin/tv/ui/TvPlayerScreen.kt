@@ -1,0 +1,660 @@
+package dev.aurefin.tv.ui
+
+import android.view.SurfaceView
+import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import dev.aurefin.core.database.CachedSession
+import dev.aurefin.core.player.android.Media3PlayerController
+import dev.aurefin.feature.player.PlayerLaunchInput
+import dev.aurefin.feature.player.PlayerSessionController
+import dev.aurefin.tv.TvAppContainer
+import kotlinx.coroutines.delay
+import java.util.Locale
+
+private enum class TvPlayerDrawerMode {
+    AUDIO,
+    SUBTITLE,
+    SPEED,
+}
+
+private val TV_SPEED_OPTIONS = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
+
+/**
+ * 10-foot Android TV fullscreen player:
+ * - Clears Coil memory cache before opening playback to protect ULTRA_LOW devices.
+ * - Mounts `AssSubtitleView` ONLY when `media3Controller.hasActiveAssSubtitle` is true.
+ * - Two-state D-Pad interaction:
+ *   - OSD hidden: LEFT/RIGHT seek ±10s, CENTER/ENTER toggle play/pause, UP/DOWN show OSD, BACK exits.
+ *   - OSD visible: full Compose focus tree, defaults to Play/Pause button; BACK closes drawer -> OSD -> exits.
+ *   - Never intercepts system VOLUME_UP / VOLUME_DOWN / VOLUME_MUTE keys.
+ */
+@Composable
+fun TvPlayerScreen(
+    container: TvAppContainer,
+    session: CachedSession,
+    launch: PlayerLaunchInput,
+    onKeepScreenOn: (Boolean) -> Unit,
+    onExit: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val media3Controller: Media3PlayerController = container.media3Controller
+
+    val playerController = remember(session.serverId, launch.itemId) {
+        PlayerSessionController(
+            session = session,
+            initialLaunch = launch,
+            jellyfinClient = container.jellyfinClient,
+            localStore = container.localStore,
+            mpvController = media3Controller,
+            scope = scope,
+            systemMediaControls = container.systemMediaControls,
+            onRequestExit = onExit,
+            trickplayMaxEntries = container.memoryProfile.trickplayMaxEntries,
+        )
+    }
+
+    val uiState by playerController.uiState.collectAsState()
+    val engineState by playerController.mpvState.collectAsState()
+    val timeState by playerController.timeState.collectAsState()
+    val trackState by playerController.trackState.collectAsState()
+    val hasActiveAss by media3Controller.hasActiveAssSubtitle.collectAsState()
+    val subtitleCues by media3Controller.subtitleCues.collectAsState()
+
+    var osdVisible by remember { mutableStateOf(true) }
+    var activeDrawer by remember { mutableStateOf<TvPlayerDrawerMode?>(null) }
+    var interactionTick by remember { mutableStateOf(0) }
+
+    val playPauseRequester = remember { FocusRequester() }
+    val drawerFocusRequester = remember { FocusRequester() }
+    val hiddenCaptureRequester = remember { FocusRequester() }
+
+    LaunchedEffect(playerController) {
+        // Release UI bitmap memory before allocating MediaCodec buffers.
+        container.clearImageMemoryCache()
+        onKeepScreenOn(true)
+        playerController.start()
+    }
+
+    DisposableEffect(playerController) {
+        onDispose {
+            onKeepScreenOn(false)
+            playerController.stop()
+            media3Controller.detachSurface()
+        }
+    }
+
+    // Manage auto-hide timer when OSD is visible, playing, and no drawer is open.
+    LaunchedEffect(osdVisible, activeDrawer, engineState.isPlaying, interactionTick) {
+        if (osdVisible && activeDrawer == null && engineState.isPlaying && !uiState.isLoadingPlan && uiState.errorMessage == null) {
+            delay(4_500L)
+            osdVisible = false
+        }
+    }
+
+    // Manage deterministic focus handoff across OSD/drawer states.
+    LaunchedEffect(osdVisible, activeDrawer) {
+        when {
+            activeDrawer != null -> runCatching { drawerFocusRequester.requestFocus() }
+            osdVisible -> runCatching { playPauseRequester.requestFocus() }
+            else -> runCatching { hiddenCaptureRequester.requestFocus() }
+        }
+    }
+
+    BackHandler {
+        when {
+            activeDrawer != null -> activeDrawer = null
+            osdVisible -> osdVisible = false
+            else -> onExit()
+        }
+    }
+
+    val bumpOsd: () -> Unit = {
+        osdVisible = true
+        interactionTick++
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // Never hijack system volume keys.
+                if (ev.key == Key.VolumeUp || ev.key == Key.VolumeDown || ev.key == Key.VolumeMute) {
+                    return@onPreviewKeyEvent false
+                }
+                if (!osdVisible && activeDrawer == null) {
+                    when (ev.key) {
+                        Key.DirectionLeft -> {
+                            playerController.seekRelative(-10.0)
+                            true
+                        }
+                        Key.DirectionRight -> {
+                            playerController.seekRelative(+10.0)
+                            true
+                        }
+                        Key.DirectionCenter, Key.Enter, Key.Spacebar -> {
+                            playerController.togglePlayPause()
+                            bumpOsd()
+                            true
+                        }
+                        Key.DirectionUp, Key.DirectionDown -> {
+                            bumpOsd()
+                            true
+                        }
+                        Key.MediaPlayPause -> {
+                            playerController.togglePlayPause()
+                            true
+                        }
+                        else -> false
+                    }
+                } else {
+                    interactionTick++
+                    false
+                }
+            },
+    ) {
+        // 1. Hardware video SurfaceView
+        AndroidView(
+            factory = { ctx ->
+                SurfaceView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    keepScreenOn = true
+                    media3Controller.attachSurfaceView(this)
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // 2. Native libass subtitle surface mounted ONLY when an ASS/SSA track is active
+        if (hasActiveAss) {
+            AndroidView(
+                factory = { ctx ->
+                    media3Controller.createAssSubtitleView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (subtitleCues.isNotEmpty()) {
+            // Standard text subtitles (SRT / VTT / etc.)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 64.dp, vertical = if (osdVisible) 168.dp else 44.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                subtitleCues.forEach { cue ->
+                    val text = cue.text?.takeIf { it.isNotBlank() } ?: return@forEach
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.58f),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Text(
+                            text = text,
+                            color = Color.White,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Hidden focus anchor when OSD is collapsed so D-Pad keys always reach onPreviewKeyEvent
+        if (!osdVisible) {
+            Box(
+                modifier = Modifier
+                    .size(1.dp)
+                    .align(Alignment.Center)
+                    .focusTarget()
+                    .focusRequester(hiddenCaptureRequester),
+            )
+        }
+
+        // 3. Loading / Error indicators
+        if (uiState.isLoadingPlan || engineState.isBuffering) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Black.copy(alpha = 0.65f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(26.dp),
+                            strokeWidth = 3.dp,
+                        )
+                        Text(
+                            text = if (uiState.isLoadingPlan) "正在准备播放…" else "缓冲中…",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Toast feedback (e.g. seek/speed/track notifications)
+        uiState.toastMessage?.let { msg ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.Black.copy(alpha = 0.78f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 28.dp),
+            ) {
+                Text(
+                    text = msg,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                )
+            }
+        }
+
+        // 5. Two-state OSD overlay
+        if (osdVisible) {
+            // Top bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent),
+                        ),
+                    )
+                    .padding(horizontal = 40.dp, vertical = 28.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = uiState.launch.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val meta = buildList {
+                        uiState.plan?.playMethod?.displayLabel?.let { add(it) }
+                        if (engineState.videoWidth > 0 && engineState.videoHeight > 0) {
+                            add("${engineState.videoWidth}×${engineState.videoHeight}")
+                        }
+                        engineState.videoCodec?.takeIf { it.isNotBlank() }?.let { add(it.uppercase(Locale.US)) }
+                        if (container.maxDirectPlayHeight != null) {
+                            add("上限 ${container.maxDirectPlayHeight}p")
+                        }
+                        if (hasActiveAss) add("ASS")
+                    }.joinToString("  ·  ")
+                    if (meta.isNotEmpty()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White.copy(alpha = 0.78f),
+                        )
+                    }
+                    uiState.errorMessage?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+
+            // Bottom transport controls
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)),
+                        ),
+                    )
+                    .padding(horizontal = 28.dp, vertical = 28.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    val progress = if (timeState.durationSeconds > 0.0) {
+                        (timeState.positionSeconds / timeState.durationSeconds).toFloat().coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Text(
+                            text = formatTvTime(timeState.positionSeconds),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                        )
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.White.copy(alpha = 0.25f),
+                        )
+                        Text(
+                            text = formatTvTime(timeState.durationSeconds),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White.copy(alpha = 0.85f),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusGroup(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TvButton(
+                            label = if (engineState.isPlaying) "暂停" else "播放",
+                            icon = if (engineState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            primary = true,
+                            compact = true,
+                            onClick = {
+                                playerController.togglePlayPause()
+                                bumpOsd()
+                            },
+                            modifier = Modifier.focusRequester(playPauseRequester),
+                        )
+                        TvButton(
+                            label = "-10s",
+                            icon = Icons.Rounded.FastRewind,
+                            compact = true,
+                            onClick = {
+                                playerController.seekRelative(-10.0)
+                                bumpOsd()
+                            },
+                        )
+                        TvButton(
+                            label = "+10s",
+                            icon = Icons.Rounded.FastForward,
+                            compact = true,
+                            onClick = {
+                                playerController.seekRelative(+10.0)
+                                bumpOsd()
+                            },
+                        )
+                        if (uiState.hasPreviousEpisode) {
+                            TvButton(
+                                label = "上一集",
+                                icon = Icons.Rounded.SkipPrevious,
+                                compact = true,
+                                onClick = {
+                                    playerController.playPreviousEpisode()
+                                    bumpOsd()
+                                },
+                            )
+                        }
+                        if (uiState.hasNextEpisode) {
+                            TvButton(
+                                label = "下一集",
+                                icon = Icons.Rounded.SkipNext,
+                                compact = true,
+                                onClick = {
+                                    playerController.playNextEpisode()
+                                    bumpOsd()
+                                },
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TvButton(
+                            label = "音轨",
+                            icon = Icons.Rounded.Audiotrack,
+                            compact = true,
+                            onClick = { activeDrawer = TvPlayerDrawerMode.AUDIO },
+                        )
+                        TvButton(
+                            label = "字幕",
+                            icon = Icons.Rounded.Subtitles,
+                            compact = true,
+                            onClick = { activeDrawer = TvPlayerDrawerMode.SUBTITLE },
+                        )
+                        TvButton(
+                            label = "${engineState.speed}x",
+                            icon = Icons.Rounded.Speed,
+                            compact = true,
+                            onClick = { activeDrawer = TvPlayerDrawerMode.SPEED },
+                        )
+                        TvButton(
+                            label = "退出",
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            compact = true,
+                            onClick = onExit,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 6. Right-side drawer for Audio / Subtitles / Speed
+        activeDrawer?.let { mode ->
+            Surface(
+                shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(340.dp)
+                    .fillMaxHeight(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = when (mode) {
+                            TvPlayerDrawerMode.AUDIO -> "选择音轨"
+                            TvPlayerDrawerMode.SUBTITLE -> "选择字幕"
+                            TvPlayerDrawerMode.SPEED -> "播放倍速"
+                        },
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusGroup(),
+                    ) {
+                        when (mode) {
+                            TvPlayerDrawerMode.AUDIO -> {
+                                items(trackState.audioTracks, key = { it.id }) { track ->
+                                    val selected = track.id == trackState.activeAudioId
+                                    val label = buildString {
+                                        append(track.title.ifBlank { "音轨 ${track.id}" })
+                                        track.language?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+                                    }
+                                    TvChip(
+                                        label = label,
+                                        selected = selected,
+                                        onClick = {
+                                            playerController.selectAudioTrack(track.id)
+                                            activeDrawer = null
+                                            bumpOsd()
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (selected || track == trackState.audioTracks.firstOrNull()) {
+                                                    Modifier.focusRequester(drawerFocusRequester)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                    )
+                                }
+                            }
+
+                            TvPlayerDrawerMode.SUBTITLE -> {
+                                item(key = "sub_off") {
+                                    val offSelected = trackState.activeSubtitleId == null
+                                    TvChip(
+                                        label = "关闭字幕",
+                                        selected = offSelected,
+                                        onClick = {
+                                            playerController.selectSubtitleTrack(null)
+                                            activeDrawer = null
+                                            bumpOsd()
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(if (offSelected) Modifier.focusRequester(drawerFocusRequester) else Modifier),
+                                    )
+                                }
+                                items(trackState.subtitleTracks, key = { it.id }) { track ->
+                                    val selected = track.id == trackState.activeSubtitleId
+                                    val label = buildString {
+                                        append(track.title.ifBlank { "字幕 ${track.id}" })
+                                        track.language?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+                                        if (track.isAssOrSsa) append(" · ASS")
+                                    }
+                                    TvChip(
+                                        label = label,
+                                        selected = selected,
+                                        onClick = {
+                                            playerController.selectSubtitleTrack(track.id)
+                                            activeDrawer = null
+                                            bumpOsd()
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(if (selected) Modifier.focusRequester(drawerFocusRequester) else Modifier),
+                                    )
+                                }
+                            }
+
+                            TvPlayerDrawerMode.SPEED -> {
+                                items(TV_SPEED_OPTIONS, key = { it.toString() }) { speed ->
+                                    val selected = kotlin.math.abs(engineState.speed - speed) < 0.01
+                                    TvChip(
+                                        label = "${speed}x",
+                                        selected = selected,
+                                        onClick = {
+                                            playerController.setSpeed(speed)
+                                            activeDrawer = null
+                                            bumpOsd()
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(if (selected) Modifier.focusRequester(drawerFocusRequester) else Modifier),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    TvButton(
+                        label = "关闭",
+                        onClick = { activeDrawer = null },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatTvTime(seconds: Double): String {
+    val total = seconds.toLong().coerceAtLeast(0L)
+    val h = total / 3600L
+    val m = (total % 3600L) / 60L
+    val s = total % 60L
+    return if (h > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    } else {
+        String.format(Locale.US, "%02d:%02d", m, s)
+    }
+}

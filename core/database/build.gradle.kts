@@ -49,6 +49,8 @@ kotlin {
         }
         desktopMain.dependencies {
             implementation(libs.sqldelight.sqlite.driver)
+            implementation(libs.jna)
+            implementation(libs.jna.platform)
         }
         androidMain.dependencies {
             implementation(libs.sqldelight.android.driver)

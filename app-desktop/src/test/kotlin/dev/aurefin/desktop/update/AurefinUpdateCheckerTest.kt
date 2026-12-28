@@ -311,4 +311,31 @@ class AurefinUpdateCheckerTest {
             tempDir.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun `SemVer compares numeric prerelease segments numerically per SemVer 2_0`() {
+        val rc2 = SemVer.parse("0.3.0-rc.2")!!
+        val rc10 = SemVer.parse("0.3.0-rc.10")!!
+        val numSeg = SemVer.parse("0.3.0-1")!!
+        val alpha = SemVer.parse("0.3.0-alpha")!!
+        val alpha1 = SemVer.parse("0.3.0-alpha.1")!!
+        val stable = SemVer.parse("0.3.0")!!
+
+        assertTrue(rc10 > rc2)
+        assertTrue(numSeg < alpha)
+        assertTrue(alpha < alpha1)
+        assertTrue(rc10 < stable)
+    }
+
+    @Test
+    fun `rejects non-http schemes in openReleasePage and checkForUpdates`() = runBlocking {
+        val checker = AurefinUpdateChecker()
+
+        assertTrue(checker.openReleasePage("file:///C:/Windows/System32/calc.exe").isFailure)
+        assertTrue(checker.openReleasePage("javascript:alert(1)").isFailure)
+        assertTrue(checker.openReleasePage("https://").isFailure)
+
+        val feedResult = checker.checkForUpdates(overrideFeedUrl = "file:///etc/passwd")
+        assertTrue(feedResult is dev.aurefin.feature.settings.UpdateCheckResult.Failed)
+    }
 }

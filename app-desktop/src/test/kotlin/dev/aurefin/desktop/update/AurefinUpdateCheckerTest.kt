@@ -105,6 +105,55 @@ class AurefinUpdateCheckerTest {
     }
 
     @Test
+    fun `prefers matching architecture EXE installer over MSI and portable ZIP in GitHub Releases API`() {
+        val x64Sha = "1111111111111111111111111111111111111111111111111111111111111111"
+        val arm64Sha = "2222222222222222222222222222222222222222222222222222222222222222"
+        val releaseHost = "https://" + "github.com/example/aurefin/releases"
+        val ghJson = """
+            {
+              "tag_name": "v0.4.0",
+              "html_url": "$releaseHost/tag/v0.4.0",
+              "body": "Inno Setup EXE release",
+              "assets": [
+                {
+                  "name": "Aurefin-0.4.0-win-x64-portable.zip",
+                  "browser_download_url": "$releaseHost/download/v0.4.0/Aurefin-0.4.0-win-x64-portable.zip",
+                  "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                },
+                {
+                  "name": "Aurefin-0.4.0-win-x64.msi",
+                  "browser_download_url": "$releaseHost/download/v0.4.0/Aurefin-0.4.0-win-x64.msi",
+                  "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                },
+                {
+                  "name": "Aurefin-0.4.0-win-x64.exe",
+                  "browser_download_url": "$releaseHost/download/v0.4.0/Aurefin-0.4.0-win-x64.exe",
+                  "digest": "sha256:${x64Sha.uppercase()}"
+                },
+                {
+                  "name": "Aurefin-0.4.0-win-arm64.exe",
+                  "browser_download_url": "$releaseHost/download/v0.4.0/Aurefin-0.4.0-win-arm64.exe",
+                  "digest": "sha256:$arm64Sha"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val checker = AurefinUpdateChecker()
+        val x64 = checker.parseReleasePayload(ghJson, "win-x64")
+        assertNotNull(x64)
+        assertEquals("0.4.0", x64.version)
+        assertEquals("Aurefin-0.4.0-win-x64.exe", x64.matchingAsset?.fileName)
+        assertEquals(x64Sha, x64.matchingAsset?.sha256)
+
+        val arm64 = checker.parseReleasePayload(ghJson, "win-arm64")
+        assertNotNull(arm64)
+        assertEquals("0.4.0", arm64.version)
+        assertEquals("Aurefin-0.4.0-win-arm64.exe", arm64.matchingAsset?.fileName)
+        assertEquals(arm64Sha, arm64.matchingAsset?.sha256)
+    }
+
+    @Test
     fun `ignores invalid or non-sha256 GitHub asset digests`() {
         val ghJson = """
             {
@@ -201,6 +250,12 @@ class AurefinUpdateCheckerTest {
         val exeCmd = checker.buildInstallerCommand(Path.of("C:\\temp\\Aurefin-0.2.0-win-x64.exe"), delayForSelfExit = true)
         assertNotNull(exeCmd)
         assertEquals("powershell.exe", exeCmd.first())
+        assertTrue(exeCmd.last().contains("/SILENT"))
+        assertTrue(exeCmd.last().contains("/CLOSEAPPLICATIONS"))
+
+        val directExeCmd = checker.buildInstallerCommand(Path.of("C:\\temp\\Aurefin-0.2.0-win-x64.exe"), delayForSelfExit = false)
+        assertNotNull(directExeCmd)
+        assertTrue(directExeCmd.contains("/SILENT"))
 
         val zipCmd = checker.buildInstallerCommand(Path.of("C:\\temp\\Aurefin-0.2.0-win-x64-portable.zip"), delayForSelfExit = true)
         assertNull(zipCmd)

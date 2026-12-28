@@ -238,11 +238,12 @@ private fun extractSpans(text: CharSequence): List<AndroidSubtitleSpan> {
  *   and [VideoAspectMode] layout scaling.
  */
 data class Media3BufferConfig(
-    val targetBufferBytes: Int = 64 * 1024 * 1024,
-    val minBufferMs: Int = 20_000,
-    val maxBufferMs: Int = 45_000,
+    val targetBufferBytes: Int = 32 * 1024 * 1024,
+    val minBufferMs: Int = 15_000,
+    val maxBufferMs: Int = 30_000,
     val bufferForPlaybackMs: Int = 2_000,
     val bufferForPlaybackAfterRebufferMs: Int = 4_000,
+    val maxAssFontBytes: Long = 32L * 1024L * 1024L,
 )
 
 class Media3PlayerController(
@@ -442,12 +443,49 @@ class Media3PlayerController(
     }
 
     override fun detachSurface() {
+        mediaLoadGen.incrementAndGet()
         onMain {
+            mainHandler.removeCallbacks(positionTicker)
             val sv = attachedSurfaceView
             attachedSurfaceView = null
             if (sv != null) {
                 exoPlayer?.clearVideoSurfaceView(sv)
             }
+            // Release ExoPlayer buffer pool, MediaCodec decoders, and libass OpenGL/font state
+            // when leaving PlayerScreen so Android does not retain 60-150+ MB while browsing.
+            releasePlaybackResourcesOnMain()
+        }
+    }
+
+    private fun releasePlaybackResourcesOnMain() {
+        _subtitleCues.value = emptyList()
+        activeSubtitleIsAss = false
+        trackMappings.clear()
+        extraExternalSubtitles.clear()
+        lastLoadOptions = null
+        synchronized(loadedFontUrls) { loadedFontUrls.clear() }
+        runCatching { loudnessEnhancer?.release() }
+        loudnessEnhancer = null
+        loudnessEnhancerSessionId = C.AUDIO_SESSION_ID_UNSET
+        runCatching { exoPlayer?.release() }
+        exoPlayer = null
+        runCatching { assHandler?.release() }
+        assHandler = null
+        assParserFactory = null
+        _timeState.value = PlayerTimeState()
+        _trackState.value = PlayerTrackState()
+        _statsState.value = PlayerStatsState()
+        _state.update {
+            it.copy(
+                status = PlayerPlaybackStatus.IDLE,
+                isPlaying = false,
+                isBuffering = false,
+                videoCodec = null,
+                videoWidth = 0,
+                videoHeight = 0,
+                fps = 0.0,
+                errorMessage = null,
+            )
         }
     }
 
@@ -522,7 +560,7 @@ class Media3PlayerController(
         fonts: List<SubtitleFontAttachment>,
         httpHeaders: Map<String, String>,
     ) {
-        val maxTotalBytes = 64L * 1024L * 1024L
+        val maxTotalBytes = bufferConfig.maxAssFontBytes.coerceAtLeast(4L * 1024L * 1024L)
         val totalBytes = AtomicLong(0L)
         val loadedCount = AtomicInteger(0)
         val semaphore = Semaphore(4)

@@ -8,3 +8,5 @@ actual fun Modifier.aurefinDesktopPointerEvents(
     onMove: ((PointerEvent) -> Unit)?,
     onScroll: ((PointerEvent) -> Unit)?,
 ): Modifier = this
+
+actual fun Modifier.aurefinHidePointerCursor(hidden: Boolean): Modifier = this

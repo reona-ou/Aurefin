@@ -169,6 +169,12 @@ fun PlayerScreen(
         }.distinctUntilChanged()
     }.collectAsState(initial = controller.shouldOverlayClickThrough(controller.mpvState.value, controller.uiState.value))
 
+    val hideCursor by remember(controller) {
+        combine(controller.mpvState, controller.uiState) { mpv, ui ->
+            controller.shouldHideCursor(mpv, ui)
+        }.distinctUntilChanged()
+    }.collectAsState(initial = controller.shouldHideCursor(controller.mpvState.value, controller.uiState.value))
+
     var overlayBounds by remember { mutableStateOf(OverlayHostBounds()) }
 
     val colorScheme = MaterialTheme.colorScheme
@@ -209,8 +215,17 @@ fun PlayerScreen(
         }
     }
 
+    val shouldKeepScreenOn by remember(controller) {
+        controller.mpvState.map { it.shouldKeepScreenOn }.distinctUntilChanged()
+    }.collectAsState(initial = controller.mpvState.value.shouldKeepScreenOn)
+
+    LaunchedEffect(shouldKeepScreenOn) {
+        WindowsHwndHelper.setKeepScreenOn(shouldKeepScreenOn)
+    }
+
     DisposableEffect(controller) {
         onDispose {
+            WindowsHwndHelper.setKeepScreenOn(false)
             controller.stop()
         }
     }
@@ -260,29 +275,43 @@ fun PlayerScreen(
                 onBoundsChanged = { bounds -> overlayBounds = bounds },
                 onPointerActivity = { controller.pokeOsd() },
                 onSingleClick = {
-                    if (controller.uiState.value.osdVisible) {
-                        controller.togglePlayPause()
-                    } else {
-                        controller.pokeOsd()
+                    val ui = controller.uiState.value
+                    when {
+                        ui.isScreenLocked -> controller.pokeUnlockButton()
+                        ui.osdVisible -> controller.togglePlayPause()
+                        else -> controller.pokeOsd()
                     }
                 },
                 onDoubleClick = {
-                    onToggleFullscreen()
-                    controller.pokeOsd()
+                    if (!controller.uiState.value.isScreenLocked) {
+                        onToggleFullscreen()
+                        controller.pokeOsd()
+                    }
                 },
                 isTouchMode = inputMode.isTouchLike,
+                hideCursor = hideCursor && !inputMode.isTouchLike,
                 touchGestureEngine = touchGestureEngine,
                 onMiddleClick = {
-                    onToggleFullscreen()
-                    controller.pokeOsd()
+                    if (!controller.uiState.value.isScreenLocked) {
+                        onToggleFullscreen()
+                        controller.pokeOsd()
+                    }
                 },
                 onRightClick = {
-                    controller.togglePlayPause()
+                    if (!controller.uiState.value.isScreenLocked) {
+                        controller.togglePlayPause()
+                    }
                 },
                 onSideButtonSeekDelta = { delta ->
-                    controller.seekRelative(delta)
+                    if (!controller.uiState.value.isScreenLocked) {
+                        controller.seekRelative(delta)
+                    }
                 },
-                onScrollVolumeDelta = { delta -> controller.adjustVolume(delta) },
+                onScrollVolumeDelta = { delta ->
+                    if (!controller.uiState.value.isScreenLocked) {
+                        controller.adjustVolume(delta)
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
 

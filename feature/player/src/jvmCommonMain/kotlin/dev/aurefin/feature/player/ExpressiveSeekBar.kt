@@ -65,6 +65,7 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -293,6 +294,7 @@ fun ExpressiveSeekBar(
                 }
             }
 
+            val lastHoverMoveX = remember { floatArrayOf(Float.NaN) }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -302,7 +304,11 @@ fun ExpressiveSeekBar(
                     .expressivePointerHand()
                     .mouseOnlyHover { hovered ->
                         isHovered = hovered
-                        if (hovered) onPointerActivity()
+                        if (hovered) {
+                            onPointerActivity()
+                        } else {
+                            lastHoverMoveX[0] = Float.NaN
+                        }
                     }
                     .aurefinDesktopPointerEvents(
                         onMove = { event ->
@@ -310,7 +316,13 @@ fun ExpressiveSeekBar(
                                 val x = event.changes.firstOrNull()?.position?.x
                                 if (x != null) {
                                     hoverFraction = (x / maxWidthPx).coerceIn(0f, 1f)
-                                    onPointerActivity()
+                                    val prevX = lastHoverMoveX[0]
+                                    if (prevX.isNaN()) {
+                                        lastHoverMoveX[0] = x
+                                    } else if (abs(x - prevX) >= 3f) {
+                                        lastHoverMoveX[0] = x
+                                        onPointerActivity()
+                                    }
                                 }
                             }
                         },

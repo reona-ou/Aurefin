@@ -38,7 +38,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.core)
         }
         jvmCommonMain.dependencies {
-            implementation(libs.coil3.network.okhttp)
+            api(libs.coil3.network.okhttp)
             implementation(libs.material.color.utilities)
             implementation(libs.kotlinx.coroutines.core)
         }

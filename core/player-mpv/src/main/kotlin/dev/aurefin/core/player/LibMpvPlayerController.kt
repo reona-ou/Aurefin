@@ -29,6 +29,7 @@ class LibMpvPlayerController(
     private val resolvedLibraryPath: String,
     private val demuxerMaxBytesMiB: Int = DEFAULT_DEMUXER_MAX_BYTES_MIB,
     private val demuxerMaxBackBytesMiB: Int = DEFAULT_DEMUXER_MAX_BACK_BYTES_MIB,
+    private val initialLoadRetryDelayMs: Long = DEFAULT_INITIAL_LOAD_RETRY_DELAY_MS,
 ) : DesktopHwndPlayerController {
 
     private val lock = Any()
@@ -60,6 +61,12 @@ class LibMpvPlayerController(
 
     @Volatile
     private var pendingLoad: MediaLoadOptions? = null
+
+    private var lastLoadOptions: MediaLoadOptions? = null
+    private var currentLoadFileLoaded: Boolean = false
+    private var autoRetryUsedForCurrentLoad: Boolean = false
+    private var loadGeneration: Long = 0L
+    private val recentErrorLogs = ArrayDeque<String>(MAX_RECENT_ERROR_LOGS)
 
     @Volatile
     private var pendingExternalSubs: List<ExternalSubtitleSource> = emptyList()
@@ -144,7 +151,12 @@ class LibMpvPlayerController(
 
     override fun detachWindow() {
         synchronized(lock) {
+            loadGeneration++
             pendingLoad = null
+            lastLoadOptions = null
+            currentLoadFileLoaded = false
+            autoRetryUsedForCurrentLoad = false
+            recentErrorLogs.clear()
             pendingExternalSubs = emptyList()
             attachedHwnd = 0L
             detachContextAsyncLocked()
@@ -169,47 +181,22 @@ class LibMpvPlayerController(
 
     override fun loadMedia(options: MediaLoadOptions) {
         synchronized(lock) {
-            val handle = ctx
-            if (handle == null) {
-                pendingLoad = options
-                _state.update {
-                    it.copy(
-                        status = PlayerPlaybackStatus.LOADING,
-                        isBuffering = true,
-                        errorMessage = null,
-                    )
-                }
-                return
-            }
+            loadMediaLocked(options, isAutoRetry = false)
+        }
+    }
 
-            pendingExternalSubs = options.externalSubtitles
-            preferredAudioOrder = options.preferredAudioTrackOrder
-            preferredSubOrder = options.preferredSubtitleTrackOrder
-            disableSubtitlesOnLoad = options.disableSubtitles
+    private fun loadMediaLocked(options: MediaLoadOptions, isAutoRetry: Boolean) {
+        if (!isAutoRetry) {
+            loadGeneration++
+            lastLoadOptions = options
+            currentLoadFileLoaded = false
+            autoRetryUsedForCurrentLoad = false
+            recentErrorLogs.clear()
+        }
 
-            if (options.httpHeaders.isNotEmpty()) {
-                // Use libmpv's %<byteLen>%<entry> string-list syntax so commas inside Jellyfin's
-                // Authorization header do not split the header into malformed entries.
-                val formattedHeaders = options.httpHeaders.entries.joinToString(",") { (k, v) ->
-                    val entry = "$k: $v"
-                    val byteLen = entry.toByteArray(Charsets.UTF_8).size
-                    "%$byteLen%$entry"
-                }
-                mpv.mpv_set_property_string(handle, "http-header-fields", formattedHeaders)
-            } else {
-                mpv.mpv_set_property_string(handle, "http-header-fields", "")
-            }
-
-            val startProp = if (options.startSeconds > 1.0) {
-                String.format(Locale.US, "%.3f", options.startSeconds)
-            } else {
-                "none"
-            }
-            mpv.mpv_set_property_string(handle, "start", startProp)
-            mpv.mpv_set_property_string(handle, "pause", "no")
-
-            _timeState.value = PlayerTimeState(positionSeconds = options.startSeconds.coerceAtLeast(0.0))
-            _trackState.value = PlayerTrackState()
+        val handle = ctx
+        if (handle == null) {
+            if (!isAutoRetry) { pendingLoad = options }
             _state.update {
                 it.copy(
                     status = PlayerPlaybackStatus.LOADING,
@@ -217,19 +204,56 @@ class LibMpvPlayerController(
                     errorMessage = null,
                 )
             }
+            return
+        }
 
-            val rc = mpv.mpv_command_async(handle, 0L, arrayOf("loadfile", options.url, "replace", null))
-            if (rc < 0) {
-                val msg = "libmpv loadfile 失败: ${mpv.mpv_error_string(rc)}"
-                _state.update {
-                    it.copy(
-                        status = PlayerPlaybackStatus.ERROR,
-                        isBuffering = false,
-                        errorMessage = msg,
-                    )
-                }
-                _events.tryEmit(PlayerEvent.Error(msg))
+        pendingExternalSubs = options.externalSubtitles
+        preferredAudioOrder = options.preferredAudioTrackOrder
+        preferredSubOrder = options.preferredSubtitleTrackOrder
+        disableSubtitlesOnLoad = options.disableSubtitles
+
+        if (options.httpHeaders.isNotEmpty()) {
+            // Use libmpv's %<byteLen>%<entry> string-list syntax so commas inside Jellyfin's
+            // Authorization header do not split the header into malformed entries.
+            val formattedHeaders = options.httpHeaders.entries.joinToString(",") { (k, v) ->
+                val entry = "$k: $v"
+                val byteLen = entry.toByteArray(Charsets.UTF_8).size
+                "%$byteLen%$entry"
             }
+            mpv.mpv_set_property_string(handle, "http-header-fields", formattedHeaders)
+        } else {
+            mpv.mpv_set_property_string(handle, "http-header-fields", "")
+        }
+
+        val startProp = if (options.startSeconds > 1.0) {
+            String.format(Locale.US, "%.3f", options.startSeconds)
+        } else {
+            "none"
+        }
+        mpv.mpv_set_property_string(handle, "start", startProp)
+        mpv.mpv_set_property_string(handle, "pause", "no")
+
+        _timeState.value = PlayerTimeState(positionSeconds = options.startSeconds.coerceAtLeast(0.0))
+        _trackState.value = PlayerTrackState()
+        _state.update {
+            it.copy(
+                status = PlayerPlaybackStatus.LOADING,
+                isBuffering = true,
+                errorMessage = null,
+            )
+        }
+
+        val rc = mpv.mpv_command_async(handle, 0L, arrayOf("loadfile", options.url, "replace", null))
+        if (rc < 0) {
+            val msg = "libmpv loadfile 失败: ${mpv.mpv_error_string(rc)}"
+            _state.update {
+                it.copy(
+                    status = PlayerPlaybackStatus.ERROR,
+                    isBuffering = false,
+                    errorMessage = msg,
+                )
+            }
+            _events.tryEmit(PlayerEvent.Error(msg))
         }
     }
 
@@ -249,7 +273,12 @@ class LibMpvPlayerController(
 
     override fun stop() {
         synchronized(lock) {
+            loadGeneration++
             pendingLoad = null
+            lastLoadOptions = null
+            currentLoadFileLoaded = false
+            autoRetryUsedForCurrentLoad = false
+            recentErrorLogs.clear()
             pendingExternalSubs = emptyList()
             val handle = ctx ?: return
             mpv.mpv_command_async(handle, 0L, arrayOf("stop", null))
@@ -422,7 +451,12 @@ class LibMpvPlayerController(
     override fun shutdown() {
         if (!isShutdown.compareAndSet(false, true)) return
         synchronized(lock) {
+            loadGeneration++
             pendingLoad = null
+            lastLoadOptions = null
+            currentLoadFileLoaded = false
+            autoRetryUsedForCurrentLoad = false
+            recentErrorLogs.clear()
             pendingExternalSubs = emptyList()
             detachContextAsyncLocked()
         }
@@ -448,6 +482,14 @@ class LibMpvPlayerController(
         setOption(handle, "vo", "gpu-next")
         setOption(handle, "gpu-api", "d3d11")
         setOption(handle, "hwdec", desiredHwdec.toMpvHwdecValue())
+        // Keep full 10-bit SDR/HDR fidelity while halving libplacebo FBO VRAM (rgb10_a2 vs rgba16f),
+        // trimming D3D11va extra decoder surfaces, and dropping one swapchain backbuffer.
+        setOption(handle, "fbo-format", "rgb10_a2")
+        setOption(handle, "swapchain-depth", "2")
+        setOption(handle, "hwdec-extra-frames", "2")
+        setOption(handle, "vd-lavc-dr", "yes")
+        setOption(handle, "gpu-shader-cache", "no")
+        setOption(handle, "icc-cache", "no")
         setOption(handle, "target-colorspace-hint", "yes")
         setOption(handle, "tone-mapping", "bt.2446a")
         setOption(handle, "keep-open", "yes")
@@ -471,6 +513,9 @@ class LibMpvPlayerController(
         setOption(handle, "input-default-bindings", "no")
         setOption(handle, "input-vo-keyboard", "no")
         setOption(handle, "cursor-autohide", "no")
+        // Display/sleep inhibition is managed explicitly via Win32 SetThreadExecutionState so
+        // embedded wid playback reliably keeps the screen awake and releases on pause/exit.
+        setOption(handle, "stop-screensaver", "no")
 
         // ASS/SSA native rendering & network stream caching
         setOption(handle, "sub-ass", "yes")
@@ -481,6 +526,8 @@ class LibMpvPlayerController(
         setOption(handle, "demuxer-max-bytes", "${demuxerMaxBytesMiB.coerceAtLeast(16)}MiB")
         setOption(handle, "demuxer-max-back-bytes", "${demuxerMaxBackBytesMiB.coerceAtLeast(4)}MiB")
         setOption(handle, "network-timeout", "15")
+        // Automatically recover transient HTTP/TCP resets during cold-start stream open.
+        setOption(handle, "stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=2")
 
         // Audio pipeline: prevent 5.1/7.1 -> stereo downmix loudness drop on laptop/tablet speakers
         // and allow up to 200% software gain plus toggleable dynaudnorm vocal boost.
@@ -518,6 +565,7 @@ class LibMpvPlayerController(
             return false
         }
 
+        runCatching { mpv.mpv_request_log_messages(handle, "error") }
         registerObservedProperties(handle)
         resetThrottleState()
         ctx = handle
@@ -629,6 +677,19 @@ class LibMpvPlayerController(
 
             when (event.event_id) {
                 MpvConstants.MPV_EVENT_SHUTDOWN -> break
+                MpvConstants.MPV_EVENT_LOG_MESSAGE -> {
+                    val logPtr = event.data ?: continue
+                    val logMsg = runCatching { MpvEventLogMessage(logPtr) }.getOrNull() ?: continue
+                    val text = logMsg.text?.trim().orEmpty()
+                    if (text.isNotEmpty()) {
+                        val prefix = logMsg.prefix?.takeIf { it.isNotBlank() } ?: "mpv"
+                        synchronized(lock) {
+                            if (recentErrorLogs.size >= MAX_RECENT_ERROR_LOGS) { recentErrorLogs.removeFirst() }
+                            recentErrorLogs.addLast("[$prefix] $text")
+                        }
+                    }
+                }
+
                 MpvConstants.MPV_EVENT_START_FILE -> {
                     _state.update {
                         it.copy(
@@ -664,7 +725,44 @@ class LibMpvPlayerController(
                         }
 
                         MpvConstants.MPV_END_FILE_REASON_ERROR -> {
+                            val retryOptions: MediaLoadOptions?
+                            val retryGeneration: Long
+                            val recentLogs: List<String>
+                            synchronized(lock) {
+                                recentLogs = recentErrorLogs.toList()
+                                val canAutoRetry = shouldAutoRetryInitialLoad(
+                                    errorCode = errorCode,
+                                    fileLoaded = currentLoadFileLoaded,
+                                    autoRetryUsed = autoRetryUsedForCurrentLoad,
+                                    hasLastLoadOptions = lastLoadOptions != null,
+                                ) && ctx === handle && !isShutdown.get()
+                                if (canAutoRetry) {
+                                    autoRetryUsedForCurrentLoad = true
+                                    retryOptions = lastLoadOptions
+                                    retryGeneration = loadGeneration
+                                } else {
+                                    retryOptions = null
+                                    retryGeneration = -1L
+                                }
+                            }
+                            if (retryOptions != null) {
+                                val logSuffix = if (recentLogs.isNotEmpty()) "; logs=${recentLogs.joinToString(" | ")}" else ""
+                                println("[Aurefin][libmpv] initial load failed ($errorCode), retrying once in ${initialLoadRetryDelayMs}ms$logSuffix")
+                                _state.update {
+                                    it.copy(
+                                        status = PlayerPlaybackStatus.LOADING,
+                                        isPlaying = false,
+                                        isBuffering = true,
+                                        errorMessage = null,
+                                    )
+                                }
+                                scheduleInitialLoadRetry(handle, retryOptions, retryGeneration)
+                                continue
+                            }
                             val errText = if (errorCode != 0) mpv.mpv_error_string(errorCode) else "播放流异常中断"
+                            if (recentLogs.isNotEmpty()) {
+                                println("[Aurefin][libmpv] playback error ($errorCode): $errText; logs=${recentLogs.joinToString(" | ")}")
+                            }
                             _state.update {
                                 it.copy(
                                     status = PlayerPlaybackStatus.ERROR,
@@ -704,6 +802,7 @@ class LibMpvPlayerController(
         val targetSubOrder: Int?
         synchronized(lock) {
             if (ctx !== handle) return
+            currentLoadFileLoaded = true
             subsToAttach = pendingExternalSubs
             pendingExternalSubs = emptyList()
             disableSubs = disableSubtitlesOnLoad
@@ -1041,6 +1140,7 @@ class LibMpvPlayerController(
             }
             if (eventThreadExited) {
                 runCatching { mpv.mpv_terminate_destroy(handle) }
+                runCatching { WindowsHwndHelper.trimProcessWorkingSet() }
             } else {
                 // Never destroy a context another thread may still be inside mpv_wait_event() on:
                 // skipping teardown leaks one handle instead of risking a native use-after-free crash.
@@ -1057,6 +1157,31 @@ class LibMpvPlayerController(
         }.getOrDefault(false)
         if (!submitted) {
             teardownTask.run()
+        }
+    }
+
+    private fun scheduleInitialLoadRetry(handle: Pointer, options: MediaLoadOptions, expectedGeneration: Long) {
+        Thread(
+            {
+                if (initialLoadRetryDelayMs > 0L) {
+                    try {
+                        Thread.sleep(initialLoadRetryDelayMs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return@Thread
+                    }
+                }
+                synchronized(lock) {
+                    if (ctx !== handle || isShutdown.get() || loadGeneration != expectedGeneration) {
+                        return@synchronized
+                    }
+                    loadMediaLocked(options, isAutoRetry = true)
+                }
+            },
+            "Aurefin-mpv-initial-retry",
+        ).apply {
+            isDaemon = true
+            start()
         }
     }
 
@@ -1097,8 +1222,22 @@ class LibMpvPlayerController(
         private const val CACHE_THROTTLE_NS = 1_000_000_000L // 1 Hz max for buffer bar
         private const val STATS_THROTTLE_NS = 1_000_000_000L // 1 Hz max for bitrate / estimated-vf-fps
         private const val EVENT_THREAD_JOIN_TIMEOUT_NS = 5_000_000_000L // max wait before abandoning native teardown
+        private const val MAX_RECENT_ERROR_LOGS = 8
+        const val DEFAULT_INITIAL_LOAD_RETRY_DELAY_MS = 300L
         const val DEFAULT_DEMUXER_MAX_BYTES_MIB = 48
         const val DEFAULT_DEMUXER_MAX_BACK_BYTES_MIB = 12
+
+        internal fun shouldAutoRetryInitialLoad(
+            errorCode: Int,
+            fileLoaded: Boolean,
+            autoRetryUsed: Boolean,
+            hasLastLoadOptions: Boolean,
+        ): Boolean {
+            return errorCode == MpvConstants.MPV_ERROR_LOADING_FAILED &&
+                !fileLoaded &&
+                !autoRetryUsed &&
+                hasLastLoadOptions
+        }
 
         fun createOrFallback(
             demuxerMaxBytesMiB: Int = DEFAULT_DEMUXER_MAX_BYTES_MIB,

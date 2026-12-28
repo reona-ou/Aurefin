@@ -8,6 +8,7 @@ import dev.aurefin.core.database.AurefinDatabase
 import dev.aurefin.core.database.AurefinDatabaseFactory
 import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.designsystem.warmUpAurefinTypography
+import dev.aurefin.core.image.AurefinImageLoaderFactory
 import dev.aurefin.core.image.AurefinMemoryProfile
 import dev.aurefin.core.image.AurefinMemoryTier
 import dev.aurefin.core.image.HctSeedColorExtractor
@@ -115,24 +116,35 @@ class AndroidAppContainer(
         resolveAndroidMemoryProfile(appContext)
     }
 
-    private val media3Controller: Media3PlayerController by lazy {
+    private val media3ControllerLazy = lazy {
+        val maxAssFontBytes = if (memoryProfile.tier == AurefinMemoryTier.LOW) {
+            16L * 1024L * 1024L
+        } else {
+            32L * 1024L * 1024L
+        }
         Media3PlayerController(
             appContext = appContext,
+            httpClient = AurefinImageLoaderFactory.sharedHttpClient,
             bufferConfig = Media3BufferConfig(
                 targetBufferBytes = memoryProfile.media3TargetBufferBytes,
                 minBufferMs = memoryProfile.media3MinBufferMs,
                 maxBufferMs = memoryProfile.media3MaxBufferMs,
                 bufferForPlaybackMs = memoryProfile.media3BufferForPlaybackMs,
                 bufferForPlaybackAfterRebufferMs = memoryProfile.media3BufferForPlaybackAfterRebufferMs,
+                maxAssFontBytes = maxAssFontBytes,
             ),
         )
     }
+    private val media3Controller: Media3PlayerController by media3ControllerLazy
 
     override val playerController: AurefinPlayerController get() = media3Controller
 
-    override val systemMediaControls: SystemMediaControls by lazy {
+    override fun peekMediaEnginePath(): String? = null
+
+    private val systemMediaControlsLazy = lazy {
         AndroidMediaSessionControls(appContext, media3Controller)
     }
+    override val systemMediaControls: SystemMediaControls by systemMediaControlsLazy
 
     override val updateChecker: AppUpdateController by lazy { NoOpAndroidUpdateController }
 
@@ -175,8 +187,8 @@ class AndroidAppContainer(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         runCatching { serverAddressManager.clearSession() }
-        runCatching { systemMediaControls.clear() }
-        runCatching { media3Controller.shutdown() }
+        runCatching { if (systemMediaControlsLazy.isInitialized()) systemMediaControls.clear() }
+        runCatching { if (media3ControllerLazy.isInitialized()) media3Controller.shutdown() }
         runCatching { appScope.cancel() }
         runCatching { if (managedDatabaseLazy.isInitialized()) managedDatabaseLazy.value.close() }
     }

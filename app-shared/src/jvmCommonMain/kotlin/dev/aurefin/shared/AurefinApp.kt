@@ -759,6 +759,9 @@ private fun AuthenticatedShell(
                 MemoryTrimLevel.MODERATE -> detailPrefetchCache.trimToHalf()
                 MemoryTrimLevel.BACKGROUND, MemoryTrimLevel.CRITICAL -> {
                     detailPrefetchCache.clear()
+                    if (baseTab !is AppRoute.Favorites) favoritesVisited = false
+                    if (baseTab !is AppRoute.Search) searchVisited = false
+                    if (baseTab !is AppRoute.Settings) settingsVisited = false
                     runCatching { SingletonImageLoader.get(platformContext).memoryCache?.clear() }
                 }
             }
@@ -1059,18 +1062,21 @@ private fun AuthenticatedShell(
         }
     }
 
-    // Resolve hardware/mpv info off the EDT once: reading them inline during composition could
-    // block on the D3D11 probe or lazily load libmpv-2.dll on the UI thread.
+    // Resolve hardware/mpv info lazily without eagerly initializing libmpv-2.dll or Media3 on startup.
     var hardwareSummary by remember { mutableStateOf("") }
     var mpvLibraryPath by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(container) {
-        hardwareSummary = withContext(Dispatchers.Default) {
-            runCatching {
-                container.jellyfinClient.currentHardwareCapabilities().summaryLabel()
-            }.getOrDefault("")
+    LaunchedEffect(container, settingsVisited) {
+        if (hardwareSummary.isEmpty()) {
+            hardwareSummary = withContext(Dispatchers.Default) {
+                runCatching {
+                    container.jellyfinClient.currentHardwareCapabilities().summaryLabel()
+                }.getOrDefault("")
+            }
         }
-        mpvLibraryPath = withContext(Dispatchers.IO) {
-            runCatching { container.playerController.state.value.libraryPath }.getOrNull()
+        if (settingsVisited && mpvLibraryPath == null) {
+            mpvLibraryPath = withContext(Dispatchers.IO) {
+                runCatching { container.peekMediaEnginePath() }.getOrNull()
+            }
         }
     }
 
@@ -1543,8 +1549,9 @@ private fun AuthenticatedShell(
                     }
 
                     if (activePlayer != null) {
-                        // Yield UI bitmap memory to video decoding & demuxer buffers while fullscreen player is active.
+                        // Yield UI bitmap & prefetch memory to video decoding/demuxer buffers during fullscreen playback.
                         LaunchedEffect(activePlayer) {
+                            detailPrefetchCache.trimToHalf()
                             runCatching { SingletonImageLoader.get(platformContext).memoryCache?.clear() }
                         }
                         Box(modifier = Modifier.fillMaxSize()) {

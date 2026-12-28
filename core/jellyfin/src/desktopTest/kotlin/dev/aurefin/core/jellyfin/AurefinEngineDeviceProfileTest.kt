@@ -70,8 +70,10 @@ class AurefinEngineDeviceProfileTest {
 
         val androidProfile = AurefinDeviceProfileFactory.createForLibMpv(preferMpegTsHls = true)
         assertEquals("ts", androidProfile.transcodingProfiles.first().container)
+        assertFalse(androidProfile.transcodingProfiles.any { it.container == "mp4" })
 
         val media3Profile = AurefinDeviceProfileFactory.createForEngine(PlaybackEngineProfile.ANDROID_MEDIA3)
         assertEquals("ts", media3Profile.transcodingProfiles.first().container)
+        assertFalse(media3Profile.transcodingProfiles.any { it.container == "mp4" })
     }
 }

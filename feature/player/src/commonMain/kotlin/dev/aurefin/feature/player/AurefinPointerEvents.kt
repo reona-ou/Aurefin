@@ -14,3 +14,9 @@ expect fun Modifier.aurefinDesktopPointerEvents(
     onMove: ((PointerEvent) -> Unit)? = null,
     onScroll: ((PointerEvent) -> Unit)? = null,
 ): Modifier
+
+/**
+ * Hides the desktop mouse cursor over this composable subtree while [hidden] is true
+ * (e.g. during active video playback after the OSD auto-hides). No-op on Android.
+ */
+expect fun Modifier.aurefinHidePointerCursor(hidden: Boolean): Modifier

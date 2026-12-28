@@ -12,6 +12,7 @@ import com.sun.jna.win32.W32APIOptions
 import java.awt.Component
 import java.awt.Window
 import java.util.WeakHashMap
+import javax.swing.SwingUtilities
 
 /**
  * Win32 HWND helpers backed by JNA (zero illegal reflective access to sun.awt.windows).
@@ -38,6 +39,11 @@ object WindowsHwndHelper {
     private const val TABLET_DISABLE_PRESS_AND_HOLD_FLAGS = 0x00010019L
     private const val GC_ALLGESTURES = 0x00000001
 
+    // Win32 SetThreadExecutionState flags
+    internal const val ES_SYSTEM_REQUIRED = 0x00000001
+    internal const val ES_DISPLAY_REQUIRED = 0x00000002
+    internal const val ES_CONTINUOUS = 0x80000000.toInt()
+
     @Structure.FieldOrder("dwID", "dwWant", "dwBlock")
     class GestureConfig : Structure() {
         @JvmField var dwID: Int = 0
@@ -56,6 +62,12 @@ object WindowsHwndHelper {
 
     private interface Imm32Library : StdCallLibrary {
         fun ImmAssociateContext(hWnd: WinDef.HWND, hIMC: Pointer?): Pointer?
+    }
+
+    private interface Kernel32PowerLibrary : StdCallLibrary {
+        fun SetThreadExecutionState(esFlags: Int): Int
+        fun GetCurrentProcess(): Pointer
+        fun K32EmptyWorkingSet(hProcess: Pointer): Boolean
     }
 
     private interface User32TouchLibrary : StdCallLibrary {
@@ -89,8 +101,28 @@ object WindowsHwndHelper {
         else runCatching { Native.load("imm32", Imm32Library::class.java, W32APIOptions.DEFAULT_OPTIONS) }.getOrNull()
     }
 
+    private val kernel32Power: Kernel32PowerLibrary? by lazy {
+        if (!isWindows) null
+        else runCatching { Native.load("kernel32", Kernel32PowerLibrary::class.java, W32APIOptions.DEFAULT_OPTIONS) }.getOrNull()
+    }
+
+    /** Tracked strictly on the AWT EDT so SetThreadExecutionState acquire/release stay thread-affine. */
+    private var keepScreenOnActive: Boolean = false
+
     /** IME contexts detached by [disableImeForWindow], restored by [restoreImeForWindow]. */
     private val savedImeContexts = WeakHashMap<Window, Pointer>()
+
+    /**
+     * Hints Windows to trim clean/unused pages from the process working set (e.g. after
+     * tearing down libmpv/D3D11 playback or after background minimize GC).
+     */
+    fun trimProcessWorkingSet(): Boolean {
+        if (!isWindows) return false
+        val api = kernel32Power ?: return false
+        return runCatching {
+            api.K32EmptyWorkingSet(api.GetCurrentProcess())
+        }.getOrDefault(false)
+    }
 
     /**
      * Enables Windows 10/11 native dark title bar (`DWMWA_USE_IMMERSIVE_DARK_MODE`) so the
@@ -283,6 +315,40 @@ object WindowsHwndHelper {
             val previous = synchronized(savedImeContexts) { savedImeContexts.remove(window) } ?: return
             val windowPtr = Native.getWindowPointer(window) ?: return
             imm32?.ImmAssociateContext(WinDef.HWND(windowPtr), previous)
+        }
+    }
+
+    internal fun computeExecutionStateFlags(keepOn: Boolean): Int = if (keepOn) {
+        ES_CONTINUOUS or ES_DISPLAY_REQUIRED or ES_SYSTEM_REQUIRED
+    } else {
+        ES_CONTINUOUS
+    }
+
+    /**
+     * Prevents or restores automatic Windows display sleep / system idle sleep via
+     * `kernel32.SetThreadExecutionState`. Because execution state flags are per-thread in Win32,
+     * all calls are serialized onto the AWT Event Dispatch Thread so acquire and release always
+     * execute on the same long-lived thread.
+     */
+    fun setKeepScreenOn(keepOn: Boolean) {
+        if (!isWindows) return
+        val apply = {
+            if (keepScreenOnActive != keepOn) {
+                val api = kernel32Power
+                if (api != null) {
+                    val prev = runCatching {
+                        api.SetThreadExecutionState(computeExecutionStateFlags(keepOn))
+                    }.getOrDefault(0)
+                    if (prev != 0) {
+                        keepScreenOnActive = keepOn
+                    }
+                }
+            }
+        }
+        if (SwingUtilities.isEventDispatchThread()) {
+            apply()
+        } else {
+            SwingUtilities.invokeLater(apply)
         }
     }
 

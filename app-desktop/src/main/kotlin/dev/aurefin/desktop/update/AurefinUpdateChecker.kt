@@ -314,10 +314,10 @@ class AurefinUpdateChecker(
                         "-WindowStyle",
                         "Hidden",
                         "-Command",
-                        "Start-Sleep -Seconds 2; Start-Process -FilePath $psQuotedPath",
+                        "Start-Sleep -Seconds 2; Start-Process -FilePath $psQuotedPath -ArgumentList @('/SILENT', '/CLOSEAPPLICATIONS', '/NORESTART')",
                     )
                 } else {
-                    listOf(absPath)
+                    listOf(absPath, "/SILENT", "/CLOSEAPPLICATIONS", "/NORESTART")
                 }
             }
 
@@ -374,21 +374,21 @@ class AurefinUpdateChecker(
         val archObj = assetsObj?.get(platformArch) as? JsonObject
 
         val asset = archObj?.let { obj ->
-            val msiUrl = obj["msiUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             val exeUrl = obj["exeUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val msiUrl = obj["msiUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             val zipUrl = obj["portableUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             when {
-                msiUrl != null -> UpdateReleaseAsset(
-                    fileName = fileNameFromUrl(msiUrl, "Aurefin-$version-$platformArch.msi"),
-                    downloadUrl = msiUrl,
-                    sha256 = obj["msiSha256"]?.jsonPrimitive?.contentOrNull,
-                    isInstaller = true,
-                )
-
                 exeUrl != null -> UpdateReleaseAsset(
                     fileName = fileNameFromUrl(exeUrl, "Aurefin-$version-$platformArch.exe"),
                     downloadUrl = exeUrl,
                     sha256 = obj["exeSha256"]?.jsonPrimitive?.contentOrNull,
+                    isInstaller = true,
+                )
+
+                msiUrl != null -> UpdateReleaseAsset(
+                    fileName = fileNameFromUrl(msiUrl, "Aurefin-$version-$platformArch.msi"),
+                    downloadUrl = msiUrl,
+                    sha256 = obj["msiSha256"]?.jsonPrimitive?.contentOrNull,
                     isInstaller = true,
                 )
 
@@ -437,8 +437,8 @@ class AurefinUpdateChecker(
             val matchesArch = archKeywords.any { kw -> lower.contains(kw) }
             if (!matchesArch) return@mapNotNull null
             val priority = when {
-                lower.endsWith(".msi") -> 0
-                lower.endsWith(".exe") -> 1
+                lower.endsWith(".exe") -> 0
+                lower.endsWith(".msi") -> 1
                 lower.endsWith(".zip") -> 2
                 else -> 9
             }

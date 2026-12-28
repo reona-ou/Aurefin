@@ -73,6 +73,9 @@ object MpvConstants {
     const val MPV_EVENT_PLAYBACK_RESTART = 21
     const val MPV_EVENT_PROPERTY_CHANGE = 22
 
+    // mpv_error
+    const val MPV_ERROR_LOADING_FAILED = -13
+
     // mpv_end_file_reason
     const val MPV_END_FILE_REASON_EOF = 0
     const val MPV_END_FILE_REASON_STOP = 2
@@ -145,6 +148,20 @@ open class MpvEventEndFile(p: Pointer? = null) : Structure(p) {
     @JvmField var playlist_entry_id: Long = 0L
     @JvmField var playlist_insert_id: Long = 0L
     @JvmField var playlist_insert_num_entries: Int = 0
+
+    init {
+        if (p != null) {
+            read()
+        }
+    }
+}
+
+@Structure.FieldOrder("prefix", "level", "text", "log_level")
+open class MpvEventLogMessage(p: Pointer? = null) : Structure(p) {
+    @JvmField var prefix: String? = null
+    @JvmField var level: String? = null
+    @JvmField var text: String? = null
+    @JvmField var log_level: Int = 0
 
     init {
         if (p != null) {

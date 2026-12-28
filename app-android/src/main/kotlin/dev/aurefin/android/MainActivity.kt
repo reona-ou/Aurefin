@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
             context = applicationContext,
             applySystemBarsTheme = ::applySystemBarsTheme,
             setImmersiveSystemBars = ::setImmersiveSystemBars,
+            setKeepScreenOn = ::applyKeepScreenOn,
             setScreenBrightness = ::applyScreenBrightness,
             readScreenBrightness = ::currentScreenBrightness,
             adjustSystemVolume = ::adjustSystemMusicVolume,
@@ -165,6 +166,14 @@ class MainActivity : ComponentActivity() {
             controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun applyKeepScreenOn(keepOn: Boolean) {
+        if (keepOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 

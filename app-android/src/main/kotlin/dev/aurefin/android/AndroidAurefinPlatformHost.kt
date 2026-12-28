@@ -84,6 +84,7 @@ class AndroidAurefinPlatformHost(
     context: Context,
     private val applySystemBarsTheme: (darkTheme: Boolean) -> Unit = {},
     private val setImmersiveSystemBars: (immersive: Boolean) -> Unit = {},
+    private val setKeepScreenOn: (Boolean) -> Unit = {},
     private val setScreenBrightness: (Float) -> Unit = {},
     private val readScreenBrightness: () -> Float = { 0.5f },
     private val adjustSystemVolume: (deltaSteps: Int) -> Unit = {},
@@ -189,6 +190,11 @@ class AndroidAurefinPlatformHost(
             updatePipState(engineState.videoWidth, engineState.videoHeight, engineState.isPlaying)
         }
 
+        val shouldKeepScreenOn = engineState.shouldKeepScreenOn
+        LaunchedEffect(shouldKeepScreenOn) {
+            setKeepScreenOn(shouldKeepScreenOn)
+        }
+
         DisposableEffect(controller) {
             onImmersiveChanged(true)
             setImmersiveSystemBars(true)
@@ -205,6 +211,7 @@ class AndroidAurefinPlatformHost(
             onDispose {
                 onRegisterKeyEventHandler(null)
                 updatePipState(0, 0, false)
+                setKeepScreenOn(false)
                 setScreenBrightness(-1f)
                 setImmersiveSystemBars(false)
                 onImmersiveChanged(false)

@@ -15,8 +15,10 @@ import dev.aurefin.core.jellyfin.ClientHardwareDecodeCapabilities
 import dev.aurefin.core.jellyfin.ServerAddressCodec
 import dev.aurefin.core.jellyfin.ServerAddressManager
 import dev.aurefin.core.player.AurefinPlayerController
+import dev.aurefin.core.player.LibMpvLocator
 import dev.aurefin.core.player.LibMpvPlayerController
 import dev.aurefin.core.player.SystemMediaControls
+import java.nio.file.Files
 import dev.aurefin.core.player.WindowsD3D11DecodeProbe
 import dev.aurefin.core.player.WindowsTabletModeObserver
 import dev.aurefin.core.player.createDesktopSystemMediaControls
@@ -33,7 +35,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
-import java.lang.management.ManagementFactory
 
 class AppContainer : AurefinAppContainer {
     override val memoryProfile: AurefinMemoryProfile = AurefinMemoryProfile.DESKTOP
@@ -93,6 +94,16 @@ class AppContainer : AurefinAppContainer {
         )
     }
     override val playerController: AurefinPlayerController by playerControllerLazy
+
+    override fun peekMediaEnginePath(): String? {
+        if (playerControllerLazy.isInitialized()) {
+            return playerController.state.value.libraryPath
+        }
+        return LibMpvLocator.candidateLibraryPaths()
+            .firstOrNull { Files.isRegularFile(it) }
+            ?.toAbsolutePath()
+            ?.toString()
+    }
     private val systemMediaControlsLazy = lazy { createDesktopSystemMediaControls() }
     override val systemMediaControls: SystemMediaControls by systemMediaControlsLazy
     override val updateChecker: AppUpdateController by lazy { AurefinUpdateChecker() }
@@ -135,22 +146,9 @@ class AppContainer : AurefinAppContainer {
             delay(650L)
             if (closed.get()) return@launch
             runCatching { jellyfinClient.currentHardwareCapabilities() }
-            // Eagerly warm libmpv-2.dll only on >=16 GiB RAM desktops; smaller-RAM machines load on first play.
-            if (shouldEagerlyWarmNativePlayer()) {
-                delay(2_200L)
-                if (closed.get()) return@launch
-                runCatching { playerController }
-            }
+            // Keep libmpv-2.dll strictly on-demand (loaded on first playback behind the 140ms fade-in)
+            // so pure browsing sessions never allocate 30-40 MB of native DLL/JNA memory.
         }
-    }
-
-    private fun shouldEagerlyWarmNativePlayer(): Boolean {
-        val totalRamBytes = runCatching {
-            val osBean = ManagementFactory.getOperatingSystemMXBean()
-            val method = osBean.javaClass.getMethod("getTotalMemorySize")
-            (method.invoke(osBean) as? Long) ?: 0L
-        }.getOrDefault(0L)
-        return totalRamBytes >= 16L * 1024L * 1024L * 1024L
     }
 
     fun close() {

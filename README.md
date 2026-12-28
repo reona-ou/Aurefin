@@ -28,15 +28,15 @@ Natively supports **Windows x64** and **Windows ARM64** with hardware-accelerate
   - **MediaSegments & Auto-Next**: Intro/Outro markers on the seek bar, floating one-click skip (`Enter`), persistent auto-skip toggles, and 5-second next-episode countdown.
   - **Multi-Endpoint Failover**: Priority-ordered LAN / VPN / Public server URLs with automatic failover, OS network-change recovery, and one-click latency probing.
   - **Multi-Language & Adaptive Input**: Instant switching between **简体中文**, **English**, and **日本語**, system/dark/light themes, reduced-motion mode, and Windows 11 tablet touch gestures.
-- **Dual-Arch Releases & In-App Updates**: Automated Windows x64 & ARM64 MSI installers and portable ZIP builds with SHA-256 verification and in-app update checking.
+- **Dual-Arch Releases & In-App Updates**: Standalone Windows x64 & ARM64 Inno Setup `.exe` installers and portable ZIP builds with SHA-256 verification and in-app update checking.
 
 ---
 
 ## Installation
 
-Download the latest **Windows x64** or **Windows ARM64** installer (`.msi`) or portable archive (`.zip`) from [GitHub Releases](https://github.com/reona-ou/Aurefin/releases).
+Download the latest **Windows x64** or **Windows ARM64** installer (`.exe`) or portable archive (`.zip`) from [GitHub Releases](https://github.com/reona-ou/Aurefin/releases).
 
-- **MSI Installer**: Bundles a trimmed JDK 25 runtime and matching-architecture `libmpv-2.dll` — ready to run out of the box.
+- **EXE Installer (Inno Setup)**: Bundles a trimmed JDK 25 runtime and matching-architecture `libmpv-2.dll` — per-user install by default, ready to run out of the box.
 - **Portable ZIP**: Extract anywhere and run `run-aurefin.bat` (requires JDK 21+ / 25+).
 
 ---
@@ -63,7 +63,7 @@ Download the latest **Windows x64** or **Windows ARM64** installer (`.msi`) or p
 
 ## Build from Source
 
-Prerequisites: **JDK 21 / 25** (Microsoft Build of OpenJDK recommended) and `libmpv-2.dll` placed under `native-libs/win-x64/` or `native-libs/win-arm64/`.
+Prerequisites: **JDK 21 / 25** (Microsoft Build of OpenJDK recommended), `libmpv-2.dll` placed under `native-libs/win-x64/` or `native-libs/win-arm64/`, and **Inno Setup 6** (`winget install JRSoftware.InnoSetup`) when building the `.exe` installer.
 
 ```powershell
 # Run desktop app locally
@@ -72,8 +72,8 @@ Prerequisites: **JDK 21 / 25** (Microsoft Build of OpenJDK recommended) and `lib
 # Run full unit test suite
 .\gradlew.bat test
 
-# Package portable ZIP (+ optional MSI installer) with SHA256SUMS.txt
-.\scripts\package-release.ps1 -Version 0.1.0 -TargetArch x64 -IncludeMsi
+# Package portable ZIP (+ optional Inno Setup .exe installer) with SHA256SUMS.txt
+.\scripts\package-release.ps1 -Version 0.2.2 -TargetArch x64 -IncludeExe
 ```
 
 ---

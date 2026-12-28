@@ -2,6 +2,7 @@ package dev.aurefin.feature.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -10,6 +11,7 @@ import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.graphics.Color
 import dev.aurefin.core.player.WindowsHwndHelper
 import java.awt.Canvas
+import java.awt.Cursor
 import java.awt.EventQueue
 import java.awt.Frame
 import java.awt.Graphics
@@ -61,6 +63,7 @@ fun MpvVideoSurface(
     onDoubleClick: () -> Unit,
     onScrollVolumeDelta: (Int) -> Unit,
     isTouchMode: Boolean = false,
+    hideCursor: Boolean = false,
     touchGestureEngine: PlayerTouchGestureEngine? = null,
     onMiddleClick: () -> Unit = onDoubleClick,
     onRightClick: () -> Unit = onSingleClick,
@@ -153,6 +156,11 @@ fun MpvVideoSurface(
             override fun mouseMoved(e: MouseEvent) {
                 // In touch mode, never auto-poke OSD on synthetic WM_MOUSEMOVE (prevents tap-to-pause race)
                 if (latestTouchMode) return
+                if (lastMouseX < 0 || lastMouseY < 0) {
+                    lastMouseX = e.x
+                    lastMouseY = e.y
+                    return
+                }
                 if (abs(e.x - lastMouseX) >= 3 || abs(e.y - lastMouseY) >= 3) {
                     lastMouseX = e.x
                     lastMouseY = e.y
@@ -171,6 +179,13 @@ fun MpvVideoSurface(
         }
 
         val mouseListener = object : MouseAdapter() {
+            override fun mouseEntered(e: MouseEvent) {
+                // Re-sync coordinates whenever the canvas is re-exposed (e.g. after OSD overlay hides)
+                // so a synthetic WM_MOUSEMOVE at the stationary cursor does not bounce the OSD open.
+                lastMouseX = e.x
+                lastMouseY = e.y
+            }
+
             override fun mousePressed(e: MouseEvent) {
                 if (SwingUtilities.isLeftMouseButton(e)) {
                     latestTouchEngine?.onPointerDown(
@@ -244,6 +259,7 @@ fun MpvVideoSurface(
         EventQueue.invokeLater { publishState() }
 
         onDispose {
+            canvas.cursor = Cursor.getDefaultCursor()
             canvas.removeComponentListener(componentListener)
             canvas.removeHierarchyListener(hierarchyListener)
             canvas.removeHierarchyBoundsListener(hierarchyBoundsListener)
@@ -254,6 +270,15 @@ fun MpvVideoSurface(
             ownerWindow.removeWindowListener(windowListener)
             ownerWindow.removeWindowStateListener(windowStateListener)
             latestBoundsChanged(OverlayHostBounds(isVisible = false))
+        }
+    }
+
+    LaunchedEffect(canvas, hideCursor) {
+        val target = if (hideCursor) AurefinBlankAwtCursor else Cursor.getDefaultCursor()
+        EventQueue.invokeLater {
+            if (canvas.cursor != target) {
+                canvas.cursor = target
+            }
         }
     }
 

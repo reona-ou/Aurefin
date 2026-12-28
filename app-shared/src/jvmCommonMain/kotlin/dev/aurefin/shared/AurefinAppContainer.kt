@@ -32,6 +32,8 @@ interface AurefinAppContainer {
     val serverAddressManager: ServerAddressManager
     val colorExtractor: HctSeedColorExtractor
     val playerController: AurefinPlayerController
+    /** Non-initializing probe of native media engine path for Settings display. */
+    fun peekMediaEnginePath(): String? = null
     val systemMediaControls: SystemMediaControls
     val updateChecker: AppUpdateController
 }

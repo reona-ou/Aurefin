@@ -105,24 +105,22 @@ private val NotoJpSpec = BundledFontFile(
     licenseResource = "fonts/LICENSE-NotoSansJP-OFL.txt",
 )
 
-private val allSpecs = listOf(GoogleSansSpec, NotoScSpec, NotoTcSpec, NotoJpSpec)
-
 // Google Sans fvar: wght 400..700 (opsz 17..18 left at default 18).
+// Four distinct weights avoid duplicating ExtraBold onto wght=700 as a fifth SkTypeface.
 private val GoogleSansWeightMap = listOf(
     FontWeight.Normal to 400,
     FontWeight.Medium to 500,
     FontWeight.SemiBold to 600,
     FontWeight.Bold to 700,
-    FontWeight.ExtraBold to 700, // ExtraBold UI tokens clamp cleanly onto wght=700
 )
 
 // Noto Sans fvar default value in google/fonts build is 100, so ALWAYS pass explicit variation wght.
+// Three core weights (Normal/Medium/Bold) cut native Skia SkTypeface/SkData copies for the 10–18 MB
+// CJK variable fonts by 40% while Compose maps SemiBold/ExtraBold cleanly to the nearest weight.
 private val NotoWeightMap = listOf(
     FontWeight.Normal to 400,
     FontWeight.Medium to 500,
-    FontWeight.SemiBold to 600,
     FontWeight.Bold to 700,
-    FontWeight.ExtraBold to 800,
 )
 
 internal actual fun platformDefaultFontCacheDir(): File {
@@ -143,7 +141,24 @@ internal actual fun loadPlatformFontSet(
     targetDir: File,
 ): AurefinFonts.BundledFontSet? {
     targetDir.mkdirs()
-    val localFiles = allSpecs.associateBy { it.fileName }.mapValues { (_, spec) ->
+    val primaryScript = AurefinFonts.cjkScriptOrder(locale).first()
+    val requiredSpecs = buildList {
+        add(GoogleSansSpec)
+        when (primaryScript) {
+            CjkFontScript.SIMPLIFIED -> {
+                add(NotoScSpec)
+                add(NotoJpSpec)
+            }
+            CjkFontScript.TRADITIONAL -> {
+                add(NotoTcSpec)
+                add(NotoJpSpec)
+            }
+            CjkFontScript.JAPANESE -> {
+                add(NotoJpSpec)
+            }
+        }
+    }
+    val localFiles = requiredSpecs.associateBy { it.fileName }.mapValues { (_, spec) ->
         materializeFontFile(spec, targetDir)
     }
     val gsFamily = FontFamily(
@@ -151,22 +166,30 @@ internal actual fun loadPlatformFontSet(
             variableFont(localFiles.getValue(GoogleSansSpec.fileName), cw, aw)
         },
     )
-    val scFamily = FontFamily(
-        NotoWeightMap.map { (cw, aw) ->
-            variableFont(localFiles.getValue(NotoScSpec.fileName), cw, aw)
-        },
-    )
-    val tcFamily = FontFamily(
-        NotoWeightMap.map { (cw, aw) ->
-            variableFont(localFiles.getValue(NotoTcSpec.fileName), cw, aw)
-        },
-    )
     val jpFamily = FontFamily(
         NotoWeightMap.map { (cw, aw) ->
             variableFont(localFiles.getValue(NotoJpSpec.fileName), cw, aw)
         },
     )
-    val primaryCjk = when (AurefinFonts.cjkScriptOrder(locale).first()) {
+    val scFamily = if (primaryScript == CjkFontScript.SIMPLIFIED) {
+        FontFamily(
+            NotoWeightMap.map { (cw, aw) ->
+                variableFont(localFiles.getValue(NotoScSpec.fileName), cw, aw)
+            },
+        )
+    } else {
+        jpFamily
+    }
+    val tcFamily = if (primaryScript == CjkFontScript.TRADITIONAL) {
+        FontFamily(
+            NotoWeightMap.map { (cw, aw) ->
+                variableFont(localFiles.getValue(NotoTcSpec.fileName), cw, aw)
+            },
+        )
+    } else {
+        scFamily
+    }
+    val primaryCjk = when (primaryScript) {
         CjkFontScript.SIMPLIFIED -> scFamily
         CjkFontScript.TRADITIONAL -> tcFamily
         CjkFontScript.JAPANESE -> jpFamily

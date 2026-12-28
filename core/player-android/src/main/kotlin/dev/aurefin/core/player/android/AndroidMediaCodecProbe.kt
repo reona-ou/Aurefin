@@ -3,6 +3,7 @@ package dev.aurefin.core.player.android
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
+import android.util.Log
 import dev.aurefin.core.jellyfin.ClientHardwareDecodeCapabilities
 
 /**
@@ -65,10 +66,20 @@ object AndroidMediaCodecProbe {
                 maxHeight = maxH,
             )
         }
-        parseCodecCapabilities(
+        val result = parseCodecCapabilities(
             entries = descriptors,
             adapterName = "${Build.MANUFACTURER} ${Build.MODEL} MediaCodec",
         )
+        runCatching {
+            val hevcDecoders = descriptors
+                .filter { !it.isEncoder && it.supportedTypes.any { t -> t.equals("video/hevc", ignoreCase = true) } }
+                .joinToString("; ") { "${it.name}(hw=${it.isHardwareAccelerated},main10=${it.supportsMain10},${it.maxWidth}x${it.maxHeight})" }
+            Log.i(
+                "AurefinCodecProbe",
+                "probed hevc=${result.hevc} hevc10Bit=${result.hevc10Bit} av1=${result.av1} vp9=${result.vp9} max=${result.maxWidth}x${result.maxHeight} | hevcDecoders=[$hevcDecoders]",
+            )
+        }
+        result
     }.getOrElse {
         ClientHardwareDecodeCapabilities(
             adapterName = "Android MediaCodec (fallback)",

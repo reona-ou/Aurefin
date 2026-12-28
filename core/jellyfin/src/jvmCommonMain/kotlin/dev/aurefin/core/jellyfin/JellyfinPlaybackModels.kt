@@ -667,8 +667,11 @@ object AurefinDeviceProfileFactory {
             minSegments = 1,
             conditions = emptyList(),
         )
+        // When preferMpegTsHls is true (Android Media3), omit fMP4 from transcodingProfiles so
+        // Jellyfin never skips MPEG-TS to preserve Opus audio in fMP4 (which triggers QSV negative
+        // tfdt values that crash Media3's FragmentedMp4Extractor.parseTfdt).
         val transcodingProfiles = if (preferMpegTsHls) {
-            listOf(tsProfile, fmp4Profile, audioProfile)
+            listOf(tsProfile, audioProfile)
         } else {
             listOf(fmp4Profile, tsProfile, audioProfile)
         }

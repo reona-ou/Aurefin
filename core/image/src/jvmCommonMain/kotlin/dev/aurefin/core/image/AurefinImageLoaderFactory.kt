@@ -29,21 +29,21 @@ import java.util.concurrent.TimeUnit
  * - `androidMain` (`app-android`): pass the Android `Context` as [PlatformContext] and a cache `okio.Path`.
  */
 object AurefinImageLoaderFactory {
-    const val MEMORY_CACHE_MAX_BYTES: Long = 64L * 1024L * 1024L
+    const val MEMORY_CACHE_MAX_BYTES: Long = 40L * 1024L * 1024L
     const val DISK_CACHE_MAX_BYTES: Long = 512L * 1024L * 1024L
 
     /**
-     * Single shared OkHttpClient (connection pool + higher per-host concurrency for LAN HTTP/1.1
-     * Jellyfin servers) reused by both Coil 3 image fetching and [HctSeedColorExtractor].
+     * Single shared OkHttpClient reused across Coil 3 image fetching, [HctSeedColorExtractor],
+     * and Android Media3 HTTP streaming to avoid duplicate connection/thread pools.
      */
-    internal val sharedHttpClient: OkHttpClient by lazy {
+    val sharedHttpClient: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 24
+            maxRequests = 32
+            maxRequestsPerHost = 12
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(12, 2, TimeUnit.MINUTES))
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build()
@@ -59,8 +59,8 @@ object AurefinImageLoaderFactory {
         diskCacheDir: Path,
         memoryCacheMaxBytes: Long = MEMORY_CACHE_MAX_BYTES,
         diskCacheMaxBytes: Long = DISK_CACHE_MAX_BYTES,
-        decoderParallelism: Int = 8,
-        fetcherParallelism: Int = 16,
+        decoderParallelism: Int = 4,
+        fetcherParallelism: Int = 8,
         weakMemoryCacheEnabled: Boolean = false,
     ): ImageLoader = ImageLoader.Builder(context)
         .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(decoderParallelism.coerceAtLeast(1)))

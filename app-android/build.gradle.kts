@@ -16,8 +16,8 @@ android {
         applicationId = "dev.aurefin.android"
         minSdk = 33
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.2.2"
 
         ndk {
             // 32-bit Android TV boxes + 64-bit tablets/TVs

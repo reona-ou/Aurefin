@@ -171,6 +171,13 @@ fun main() {
                             val stillIconified = (window.extendedState and Frame.ICONIFIED) != 0
                             if (stillIconified && !container.isActivelyPlaying()) {
                                 container.dispatchMemoryTrim(MemoryTrimLevel.BACKGROUND)
+                                // Give Compose a beat to clear Coil/parked tabs, then nudge G1GC off-EDT
+                                // so Skia off-heap Bitmap Cleaners run and freed heap regions uncommit.
+                                delay(250L)
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    System.gc()
+                                    WindowsHwndHelper.trimProcessWorkingSet()
+                                }
                             }
                         }
                     } else {

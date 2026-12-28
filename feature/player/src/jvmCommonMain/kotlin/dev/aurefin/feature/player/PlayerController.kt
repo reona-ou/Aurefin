@@ -158,10 +158,16 @@ class PlayerSessionController(
             }
         }
 
-        // Sync low-frequency transport state to Windows SMTC
+        // Sync low-frequency transport state to Windows SMTC and re-arm OSD auto-hide when
+        // playback transitions from buffering/paused back to playing while OSD is still visible.
         stateSyncJob = scope.launch {
+            var wasPlaying = mpvController.state.value.isPlaying
             mpvController.state.collect { mpv ->
                 pushSmtcPlaybackState(mpv)
+                if (!wasPlaying && mpv.isPlaying && _uiState.value.osdVisible) {
+                    scheduleOsdAutoHide()
+                }
+                wasPlaying = mpv.isPlaying
             }
         }
 
@@ -1200,6 +1206,17 @@ class PlayerSessionController(
         if (ui.showStatsOverlay || ui.showShortcutsHelp) return false
         if (ui.activeSegment != null || ui.nextEpisodeCountdownSeconds != null) return false
         if (ui.lockUnlockButtonVisible) return false
+        return true
+    }
+
+    /**
+     * Returns true when the desktop mouse cursor should be hidden over the video surface
+     * (active playback with OSD controls, drawers, help, and unlock button all hidden).
+     */
+    fun shouldHideCursor(mpv: PlayerEngineState, ui: PlayerUiState): Boolean {
+        if (!mpv.isPlaying) return false
+        if (shouldShowOsdControls(mpv, ui)) return false
+        if (ui.showShortcutsHelp || ui.lockUnlockButtonVisible) return false
         return true
     }
 

@@ -118,6 +118,7 @@ import dev.aurefin.core.player.PlayerTimeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -152,6 +153,7 @@ fun PlayerOsdContent(
     }
 
     val lastMovePokeMs = remember { longArrayOf(0L) }
+    val lastMovePos = remember { floatArrayOf(Float.NaN, Float.NaN) }
 
     // Pure-black cinema curtain over the heavyweight HWND until libmpv has actually presented its
     // first frame. The latch lives on the session controller because the OSD overlay window
@@ -163,17 +165,35 @@ fun PlayerOsdContent(
         uiState.errorMessage == null &&
         mpvState.errorMessage == null
 
+    val hideCursor = !isTouch && controller.shouldHideCursor(mpvState, uiState)
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Transparent)
+            .aurefinHidePointerCursor(hideCursor)
             .aurefinDesktopPointerEvents(
-                onMove = {
+                onMove = { event ->
                     if (!isTouch && !uiState.isScreenLocked) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastMovePokeMs[0] >= 250L) {
-                            lastMovePokeMs[0] = now
-                            controller.pokeOsd()
+                        val pos = event.changes.firstOrNull()?.position
+                        if (pos != null) {
+                            val prevX = lastMovePos[0]
+                            val prevY = lastMovePos[1]
+                            if (prevX.isNaN() || prevY.isNaN()) {
+                                // Seed initial pointer position without poking so synthetic
+                                // Compose Move events dispatched on layout/recomposition while
+                                // the cursor is stationary never reset the OSD auto-hide timer.
+                                lastMovePos[0] = pos.x
+                                lastMovePos[1] = pos.y
+                            } else if (abs(pos.x - prevX) >= 3f || abs(pos.y - prevY) >= 3f) {
+                                lastMovePos[0] = pos.x
+                                lastMovePos[1] = pos.y
+                                val now = System.currentTimeMillis()
+                                if (now - lastMovePokeMs[0] >= 250L) {
+                                    lastMovePokeMs[0] = now
+                                    controller.pokeOsd()
+                                }
+                            }
                         }
                     }
                 },

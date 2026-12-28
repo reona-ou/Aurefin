@@ -273,7 +273,17 @@ data class PlayerEngineState(
     val libraryPath: String? = null,
     val unavailableReason: String? = null,
     val errorMessage: String? = null,
-)
+) {
+    /**
+     * Whether the host platform should inhibit automatic display sleep / screen timeout.
+     * Active while playing, loading, or buffering; released on pause, end, idle, or error.
+     */
+    val shouldKeepScreenOn: Boolean
+        get() = isPlaying ||
+            status == PlayerPlaybackStatus.PLAYING ||
+            status == PlayerPlaybackStatus.BUFFERING ||
+            status == PlayerPlaybackStatus.LOADING
+}
 
 /**
  * Isolated real-time playback telemetry ("Stats for Nerds") state so frequent bitrate/drop-frame

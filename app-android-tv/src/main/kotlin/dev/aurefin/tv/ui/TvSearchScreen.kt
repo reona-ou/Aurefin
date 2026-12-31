@@ -63,6 +63,7 @@ fun TvSearchScreen(
 ) {
     val state by controller.state.collectAsState()
     val colors = MaterialTheme.colorScheme
+    val queryFieldRequester = remember { FocusRequester() }
     val personRestoreRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -115,6 +116,7 @@ fun TvSearchScreen(
                         value = state.query,
                         placeholder = "搜索电影、剧集、单集、合集或演职员…",
                         onValueChange = controller::onQueryChange,
+                        focusRequester = queryFieldRequester,
                         modifier = Modifier
                             .weight(1f)
                             .tvBridgeLeftToRail(activeRailRequester),
@@ -123,7 +125,13 @@ fun TvSearchScreen(
                         TvButton(
                             label = "清空",
                             icon = Icons.Rounded.Clear,
-                            onClick = { controller.clear() },
+                            onClick = {
+                                // Move focus back to the search field before clearing removes this
+                                // button from composition; otherwise focus falls back to the left
+                                // rail's first item (Home) and switches destinations.
+                                runCatching { queryFieldRequester.requestFocus() }
+                                controller.clear()
+                            },
                         )
                     }
                 }

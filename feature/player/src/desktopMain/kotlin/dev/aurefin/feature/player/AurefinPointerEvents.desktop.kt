@@ -25,6 +25,8 @@ private val AurefinBlankPointerIcon: PointerIcon by lazy {
 actual fun Modifier.aurefinDesktopPointerEvents(
     onMove: ((PointerEvent) -> Unit)?,
     onScroll: ((PointerEvent) -> Unit)?,
+    onEnter: ((PointerEvent) -> Unit)?,
+    onExit: ((PointerEvent) -> Unit)?,
 ): Modifier {
     var modifier = this
     if (onMove != null) {
@@ -32,6 +34,12 @@ actual fun Modifier.aurefinDesktopPointerEvents(
     }
     if (onScroll != null) {
         modifier = modifier.onPointerEvent(PointerEventType.Scroll) { event -> onScroll(event) }
+    }
+    if (onEnter != null) {
+        modifier = modifier.onPointerEvent(PointerEventType.Enter) { event -> onEnter(event) }
+    }
+    if (onExit != null) {
+        modifier = modifier.onPointerEvent(PointerEventType.Exit) { event -> onExit(event) }
     }
     return modifier
 }

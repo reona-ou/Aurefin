@@ -3,6 +3,7 @@ package dev.aurefin.tv.ui
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -139,7 +140,7 @@ fun TvLibraryScreen(
         if (libraries.isNotEmpty()) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(vertical = 4.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp, end = 28.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusGroup()
@@ -163,7 +164,7 @@ fun TvLibraryScreen(
 
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(vertical = 4.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp, end = 28.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .focusGroup()
@@ -262,42 +263,45 @@ fun TvLibraryScreen(
             }
 
             else -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(TV_LIBRARY_COLUMNS),
-                    state = gridState,
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 48.dp, start = 4.dp, end = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .focusGroup()
-                        .focusRestorer(),
-                ) {
-                    itemsIndexed(state.items, key = { _, item -> item.id }) { index, item ->
-                        TvPosterCard(
-                            serverUrl = state.serverUrl,
-                            item = item,
-                            cardWidth = 152.dp,
-                            onClick = {
-                                onRememberFocusItemId(item.id)
-                                onOpenDetail(item)
-                            },
-                            modifier = Modifier
-                                .then(
-                                    if (restoreFocusItemId == item.id) {
-                                        Modifier.focusRequester(restoreRequester)
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .then(
-                                    if (index % TV_LIBRARY_COLUMNS == 0) {
-                                        Modifier.tvBridgeLeftToRail(activeRailRequester)
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                        )
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val columns = ((maxWidth - 16.dp) / 172.dp).toInt().coerceIn(3, 8)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        state = gridState,
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 48.dp, start = 4.dp, end = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(22.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusGroup()
+                            .focusRestorer(),
+                    ) {
+                        itemsIndexed(state.items, key = { _, item -> item.id }) { index, item ->
+                            TvPosterCard(
+                                serverUrl = state.serverUrl,
+                                item = item,
+                                cardWidth = 152.dp,
+                                onClick = {
+                                    onRememberFocusItemId(item.id)
+                                    onOpenDetail(item)
+                                },
+                                modifier = Modifier
+                                    .then(
+                                        if (restoreFocusItemId == item.id) {
+                                            Modifier.focusRequester(restoreRequester)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .then(
+                                        if (index % columns == 0) {
+                                            Modifier.tvBridgeLeftToRail(activeRailRequester)
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                            )
+                        }
                     }
                 }
             }

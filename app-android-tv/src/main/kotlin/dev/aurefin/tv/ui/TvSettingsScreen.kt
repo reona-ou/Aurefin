@@ -2,6 +2,9 @@ package dev.aurefin.tv.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,8 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -198,8 +204,12 @@ fun TvSettingsScreen(
         item(key = "settings_diagnostics") {
             TvSettingsSection(
                 title = "设备与内存预算",
-                subtitle = "Aurefin TV ${container.appVersionName} · dev.aurefin.tv · ${container.activeAbi}",
+                subtitle = "Aurefin TV v${container.appVersionName} · ${container.packageName} · ${container.activeAbi}",
+                focusableCard = true,
+                modifier = Modifier.tvBridgeLeftToRail(activeRailRequester),
             ) {
+                TvDiagRow("系统运行时", container.androidOsLabel)
+                TvDiagRow("播放引擎", "Media3 · ExoPlayer + libass")
                 TvDiagRow("内存档位", profile.tier.name)
                 TvDiagRow(
                     "Coil 内存缓存 / Backdrop",
@@ -222,14 +232,31 @@ fun TvSettingsScreen(
 private fun TvSettingsSection(
     title: String,
     subtitle: String,
+    modifier: Modifier = Modifier,
+    focusableCard: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = colors.surfaceContainerLow,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.25f)),
-        modifier = Modifier.fillMaxWidth(0.86f),
+        shape = RoundedCornerShape(8.dp),
+        color = if (focusableCard && isFocused) colors.surfaceContainerHigh else colors.surfaceContainerLow,
+        border = if (focusableCard && isFocused) {
+            BorderStroke(2.5.dp, colors.primary)
+        } else {
+            BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.25f))
+        },
+        modifier = modifier
+            .widthIn(max = 860.dp)
+            .fillMaxWidth()
+            .then(
+                if (focusableCard) {
+                    Modifier.focusable(interactionSource = interactionSource)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Column(
             modifier = Modifier.padding(24.dp),
@@ -268,10 +295,13 @@ private fun TvDiagRow(
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
         )
+        Spacer(Modifier.width(16.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.labelLarge,
             color = colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

@@ -24,12 +24,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,6 +81,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Icon
@@ -180,6 +185,7 @@ private val SettingsContentMaxWidth = 880.dp
  * Full-page Material 3 Expressive Settings screen (General / Playback / About & Online Update),
  * aligned with [HomeScreen] and [LibraryScreen] layout, typography, toolbar, and scrollbars.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AurefinSettingsScreen(
     localStore: AurefinLocalStore,
@@ -224,129 +230,157 @@ fun AurefinSettingsScreen(
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 28.dp, vertical = 20.dp),
+            .background(MaterialTheme.colorScheme.surface),
     ) {
-        // Header aligned with HomeScreen / LibraryScreen
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = strings.settingsTitle,
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    AurefinMediaBadge(text = "v${runtimeInfo.appVersion}", emphasized = true)
-                    AurefinMediaBadge(text = runtimeInfo.platformArch)
-                }
-                Text(
-                    text = strings.settingsSubtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        val isCompact = maxWidth < 680.dp
+        val hPad = if (isCompact) 16.dp else 28.dp
+        val toolbarScrollState = rememberScrollState()
 
-        Spacer(Modifier.height(14.dp))
-
-        // Section switcher reusing LibraryScreen's floating pill toolbar + expressive chips
-        AurefinFloatingToolbar {
-            SettingsSection.entries.forEach { section ->
-                AurefinExpressiveChip(
-                    label = section.localizedLabel(strings),
-                    icon = section.icon,
-                    selected = activeSection == section,
-                    onClick = { activeSection = section },
-                )
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        Box(
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxSize()
+                .padding(horizontal = hPad, vertical = 20.dp),
         ) {
-            AnimatedContent(
-                targetState = activeSection,
-                transitionSpec = {
-                    if (AurefinMotionRuntime.reduceMotion) {
-                        return@AnimatedContent AurefinMotion.immersiveFadeTransition()
-                    }
-                    val forward = targetState.ordinal >= initialState.ordinal
-                    (fadeIn(AurefinMotion.slowedTween(200)) +
-                        slideInHorizontally(
-                            initialOffsetX = { width -> if (forward) width / 14 else -width / 14 },
-                            animationSpec = AurefinMotion.defaultSpatialSpring(),
-                        ))
-                        .togetherWith(
-                            fadeOut(AurefinMotion.slowedTween(130)) +
-                                slideOutHorizontally(
-                                    targetOffsetX = { width -> if (forward) -width / 16 else width / 16 },
-                                    animationSpec = AurefinMotion.slowedTween(170),
-                                ),
+            // Header aligned with HomeScreen / LibraryScreen
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = strings.settingsTitle,
+                            style = if (isCompact) {
+                                MaterialTheme.typography.headlineMedium
+                            } else {
+                                MaterialTheme.typography.headlineLarge
+                            },
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
+                        AurefinMediaBadge(text = "v${runtimeInfo.appVersion}", emphasized = true)
+                        AurefinMediaBadge(text = runtimeInfo.platformArch)
+                    }
+                    Text(
+                        text = strings.settingsSubtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Section switcher reusing LibraryScreen's floating pill toolbar + horizontal scroll on compact widths
+            Box(
+                modifier = if (isCompact) {
+                    Modifier.fillMaxWidth().horizontalScroll(toolbarScrollState)
+                } else {
+                    Modifier
                 },
-                contentAlignment = Alignment.TopStart,
-                label = "settingsSectionContent",
-                modifier = Modifier.fillMaxSize(),
-            ) { section ->
-                when (section) {
-                    SettingsSection.GENERAL -> GeneralSettingsContent(
-                        appearanceMode = appearanceMode,
-                        onAppearanceModeChange = onAppearanceModeChange,
-                        appLanguage = appLanguage,
-                        onAppLanguageChange = onAppLanguageChange,
-                        touchModePreference = touchModePreference,
-                        onTouchModePreferenceChange = onTouchModePreferenceChange,
-                        showTouchModeSetting = showTouchModeSetting,
-                        onSignOut = onSignOut,
-                    )
+            ) {
+                AurefinFloatingToolbar {
+                    SettingsSection.entries.forEach { section ->
+                        AurefinExpressiveChip(
+                            label = section.localizedLabel(strings),
+                            icon = section.icon,
+                            selected = activeSection == section,
+                            onClick = { activeSection = section },
+                        )
+                    }
+                }
+            }
 
-                    SettingsSection.PLAYBACK -> PlaybackSettingsContent(
-                        prefs = playerPrefs ?: PlayerPreferences(),
-                        isLoaded = playerPrefs != null,
-                        onUpdatePrefs = updatePlayerPrefs,
-                    )
+            Spacer(Modifier.height(16.dp))
 
-                    SettingsSection.SERVER -> ServerSettingsContent(
-                        manager = serverAddressManager,
-                        isAdministrator = isAdministrator,
-                        onTriggerLibraryScan = onTriggerLibraryScan,
-                    )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                AnimatedContent(
+                    targetState = activeSection,
+                    transitionSpec = {
+                        if (AurefinMotionRuntime.reduceMotion) {
+                            return@AnimatedContent AurefinMotion.immersiveFadeTransition()
+                        }
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        (fadeIn(AurefinMotion.slowedTween(200)) +
+                            slideInHorizontally(
+                                initialOffsetX = { width -> if (forward) width / 14 else -width / 14 },
+                                animationSpec = AurefinMotion.defaultSpatialSpring(),
+                            ))
+                            .togetherWith(
+                                fadeOut(AurefinMotion.slowedTween(130)) +
+                                    slideOutHorizontally(
+                                        targetOffsetX = { width -> if (forward) -width / 16 else width / 16 },
+                                        animationSpec = AurefinMotion.slowedTween(170),
+                                    ),
+                            )
+                    },
+                    contentAlignment = Alignment.TopStart,
+                    label = "settingsSectionContent",
+                    modifier = Modifier.fillMaxSize(),
+                ) { section ->
+                    when (section) {
+                        SettingsSection.GENERAL -> GeneralSettingsContent(
+                            appearanceMode = appearanceMode,
+                            onAppearanceModeChange = onAppearanceModeChange,
+                            appLanguage = appLanguage,
+                            onAppLanguageChange = onAppLanguageChange,
+                            touchModePreference = touchModePreference,
+                            onTouchModePreferenceChange = onTouchModePreferenceChange,
+                            showTouchModeSetting = showTouchModeSetting,
+                            isCompact = isCompact,
+                            onSignOut = onSignOut,
+                        )
 
-                    SettingsSection.ABOUT -> AboutAndUpdateContent(
-                        updateChecker = updateChecker,
-                        updateResult = updateResult,
-                        isChecking = isChecking,
-                        isDownloading = isDownloading,
-                        downloadProgress = downloadProgress,
-                        downloadedArtifact = downloadedArtifact,
-                        actionError = actionError,
-                        runtimeInfo = runtimeInfo,
-                        onErrorChange = { actionError = it },
-                        onDownloadingChange = { isDownloading = it },
-                        onDownloadProgressChange = { downloadProgress = it },
-                        onDownloadedArtifactChange = { downloadedArtifact = it },
-                        onCheckNow = {
-                            actionError = null
-                            downloadedArtifact = null
-                            downloadProgress = 0f
-                            onCheckNow()
-                        },
-                        onExitForUpdate = onExitForUpdate,
-                    )
+                        SettingsSection.PLAYBACK -> PlaybackSettingsContent(
+                            prefs = playerPrefs ?: PlayerPreferences(),
+                            isLoaded = playerPrefs != null,
+                            showDesktopRenderSettings = runtimeInfo.platformArch.startsWith("win", ignoreCase = true),
+                            onUpdatePrefs = updatePlayerPrefs,
+                        )
+
+                        SettingsSection.SERVER -> ServerSettingsContent(
+                            manager = serverAddressManager,
+                            isAdministrator = isAdministrator,
+                            isCompact = isCompact,
+                            onTriggerLibraryScan = onTriggerLibraryScan,
+                        )
+
+                        SettingsSection.ABOUT -> AboutAndUpdateContent(
+                            updateChecker = updateChecker,
+                            updateResult = updateResult,
+                            isChecking = isChecking,
+                            isDownloading = isDownloading,
+                            downloadProgress = downloadProgress,
+                            downloadedArtifact = downloadedArtifact,
+                            actionError = actionError,
+                            runtimeInfo = runtimeInfo,
+                            onErrorChange = { actionError = it },
+                            onDownloadingChange = { isDownloading = it },
+                            onDownloadProgressChange = { downloadProgress = it },
+                            onDownloadedArtifactChange = { downloadedArtifact = it },
+                            onCheckNow = {
+                                actionError = null
+                                downloadedArtifact = null
+                                downloadProgress = 0f
+                                onCheckNow()
+                            },
+                            onExitForUpdate = onExitForUpdate,
+                        )
+                    }
                 }
             }
         }
@@ -362,15 +396,17 @@ private fun GeneralSettingsContent(
     touchModePreference: TouchModePreference,
     onTouchModePreferenceChange: (TouchModePreference) -> Unit,
     showTouchModeSetting: Boolean = true,
+    isCompact: Boolean = false,
     onSignOut: (() -> Unit)? = null,
 ) {
     val strings = aurefinStrings()
     val listState = rememberLazyListState()
+    val showDesktopScrollbar = !LocalInputMode.current.isTouchLike
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp, end = if (showDesktopScrollbar) 14.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxSize()
@@ -385,6 +421,7 @@ private fun GeneralSettingsContent(
                     ) {
                         AppearanceModeSelector(
                             appearanceMode = appearanceMode,
+                            isCompact = isCompact,
                             onSelect = onAppearanceModeChange,
                         )
                     }
@@ -400,6 +437,7 @@ private fun GeneralSettingsContent(
                     ) {
                         LanguageSelector(
                             language = appLanguage,
+                            isCompact = isCompact,
                             onSelect = onAppLanguageChange,
                         )
                     }
@@ -416,6 +454,7 @@ private fun GeneralSettingsContent(
                         ) {
                             TouchModeSelector(
                                 preference = touchModePreference,
+                                isCompact = isCompact,
                                 onSelect = onTouchModePreferenceChange,
                             )
                         }
@@ -440,19 +479,22 @@ private fun GeneralSettingsContent(
             }
         }
 
-        AurefinVerticalScrollbar(
-            listState = listState,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .padding(vertical = 4.dp),
-        )
+        if (showDesktopScrollbar) {
+            AurefinVerticalScrollbar(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+            )
+        }
     }
 }
 
 @Composable
 private fun LanguageSelector(
     language: AppLanguage,
+    isCompact: Boolean = false,
     onSelect: (AppLanguage) -> Unit,
 ) {
     Surface(
@@ -489,14 +531,16 @@ private fun LanguageSelector(
                             drawRoundedFill(color = bg.value, cornerRadiusPx = 12.dp.toPx())
                         }
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(lang) }
-                        .padding(vertical = 10.dp, horizontal = 8.dp),
+                        .padding(vertical = 10.dp, horizontal = if (isCompact) 4.dp else 8.dp),
                 ) {
                     Text(
                         text = lang.nativeLabel,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = if (isCompact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         color = fg,
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -507,6 +551,7 @@ private fun LanguageSelector(
 @Composable
 private fun TouchModeSelector(
     preference: TouchModePreference,
+    isCompact: Boolean = false,
     onSelect: (TouchModePreference) -> Unit,
 ) {
     val strings = aurefinStrings()
@@ -544,14 +589,16 @@ private fun TouchModeSelector(
                             drawRoundedFill(color = bg.value, cornerRadiusPx = 12.dp.toPx())
                         }
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(mode) }
-                        .padding(vertical = 10.dp, horizontal = 8.dp),
+                        .padding(vertical = 10.dp, horizontal = if (isCompact) 4.dp else 8.dp),
                 ) {
                     Text(
                         text = mode.localizedLabel(strings),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = if (isCompact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         color = fg,
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -562,6 +609,7 @@ private fun TouchModeSelector(
 @Composable
 private fun AppearanceModeSelector(
     appearanceMode: AppearanceMode,
+    isCompact: Boolean = false,
     onSelect: (AppearanceMode) -> Unit,
 ) {
     val strings = aurefinStrings()
@@ -592,51 +640,81 @@ private fun AppearanceModeSelector(
                     animationSpec = AurefinMotion.fastEffectsSpring(),
                     label = "appearanceFg_${mode.name}",
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                    modifier = Modifier
-                        .weight(1f)
-                        .expressivePointerHand()
-                        .expressiveInteractiveScale(hovered = false, pressed = pressed, pressScale = 0.97f)
-                        .drawBehind {
-                            drawRoundedFill(color = bg.value, cornerRadiusPx = 12.dp.toPx())
-                        }
-                        .clickable(interactionSource = interactionSource, indication = null) { onSelect(mode) }
-                        .padding(vertical = 10.dp, horizontal = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = fg,
-                        modifier = Modifier.size(17.dp),
-                    )
-                    Text(
-                        text = mode.localizedLabel(strings),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = fg,
-                        maxLines = 1,
-                    )
+                val itemModifier = Modifier
+                    .weight(1f)
+                    .expressivePointerHand()
+                    .expressiveInteractiveScale(hovered = false, pressed = pressed, pressScale = 0.97f)
+                    .drawBehind {
+                        drawRoundedFill(color = bg.value, cornerRadiusPx = 12.dp.toPx())
+                    }
+                    .clickable(interactionSource = interactionSource, indication = null) { onSelect(mode) }
+                    .padding(vertical = if (isCompact) 8.dp else 10.dp, horizontal = if (isCompact) 4.dp else 8.dp)
+                if (isCompact) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = itemModifier,
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = mode.localizedLabel(strings),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = fg,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        modifier = itemModifier,
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = mode.localizedLabel(strings),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = fg,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlaybackSettingsContent(
     prefs: PlayerPreferences,
     isLoaded: Boolean,
+    showDesktopRenderSettings: Boolean = false,
     onUpdatePrefs: (PlayerPreferences) -> Unit,
 ) {
     val strings = aurefinStrings()
     val listState = rememberLazyListState()
+    val showDesktopScrollbar = !LocalInputMode.current.isTouchLike
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp, end = if (showDesktopScrollbar) 14.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxSize()
@@ -687,22 +765,85 @@ private fun PlaybackSettingsContent(
                     )
                 }
             }
+
+            if (showDesktopRenderSettings) {
+                item(key = "desktopRenderQuality", contentType = "card") {
+                    Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
+                        val normalizedQuality = when (prefs.renderQualityModeCode.trim().lowercase()) {
+                            "balanced" -> "balanced"
+                            "high_quality", "quality", "high" -> "high_quality"
+                            else -> "fast"
+                        }
+                        SettingsCard(
+                            title = "桌面渲染画质预设（libmpv D3D11 直出）",
+                            subtitle = "节能流畅预设关闭重型着色器与抖动并采用轻量缩放，可大幅降低 4K HDR10 GPU 占用与掉帧；画质档会提升核显负载。",
+                            icon = Icons.Rounded.PlayArrow,
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilterChip(
+                                    selected = normalizedQuality == "fast",
+                                    enabled = isLoaded,
+                                    onClick = {
+                                        onUpdatePrefs(prefs.copy(renderQualityModeCode = "fast"))
+                                    },
+                                    label = { Text("节能流畅（默认）") },
+                                )
+                                FilterChip(
+                                    selected = normalizedQuality == "balanced",
+                                    enabled = isLoaded,
+                                    onClick = {
+                                        onUpdatePrefs(prefs.copy(renderQualityModeCode = "balanced"))
+                                    },
+                                    label = { Text("均衡画质") },
+                                )
+                                FilterChip(
+                                    selected = normalizedQuality == "high_quality",
+                                    enabled = isLoaded,
+                                    onClick = {
+                                        onUpdatePrefs(prefs.copy(renderQualityModeCode = "high_quality"))
+                                    },
+                                    label = { Text("极致画质") },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "hdrComputePeak", contentType = "toggle") {
+                    Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
+                        SettingsToggleRow(
+                            title = "动态 HDR 峰值亮度计算 (hdr-compute-peak)",
+                            subtitle = "开启可提升 SDR 屏观看 HDR 时的动态对比度，但会对每帧 4K HDR10 额外运行 GPU 计算着色器；默认关闭以防核显/ARM64 掉帧。",
+                            checked = prefs.hdrComputePeak,
+                            enabled = isLoaded,
+                            onCheckedChange = { onUpdatePrefs(prefs.copy(hdrComputePeak = it)) },
+                        )
+                    }
+                }
+            }
         }
 
-        AurefinVerticalScrollbar(
-            listState = listState,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .padding(vertical = 4.dp),
-        )
+        if (showDesktopScrollbar) {
+            AurefinVerticalScrollbar(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ServerSettingsContent(
     manager: ServerAddressManager?,
     isAdministrator: Boolean = false,
+    isCompact: Boolean = false,
     onTriggerLibraryScan: (suspend () -> Result<Unit>)? = null,
 ) {
     if (manager == null) {
@@ -732,11 +873,12 @@ private fun ServerSettingsContent(
     val serverState by manager.state.collectAsState()
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val showDesktopScrollbar = !LocalInputMode.current.isTouchLike
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp, end = if (showDesktopScrollbar) 14.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxSize()
@@ -778,9 +920,10 @@ private fun ServerSettingsContent(
                             subtitle = "在 Jellyfin 服务端触发全库增量扫描",
                             icon = Icons.Rounded.Refresh,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Button(
                                     enabled = !scanning,
@@ -845,6 +988,7 @@ private fun ServerSettingsContent(
                         totalCount = serverState.addresses.size,
                         isActive = entry.url.equals(serverState.activeUrl, ignoreCase = true),
                         probe = serverState.probeResults[entry.url],
+                        isCompact = isCompact,
                         onSelect = { manager.selectManualAddress(entry.id) },
                         onMoveUp = { manager.moveAddress(entry.id, -1) },
                         onMoveDown = { manager.moveAddress(entry.id, +1) },
@@ -854,20 +998,23 @@ private fun ServerSettingsContent(
             }
 
             item(key = "addAddress", contentType = "card") {
-                ServerAddAddressCard(manager = manager)
+                ServerAddAddressCard(manager = manager, isCompact = isCompact)
             }
         }
 
-        AurefinVerticalScrollbar(
-            listState = listState,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .padding(vertical = 4.dp),
-        )
+        if (showDesktopScrollbar) {
+            AurefinVerticalScrollbar(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ServerStatusCard(
     state: ServerConnectionState,
@@ -886,15 +1033,15 @@ private fun ServerStatusCard(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.padding(16.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f, fill = false),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Dns,
@@ -910,7 +1057,6 @@ private fun ServerStatusCard(
                             maxLines = 1,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1084,6 +1230,7 @@ private fun ServerAddressRowItem(
     totalCount: Int,
     isActive: Boolean,
     probe: AddressProbeResult?,
+    isCompact: Boolean = false,
     onSelect: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
@@ -1125,106 +1272,200 @@ private fun ServerAddressRowItem(
             .then(mouseHoverModifier)
             .expressivePointerHand(),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(
-                    selected = isActive,
-                    interactionSource = interactionSource,
-                    indication = null,
-                    role = Role.RadioButton,
-                    onClick = onSelect,
-                )
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
+        val isTouch = LocalInputMode.current.isTouchLike
+        val actionBtnSize = if (isTouch) 42.dp else 34.dp
+        val actionIconSize = if (isTouch) 20.dp else 18.dp
+        val selectModifier = Modifier
+            .fillMaxWidth()
+            .selectable(
+                selected = isActive,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.RadioButton,
+                onClick = onSelect,
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+
+        if (isCompact) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = selectModifier,
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.width(36.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    AurefinMediaBadge(
-                        text = "#${index + 1}",
-                        emphasized = index == 0,
-                    )
-                }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.width(36.dp),
                     ) {
-                        Text(
-                            text = entry.label,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                        AurefinMediaBadge(
+                            text = "#${index + 1}",
+                            emphasized = index == 0,
                         )
-                        if (isActive) {
-                            AurefinMediaBadge(text = "当前使用", emphasized = true)
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = entry.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (isActive) {
+                                AurefinMediaBadge(text = "当前使用", emphasized = true)
+                            }
+                        }
+                        Text(
+                            text = entry.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isTouch) 4.dp else 2.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AnimatedVisibility(
+                        visible = probe != null,
+                        enter = fadeIn(AurefinMotion.fastEffectsSpring()),
+                        exit = fadeOut(AurefinMotion.fastEffectsSpring()),
+                    ) {
+                        if (probe != null) {
+                            ServerLatencyBadge(probe)
                         }
                     }
-                    Text(
-                        text = entry.url,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Spacer(Modifier.weight(1f))
+                    ServerRowIconButton(
+                        icon = Icons.Rounded.ArrowUpward,
+                        contentDescription = "上移优先级",
+                        enabled = index > 0,
+                        size = actionBtnSize,
+                        iconSize = actionIconSize,
+                        onClick = onMoveUp,
+                    )
+                    ServerRowIconButton(
+                        icon = Icons.Rounded.ArrowDownward,
+                        contentDescription = "下移优先级",
+                        enabled = index < totalCount - 1,
+                        size = actionBtnSize,
+                        iconSize = actionIconSize,
+                        onClick = onMoveDown,
+                    )
+                    ServerRowIconButton(
+                        icon = Icons.Rounded.DeleteOutline,
+                        contentDescription = "删除线路",
+                        enabled = totalCount > 1,
+                        size = actionBtnSize,
+                        iconSize = actionIconSize,
+                        onClick = onRemove,
                     )
                 }
             }
-
-            val isTouch = LocalInputMode.current.isTouchLike
-            val actionBtnSize = if (isTouch) 42.dp else 34.dp
-            val actionIconSize = if (isTouch) 20.dp else 18.dp
+        } else {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (isTouch) 4.dp else 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = selectModifier,
             ) {
-                AnimatedVisibility(
-                    visible = probe != null,
-                    enter = fadeIn(AurefinMotion.fastEffectsSpring()),
-                    exit = fadeOut(AurefinMotion.fastEffectsSpring()),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
                 ) {
-                    if (probe != null) {
-                        ServerLatencyBadge(probe)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.width(36.dp),
+                    ) {
+                        AurefinMediaBadge(
+                            text = "#${index + 1}",
+                            emphasized = index == 0,
+                        )
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = entry.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (isActive) {
+                                AurefinMediaBadge(text = "当前使用", emphasized = true)
+                            }
+                        }
+                        Text(
+                            text = entry.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                Spacer(Modifier.width(4.dp))
-                ServerRowIconButton(
-                    icon = Icons.Rounded.ArrowUpward,
-                    contentDescription = "上移优先级",
-                    enabled = index > 0,
-                    size = actionBtnSize,
-                    iconSize = actionIconSize,
-                    onClick = onMoveUp,
-                )
-                ServerRowIconButton(
-                    icon = Icons.Rounded.ArrowDownward,
-                    contentDescription = "下移优先级",
-                    enabled = index < totalCount - 1,
-                    size = actionBtnSize,
-                    iconSize = actionIconSize,
-                    onClick = onMoveDown,
-                )
-                ServerRowIconButton(
-                    icon = Icons.Rounded.DeleteOutline,
-                    contentDescription = "删除线路",
-                    enabled = totalCount > 1,
-                    size = actionBtnSize,
-                    iconSize = actionIconSize,
-                    onClick = onRemove,
-                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isTouch) 4.dp else 2.dp),
+                ) {
+                    AnimatedVisibility(
+                        visible = probe != null,
+                        enter = fadeIn(AurefinMotion.fastEffectsSpring()),
+                        exit = fadeOut(AurefinMotion.fastEffectsSpring()),
+                    ) {
+                        if (probe != null) {
+                            ServerLatencyBadge(probe)
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    ServerRowIconButton(
+                        icon = Icons.Rounded.ArrowUpward,
+                        contentDescription = "上移优先级",
+                        enabled = index > 0,
+                        size = actionBtnSize,
+                        iconSize = actionIconSize,
+                        onClick = onMoveUp,
+                    )
+                    ServerRowIconButton(
+                        icon = Icons.Rounded.ArrowDownward,
+                        contentDescription = "下移优先级",
+                        enabled = index < totalCount - 1,
+                        size = actionBtnSize,
+                        iconSize = actionIconSize,
+                        onClick = onMoveDown,
+                    )
+                    ServerRowIconButton(
+                        icon = Icons.Rounded.DeleteOutline,
+                        contentDescription = "删除线路",
+                        enabled = totalCount > 1,
+                        size = actionBtnSize,
+                        iconSize = actionIconSize,
+                        onClick = onRemove,
+                    )
+                }
             }
         }
     }
@@ -1322,7 +1563,10 @@ private fun ServerLatencyBadge(probe: AddressProbeResult) {
 }
 
 @Composable
-private fun ServerAddAddressCard(manager: ServerAddressManager) {
+private fun ServerAddAddressCard(
+    manager: ServerAddressManager,
+    isCompact: Boolean = false,
+) {
     var newLabel by remember { mutableStateOf("") }
     var newUrl by remember { mutableStateOf("") }
     var formError by remember { mutableStateOf<String?>(null) }
@@ -1348,43 +1592,84 @@ private fun ServerAddAddressCard(manager: ServerAddressManager) {
             icon = Icons.Rounded.Add,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    OutlinedTextField(
-                        value = newLabel,
-                        onValueChange = {
-                            newLabel = it
-                            formError = null
-                        },
-                        label = { Text("备注（可选）") },
-                        placeholder = { Text("如：VPN / 备用") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        keyboardActions = KeyboardActions(onNext = { urlFocusRequester.requestFocus() }),
-                        modifier = Modifier
-                            .weight(0.34f)
-                            .requestTouchKeyboardOnFocus(),
-                    )
-                    OutlinedTextField(
-                        value = newUrl,
-                        onValueChange = {
-                            newUrl = it
-                            formError = null
-                        },
-                        label = { Text("服务器地址") },
-                        placeholder = { Text("http://192.168.x.x:8096") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { submitAddress() }),
-                        modifier = Modifier
-                            .weight(0.66f)
-                            .focusRequester(urlFocusRequester)
-                            .requestTouchKeyboardOnFocus(),
-                    )
+                if (isCompact) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedTextField(
+                            value = newLabel,
+                            onValueChange = {
+                                newLabel = it
+                                formError = null
+                            },
+                            label = { Text("备注（可选）") },
+                            placeholder = { Text("如：VPN / 备用") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { urlFocusRequester.requestFocus() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .requestTouchKeyboardOnFocus(),
+                        )
+                        OutlinedTextField(
+                            value = newUrl,
+                            onValueChange = {
+                                newUrl = it
+                                formError = null
+                            },
+                            label = { Text("服务器地址") },
+                            placeholder = { Text("http://192.168.x.x:8096") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitAddress() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(urlFocusRequester)
+                                .requestTouchKeyboardOnFocus(),
+                        )
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedTextField(
+                            value = newLabel,
+                            onValueChange = {
+                                newLabel = it
+                                formError = null
+                            },
+                            label = { Text("备注（可选）") },
+                            placeholder = { Text("如：VPN / 备用") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { urlFocusRequester.requestFocus() }),
+                            modifier = Modifier
+                                .weight(0.34f)
+                                .requestTouchKeyboardOnFocus(),
+                        )
+                        OutlinedTextField(
+                            value = newUrl,
+                            onValueChange = {
+                                newUrl = it
+                                formError = null
+                            },
+                            label = { Text("服务器地址") },
+                            placeholder = { Text("http://192.168.x.x:8096") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitAddress() }),
+                            modifier = Modifier
+                                .weight(0.66f)
+                                .focusRequester(urlFocusRequester)
+                                .requestTouchKeyboardOnFocus(),
+                        )
+                    }
                 }
                 AnimatedVisibility(
                     visible = !formError.isNullOrBlank(),
@@ -1416,6 +1701,7 @@ private fun ServerAddAddressCard(manager: ServerAddressManager) {
                         text = "添加后会自动探测该线路连通性并保存到本地",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(12.dp))
                     AurefinMorphingButton(
@@ -1668,6 +1954,7 @@ private fun AurefinSwitch(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FontLicenseNoticeCard() {
     var expanded by remember { mutableStateOf(false) }
@@ -1738,7 +2025,10 @@ private fun FontLicenseNoticeCard() {
                 exit = fadeOut(AurefinMotion.slowedTween(120)) + shrinkVertically(AurefinMotion.slowedTween(140)),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         listOf("googleSans" to "Google Sans OFL", "noto" to "Noto Sans OFL").forEach { (key, label) ->
                             val active = selectedFamily == key
                             FilledTonalButton(
@@ -1775,6 +2065,7 @@ private fun FontLicenseNoticeCard() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AboutAndUpdateContent(
     updateChecker: AppUpdateController,
@@ -1795,11 +2086,12 @@ private fun AboutAndUpdateContent(
     val scope = rememberCoroutineScope()
     val strings = aurefinStrings()
     val listState = rememberLazyListState()
+    val showDesktopScrollbar = !LocalInputMode.current.isTouchLike
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp, end = if (showDesktopScrollbar) 14.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxSize()
@@ -1820,9 +2112,10 @@ private fun AboutAndUpdateContent(
                         ) {
                             AurefinJellyfishLogo(size = 46.dp, showBackdrop = false)
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
+                                FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = "Aurefin",
@@ -1833,11 +2126,6 @@ private fun AboutAndUpdateContent(
                                     AurefinMediaBadge(text = "v${runtimeInfo.appVersion}", emphasized = true)
                                     AurefinMediaBadge(text = runtimeInfo.platformArch)
                                 }
-                                Text(
-                                    text = strings.settingsAppTagline,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                             }
                         }
                     }
@@ -1862,15 +2150,24 @@ private fun AboutAndUpdateContent(
                                 strings.settingsHwDecodeLabel,
                                 runtimeInfo.hardwareDecodeSummary.ifBlank { strings.settingsHwDecodePending },
                             )
+                            val isWindowsHost = runtimeInfo.platformArch.startsWith("win", ignoreCase = true)
+                            val mediaEngineDisplay = runtimeInfo.mediaEnginePath?.let { raw ->
+                                if (isWindowsHost) {
+                                    raw.substringAfterLast('\\').substringAfterLast('/')
+                                } else {
+                                    raw
+                                }
+                            } ?: strings.settingsMpvUnloaded
                             RuntimeRow(
-                                "libmpv",
-                                runtimeInfo.mediaEnginePath?.substringAfterLast('\\')?.substringAfterLast('/') ?: strings.settingsMpvUnloaded,
+                                runtimeInfo.mediaEngineLabel.ifBlank { strings.settingsMediaEngineLabel },
+                                mediaEngineDisplay,
                             )
                         }
                     }
                 }
             }
 
+            if (runtimeInfo.supportsOnlineUpdate) {
             item(key = "update", contentType = "card") {
                 Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
                     AurefinAnimatedSurface(
@@ -1883,9 +2180,10 @@ private fun AboutAndUpdateContent(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.padding(16.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
@@ -1997,9 +2295,10 @@ private fun AboutAndUpdateContent(
                                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                                 modifier = Modifier.padding(14.dp),
                                             ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
+                                                FlowRow(
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                    itemVerticalAlignment = Alignment.CenterVertically,
                                                 ) {
                                                     Text(
                                                         text = "${strings.settingsUpdateAvailablePrefix}${release.version}",
@@ -2032,7 +2331,10 @@ private fun AboutAndUpdateContent(
                                                         modifier = Modifier.fillMaxWidth(),
                                                     )
                                                 }
-                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
                                                     val asset = release.matchingAsset
                                                     if (asset != null) {
                                                         Button(
@@ -2114,21 +2416,26 @@ private fun AboutAndUpdateContent(
                     }
                 }
             }
+            }
 
-            item(key = "licenses", contentType = "card") {
-                Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
-                    FontLicenseNoticeCard()
+            if (!runtimeInfo.platformArch.startsWith("android", ignoreCase = true)) {
+                item(key = "licenses", contentType = "card") {
+                    Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
+                        FontLicenseNoticeCard()
+                    }
                 }
             }
         }
 
-        AurefinVerticalScrollbar(
-            listState = listState,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .padding(vertical = 4.dp),
-        )
+        if (showDesktopScrollbar) {
+            AurefinVerticalScrollbar(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+            )
+        }
     }
 }
 

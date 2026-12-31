@@ -136,6 +136,7 @@ internal fun EditMetadataDialog(
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
+                .weight(1f, fill = false)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
@@ -283,7 +284,7 @@ internal fun DeleteItemConfirmDialog(
 @Composable
 private fun AdminDialogShell(
     onDismiss: () -> Unit,
-    content: @Composable () -> Unit,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     Box(
         contentAlignment = Alignment.Center,

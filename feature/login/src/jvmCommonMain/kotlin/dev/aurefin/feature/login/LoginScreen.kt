@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -94,49 +95,58 @@ fun LoginScreen(
         controller.startLanDiscovery()
     }
 
-    Box(
+    BoxWithConstraints(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
-            .imePadding()
-            .smoothDesktopVerticalScroll(scrollState)
-            .verticalScroll(scrollState)
-            .padding(
-                start = 24.dp,
-                end = 24.dp,
-                top = 32.dp,
-                bottom = 32.dp,
-            ),
+            .imePadding(),
     ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        val isCompactLogin = maxWidth < 480.dp
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
-                .animateContentSize(animationSpec = AurefinMotion.spatialSpring()),
+                .fillMaxSize()
+                .smoothDesktopVerticalScroll(scrollState)
+                .verticalScroll(scrollState)
+                .padding(
+                    horizontal = if (isCompactLogin) 16.dp else 24.dp,
+                    vertical = if (isCompactLogin) 24.dp else 32.dp,
+                ),
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-                modifier = Modifier.padding(32.dp),
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .animateContentSize(animationSpec = AurefinMotion.spatialSpring()),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    modifier = Modifier.padding(if (isCompactLogin) 20.dp else 32.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        AurefinJellyfishLogo(size = 54.dp, animatePulse = true)
-                        Column {
-                            Text(
-                                text = "Aurefin",
-                                style = MaterialTheme.typography.headlineLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        ) {
+                            AurefinJellyfishLogo(size = if (isCompactLogin) 46.dp else 54.dp, animatePulse = true)
+                            Column {
+                                Text(
+                                    text = "Aurefin",
+                                    style = if (isCompactLogin) {
+                                        MaterialTheme.typography.headlineMedium
+                                    } else {
+                                        MaterialTheme.typography.headlineLarge
+                                    },
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
                             Text(
                                 text = when (state.mode) {
                                     LoginMode.SERVER_CONNECT -> "连接到你的 Jellyfin 媒体服务器"
@@ -403,6 +413,7 @@ fun LoginScreen(
                 }
             }
         }
+    }
     }
 }
 

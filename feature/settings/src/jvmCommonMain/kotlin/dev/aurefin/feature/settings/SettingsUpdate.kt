@@ -21,8 +21,12 @@ data class SettingsRuntimeInfo(
     val graphicsLabel: String = "",
     /** Hardware decode capability summary reported by the active media stack. */
     val hardwareDecodeSummary: String = "",
-    /** Path / location of the active native media engine, or null when it is not loaded. */
+    /** Label for the active media engine row in Settings -> About. */
+    val mediaEngineLabel: String = "libmpv",
+    /** Path / location or human-readable summary of the active media engine, or null when unloaded. */
     val mediaEnginePath: String? = null,
+    /** Whether this platform exposes the in-app online update checker card. */
+    val supportsOnlineUpdate: Boolean = true,
 )
 
 @Immutable

@@ -677,7 +677,7 @@ object AurefinDeviceProfileFactory {
         }
 
         return DeviceProfile(
-            name = "Aurefin Desktop (libmpv)",
+            name = if (preferMpegTsHls) "Aurefin Android (Media3)" else "Aurefin Desktop (libmpv)",
             maxStreamingBitrate = maxBitrateBps,
             maxStaticBitrate = maxBitrateBps,
             musicStreamingTranscodingBitrate = 384_000,

@@ -142,4 +142,56 @@ class PlaybackQueueBuilderTest {
         )
         assertTrue(queueEntryTitle(summary("e3", "Episode", "Plain", seriesName = "", season = null, episode = null)) == "Plain")
     }
+
+    @Test
+    fun deduplicatesSeriesAndEpisodeCodeEmbeddedInJellyfin12EpisodeName() {
+        assertEquals(
+            "Re：从零开始的休息时间 · S04E02",
+            queueEntryTitle(
+                summary(
+                    id = "ep-1",
+                    type = "Episode",
+                    name = "Re：从零开始的休息时间 - S04E02",
+                    seriesName = "Re：从零开始的休息时间",
+                    season = 4,
+                    episode = 2,
+                ),
+            ),
+        )
+        assertEquals(
+            "Re:从零开始的休息时间 · S04E02 番外篇",
+            queueEntryTitle(
+                summary(
+                    id = "ep-2",
+                    type = "Episode",
+                    name = "Re：从零开始的休息时间 - S04E02 - 番外篇",
+                    seriesName = "Re:从零开始的休息时间",
+                    season = 4,
+                    episode = 2,
+                ),
+            ),
+        )
+        assertEquals(
+            "Show · S01E03 真实标题",
+            queueEntryTitle(
+                summary(
+                    id = "ep-3",
+                    type = "Episode",
+                    name = "S01E03 真实标题",
+                    seriesName = "Show",
+                    season = 1,
+                    episode = 3,
+                ),
+            ),
+        )
+        assertEquals(
+            "S04E02",
+            formatEpisodeSubtitle(
+                seriesName = "Re：从零开始的休息时间",
+                seasonNumber = 4,
+                episodeNumber = 2,
+                episodeName = "Re：从零开始的休息时间 - S04E02",
+            ),
+        )
+    }
 }

@@ -82,6 +82,7 @@ fun PersistentPlayerOsdHost(
                         onToggleFullscreen = current.onToggleFullscreen,
                         onBack = current.onBack,
                         touchGestureEngine = current.touchGestureEngine,
+                        renderPassiveOverlays = !current.useNativePassiveOsd,
                     )
                 }
             }
@@ -155,19 +156,42 @@ fun PlayerScreen(
         controller.mpvState.map { it.isNativeAvailable }.distinctUntilChanged()
     }.collectAsState(initial = controller.mpvState.value.isNativeAvailable)
 
-    val showOverlay by remember(controller) {
-        combine(controller.mpvState, controller.uiState) { mpv, ui ->
-            controller.shouldKeepOsdVisible(mpv, ui)
+    val desktopMpv = controller.mpvController as? DesktopHwndPlayerController
+    val useNativePassiveOsd = isNativeAvailable && desktopMpv != null
+
+    val showOverlay by remember(controller, useNativePassiveOsd) {
+        combine(controller.mpvState, controller.uiState, controller.firstFrameReady) { mpv, ui, firstFrameReady ->
+            controller.shouldKeepOsdVisible(
+                mpv = mpv,
+                ui = ui,
+                useNativePassiveOsd = useNativePassiveOsd,
+                firstFrameReady = firstFrameReady,
+            )
         }.distinctUntilChanged()
     }.collectAsState(
-        initial = controller.shouldKeepOsdVisible(controller.mpvState.value, controller.uiState.value),
+        initial = controller.shouldKeepOsdVisible(
+            mpv = controller.mpvState.value,
+            ui = controller.uiState.value,
+            useNativePassiveOsd = useNativePassiveOsd,
+            firstFrameReady = controller.firstFrameReady.value,
+        ),
     )
 
-    val overlayClickThrough by remember(controller) {
+    val overlayClickThrough by remember(controller, useNativePassiveOsd) {
         combine(controller.mpvState, controller.uiState) { mpv, ui ->
-            controller.shouldOverlayClickThrough(mpv, ui)
+            controller.shouldOverlayClickThrough(
+                mpv = mpv,
+                ui = ui,
+                useNativePassiveOsd = useNativePassiveOsd,
+            )
         }.distinctUntilChanged()
-    }.collectAsState(initial = controller.shouldOverlayClickThrough(controller.mpvState.value, controller.uiState.value))
+    }.collectAsState(
+        initial = controller.shouldOverlayClickThrough(
+            mpv = controller.mpvState.value,
+            ui = controller.uiState.value,
+            useNativePassiveOsd = useNativePassiveOsd,
+        ),
+    )
 
     val hideCursor by remember(controller) {
         combine(controller.mpvState, controller.uiState) { mpv, ui ->
@@ -230,6 +254,26 @@ fun PlayerScreen(
         }
     }
 
+    DisposableEffect(ownerWindow, controller) {
+        val dragListener: (Boolean) -> Unit = { dragging ->
+            controller.setWindowDragging(dragging)
+        }
+        DesktopOsdBoundsCoordinator.registerDragStateListener(ownerWindow, dragListener)
+        onDispose {
+            DesktopOsdBoundsCoordinator.unregisterDragStateListener(ownerWindow, dragListener)
+            controller.setWindowDragging(false)
+        }
+    }
+
+    if (useNativePassiveOsd && desktopMpv != null) {
+        MpvNativePassiveOsdEffect(
+            controller = controller,
+            desktopMpv = desktopMpv,
+            bounds = overlayBounds,
+            isTouch = inputMode.isTouchLike,
+        )
+    }
+
     if (isNativeAvailable && onUpdateExternalOsdHost != null) {
         LaunchedEffect(
             controller,
@@ -241,6 +285,7 @@ fun PlayerScreen(
             isFullscreen,
             onToggleFullscreen,
             onBack,
+            useNativePassiveOsd,
         ) {
             onUpdateExternalOsdHost(
                 PlayerOsdHostState(
@@ -253,6 +298,7 @@ fun PlayerScreen(
                     isFullscreen = isFullscreen,
                     onToggleFullscreen = onToggleFullscreen,
                     onBack = onBack,
+                    useNativePassiveOsd = useNativePassiveOsd,
                 ),
             )
         }
@@ -270,85 +316,86 @@ fun PlayerScreen(
     ) {
         if (isNativeAvailable) {
             MpvVideoSurface(
-                ownerWindow = ownerWindow,
-                onHwndReady = { hwnd -> (controller.mpvController as? DesktopHwndPlayerController)?.attachWindow(hwnd) },
-                onBoundsChanged = { bounds -> overlayBounds = bounds },
-                onPointerActivity = { controller.pokeOsd() },
-                onSingleClick = {
-                    val ui = controller.uiState.value
-                    when {
-                        ui.isScreenLocked -> controller.pokeUnlockButton()
-                        ui.osdVisible -> controller.togglePlayPause()
-                        else -> controller.pokeOsd()
-                    }
-                },
-                onDoubleClick = {
-                    if (!controller.uiState.value.isScreenLocked) {
-                        onToggleFullscreen()
-                        controller.pokeOsd()
-                    }
-                },
-                isTouchMode = inputMode.isTouchLike,
-                hideCursor = hideCursor && !inputMode.isTouchLike,
-                touchGestureEngine = touchGestureEngine,
-                onMiddleClick = {
-                    if (!controller.uiState.value.isScreenLocked) {
-                        onToggleFullscreen()
-                        controller.pokeOsd()
-                    }
-                },
-                onRightClick = {
-                    if (!controller.uiState.value.isScreenLocked) {
-                        controller.togglePlayPause()
-                    }
-                },
-                onSideButtonSeekDelta = { delta ->
-                    if (!controller.uiState.value.isScreenLocked) {
-                        controller.seekRelative(delta)
-                    }
-                },
-                onScrollVolumeDelta = { delta ->
-                    if (!controller.uiState.value.isScreenLocked) {
-                        controller.adjustVolume(delta)
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            if (onUpdateExternalOsdHost == null) {
-                TransparentOsdOverlayWindow(
                     ownerWindow = ownerWindow,
-                    bounds = overlayBounds,
-                    visible = showOverlay,
-                    isFullscreen = isFullscreen,
-                    clickThrough = overlayClickThrough,
-                    onCloseRequest = onBack,
-                    onPreviewKeyEvent = { keyEvent ->
-                        controller.handleKeyEvent(
-                            event = keyEvent,
-                            isFullscreen = isFullscreen,
-                            onToggleFullscreen = onToggleFullscreen,
-                            onExitPlayer = onBack,
-                        )
+                    onHwndReady = { hwnd -> (controller.mpvController as? DesktopHwndPlayerController)?.attachWindow(hwnd) },
+                    onBoundsChanged = { bounds -> overlayBounds = bounds },
+                    onPointerActivity = { controller.pokeOsd() },
+                    onSingleClick = {
+                        val ui = controller.uiState.value
+                        when {
+                            ui.isScreenLocked -> controller.pokeUnlockButton()
+                            ui.osdVisible -> controller.togglePlayPause()
+                            else -> controller.pokeOsd()
+                        }
                     },
-                ) {
-                    CompositionLocalProvider(LocalInputMode provides inputMode) {
-                        MaterialTheme(
-                            colorScheme = colorScheme,
-                            typography = typography,
-                            shapes = shapes,
-                        ) {
-                            PlayerOsdContent(
-                                controller = controller,
+                    onDoubleClick = {
+                        if (!controller.uiState.value.isScreenLocked) {
+                            onToggleFullscreen()
+                            controller.pokeOsd()
+                        }
+                    },
+                    isTouchMode = inputMode.isTouchLike,
+                    hideCursor = hideCursor && !inputMode.isTouchLike,
+                    touchGestureEngine = touchGestureEngine,
+                    onMiddleClick = {
+                        if (!controller.uiState.value.isScreenLocked) {
+                            onToggleFullscreen()
+                            controller.pokeOsd()
+                        }
+                    },
+                    onRightClick = {
+                        if (!controller.uiState.value.isScreenLocked) {
+                            controller.togglePlayPause()
+                        }
+                    },
+                    onSideButtonSeekDelta = { delta ->
+                        if (!controller.uiState.value.isScreenLocked) {
+                            controller.seekRelative(delta)
+                        }
+                    },
+                    onScrollVolumeDelta = { delta ->
+                        if (!controller.uiState.value.isScreenLocked) {
+                            controller.adjustVolume(delta)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                if (onUpdateExternalOsdHost == null) {
+                    TransparentOsdOverlayWindow(
+                        ownerWindow = ownerWindow,
+                        bounds = overlayBounds,
+                        visible = showOverlay,
+                        isFullscreen = isFullscreen,
+                        clickThrough = overlayClickThrough,
+                        onCloseRequest = onBack,
+                        onPreviewKeyEvent = { keyEvent ->
+                            controller.handleKeyEvent(
+                                event = keyEvent,
                                 isFullscreen = isFullscreen,
                                 onToggleFullscreen = onToggleFullscreen,
-                                onBack = onBack,
-                                touchGestureEngine = touchGestureEngine,
+                                onExitPlayer = onBack,
                             )
+                        },
+                    ) {
+                        CompositionLocalProvider(LocalInputMode provides inputMode) {
+                            MaterialTheme(
+                                colorScheme = colorScheme,
+                                typography = typography,
+                                shapes = shapes,
+                            ) {
+                                PlayerOsdContent(
+                                    controller = controller,
+                                    isFullscreen = isFullscreen,
+                                    onToggleFullscreen = onToggleFullscreen,
+                                    onBack = onBack,
+                                    touchGestureEngine = touchGestureEngine,
+                                    renderPassiveOverlays = !useNativePassiveOsd,
+                                )
+                            }
                         }
                     }
                 }
-            }
         } else {
             val uiState by controller.uiState.collectAsState()
             val mpvState by controller.mpvState.collectAsState()

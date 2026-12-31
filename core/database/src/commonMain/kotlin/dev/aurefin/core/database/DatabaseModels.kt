@@ -79,4 +79,6 @@ data class PlayerPreferences(
     val subtitleVerticalPosition: Int = 95,
     val subtitleBackgroundAlpha: Float = 0.0f,
     val aspectRatioModeCode: String = "fit",
+    val hdrComputePeak: Boolean = false,
+    val renderQualityModeCode: String = "fast",
 )

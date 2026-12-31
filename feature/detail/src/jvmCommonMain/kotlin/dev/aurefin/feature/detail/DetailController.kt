@@ -448,11 +448,13 @@ class DetailController(
             current.detail?.name ?: seedItem.name
         }
 
-        fun formatQueueTitle(ep: JellyfinEpisodeSummary): String {
-            val code = formatEpisodeCode(ep.seasonNumber, ep.episodeNumber)
-            val epLabel = listOf(code, ep.name).filter { it.isNotBlank() }.joinToString(" ")
-            return if (seriesTitle.isNotBlank()) "$seriesTitle · $epLabel" else epLabel
-        }
+        fun formatQueueTitle(ep: JellyfinEpisodeSummary): String =
+            formatEpisodeDisplayTitle(
+                seriesName = seriesTitle,
+                seasonNumber = ep.seasonNumber,
+                episodeNumber = ep.episodeNumber,
+                episodeName = ep.name,
+            )
 
         fun buildEpisodeQueueEntries(): ImmutableList<PlaybackQueueEntry> = current.episodes.map { ep ->
             val epThumb = JellyfinImageUrlBuilder.smtcThumbnailUrl(serverUrl, ep.id, ep.primaryImageTag)

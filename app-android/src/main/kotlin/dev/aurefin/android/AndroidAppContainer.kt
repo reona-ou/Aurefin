@@ -15,6 +15,7 @@ import dev.aurefin.core.image.HctSeedColorExtractor
 import dev.aurefin.core.image.MemoryTrimLevel
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
 import dev.aurefin.core.jellyfin.ClientHardwareDecodeCapabilities
+import dev.aurefin.core.jellyfin.JellyfinAuthSession
 import dev.aurefin.core.jellyfin.ServerAddressCodec
 import dev.aurefin.core.jellyfin.ServerAddressManager
 import dev.aurefin.core.player.AurefinPlayerController
@@ -29,8 +30,10 @@ import dev.aurefin.feature.settings.UpdateCheckResult
 import dev.aurefin.feature.settings.UpdateReleaseAsset
 import dev.aurefin.shared.AurefinAppContainer
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -65,6 +68,11 @@ class AndroidAppContainer(
 
     override val localStore: AurefinLocalStore by lazy { AurefinLocalStore(database) }
 
+    @Volatile
+    private var _preloadedStartup: Deferred<AurefinLocalStore.StartupSnapshot>? = null
+    override val preloadedStartup: Deferred<AurefinLocalStore.StartupSnapshot>?
+        get() = _preloadedStartup
+
     override val serverAddressManager: ServerAddressManager by lazy {
         ServerAddressManager(
             scope = appScope,
@@ -95,7 +103,7 @@ class AndroidAppContainer(
     }
 
     override val jellyfinClient: AurefinJellyfinClient by lazy {
-        val deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" }
+        val deviceLabel = formatAndroidDeviceName(Build.MANUFACTURER, Build.MODEL)
         AurefinJellyfinClient(
             clientVersion = readAppVersionName(appContext),
             hostName = deviceLabel,
@@ -177,6 +185,36 @@ class AndroidAppContainer(
         AndroidMediaCodecProbe.probe()
 
     fun warmUpAsync() {
+        _preloadedStartup = appScope.async(Dispatchers.IO) {
+            val snapshot = localStore.loadStartupSnapshot()
+            val saved = snapshot.activeSession
+            if (saved != null) {
+                val savedAddresses = ServerAddressCodec.decode(
+                    snapshot.preferences[AurefinLocalStore.serverAddressesKey(saved.serverId)],
+                )
+                val autoSwitch = snapshot.preferences[AurefinLocalStore.PREF_SERVER_AUTO_SWITCH]
+                    ?.toBooleanStrictOrNull() ?: true
+                jellyfinClient.restoreSession(
+                    JellyfinAuthSession(
+                        serverId = saved.serverId,
+                        serverName = saved.serverName,
+                        serverUrl = saved.serverUrl,
+                        userId = saved.userId,
+                        username = saved.username,
+                        accessToken = saved.accessToken,
+                        deviceId = saved.deviceId,
+                    ),
+                )
+                serverAddressManager.configureSession(
+                    serverId = saved.serverId,
+                    serverName = saved.serverName,
+                    currentUrl = saved.serverUrl,
+                    savedAddresses = savedAddresses,
+                    autoSwitchEnabled = autoSwitch,
+                )
+            }
+            snapshot
+        }
         appScope.launch(Dispatchers.IO) {
             runCatching { warmUpAurefinTypography() }
             if (closed.get()) return@launch

@@ -34,10 +34,8 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.MaterialTheme
 import coil3.compose.LocalPlatformContext
@@ -141,9 +139,13 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -238,19 +240,45 @@ fun AurefinApp(
     onRegisterKeyEventHandler: (((KeyEvent) -> Boolean)?) -> Unit,
     onExitApplication: () -> Unit = {},
     onRegisterGlobalSearchShortcut: ((() -> Unit)?) -> Unit = {},
+    windowTitleBar: (@Composable (isPlayerActive: Boolean) -> Unit)? = null,
 ) {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val initialSnapshot = remember(container) {
+        val deferred = container.preloadedStartup
+        if (deferred != null && deferred.isCompleted) {
+            runCatching { deferred.getCompleted() }.getOrNull()
+        } else {
+            null
+        }
+    }
     val scope = rememberCoroutineScope()
-    var appearanceMode by remember { mutableStateOf(AppearanceMode.SYSTEM) }
-    var appLanguage by remember { mutableStateOf(AppLanguage.detectSystemDefault()) }
-    var touchModePreference by remember { mutableStateOf(TouchModePreference.SYSTEM) }
-    var activeSession by remember { mutableStateOf<CachedSession?>(null) }
+    var appearanceMode by remember {
+        mutableStateOf(
+            AppearanceMode.fromStorage(initialSnapshot?.preferences?.get(AurefinLocalStore.PREF_APPEARANCE_MODE)),
+        )
+    }
+    var appLanguage by remember {
+        mutableStateOf(
+            initialSnapshot?.preferences?.get(AurefinLocalStore.PREF_APP_LANGUAGE)
+                ?.let { AppLanguage.fromStorage(it) }
+                ?: AppLanguage.detectSystemDefault(),
+        )
+    }
+    var touchModePreference by remember {
+        mutableStateOf(
+            TouchModePreference.fromStorage(initialSnapshot?.preferences?.get(AurefinLocalStore.PREF_TOUCH_MODE)),
+        )
+    }
+    var activeSession by remember { mutableStateOf(initialSnapshot?.activeSession) }
     var isAddingAccount by remember { mutableStateOf(false) }
     var showAccountSwitcher by remember { mutableStateOf(false) }
     var sessionExpiredNotice by remember { mutableStateOf<String?>(null) }
+    // Defer touching `container.localStore` (which initializes sqlite-jdbc native DLL + DB open)
+    // onto Dispatchers.IO so Frame 0 composition on EDT never blocks on SQLite startup.
     val allSessions by remember(container) {
-        container.localStore.observeAllSessions()
+        flow { emitAll(container.localStore.observeAllSessions()) }.flowOn(Dispatchers.IO)
     }.collectAsState(initial = kotlinx.collections.immutable.persistentListOf())
-    var sessionLoaded by remember { mutableStateOf(false) }
+    var sessionLoaded by remember { mutableStateOf(initialSnapshot != null) }
 
     val systemTabletMode by platformHost.isSystemTabletMode.collectAsState()
     val effectiveInputMode = resolveEffectiveInputMode(
@@ -332,54 +360,59 @@ fun AurefinApp(
     }
 
     LaunchedEffect(Unit) {
-        val savedAppearance = runCatching {
-            container.localStore.getPreference(AurefinLocalStore.PREF_APPEARANCE_MODE)
-        }.getOrNull()
-        appearanceMode = AppearanceMode.fromStorage(savedAppearance)
-        val savedLanguage = runCatching {
-            container.localStore.getPreference(AurefinLocalStore.PREF_APP_LANGUAGE)
-        }.getOrNull()
-        appLanguage = AppLanguage.fromStorage(savedLanguage)
-        val savedTouchMode = runCatching {
-            container.localStore.getPreference(AurefinLocalStore.PREF_TOUCH_MODE)
-        }.getOrNull()
-        touchModePreference = TouchModePreference.fromStorage(savedTouchMode)
         AurefinMotionRuntime.updateReduceMotion(false)
-        val saved = container.localStore.getActiveSession()
-        if (saved != null) {
-            val savedAddresses = ServerAddressCodec.decode(
-                runCatching {
-                    container.localStore.getPreference(AurefinLocalStore.serverAddressesKey(saved.serverId))
-                }.getOrNull(),
-            )
-            val autoSwitch = runCatching {
-                container.localStore.getPreference(AurefinLocalStore.PREF_SERVER_AUTO_SWITCH)?.toBooleanStrictOrNull()
-            }.getOrNull() ?: true
-            container.jellyfinClient.restoreSession(
-                JellyfinAuthSession(
-                    serverId = saved.serverId,
-                    serverName = saved.serverName,
-                    serverUrl = saved.serverUrl,
-                    userId = saved.userId,
-                    username = saved.username,
-                    accessToken = saved.accessToken,
-                    deviceId = saved.deviceId,
-                ),
-            )
-            container.serverAddressManager.configureSession(
-                serverId = saved.serverId,
-                serverName = saved.serverName,
-                currentUrl = saved.serverUrl,
-                savedAddresses = savedAddresses,
-                autoSwitchEnabled = autoSwitch,
-            )
-            activeSession = saved
+        val preloaded = container.preloadedStartup
+        val snapshot = initialSnapshot ?: withContext(Dispatchers.IO) {
+            if (preloaded != null) preloaded.await() else container.localStore.loadStartupSnapshot()
         }
-        sessionLoaded = true
+        // Preloaded startup restores Jellyfin SDK / ServerAddressManager inside the IO Deferred
+        // before completion; fallback path must restore before setting sessionLoaded = true so
+        // HomeController never fires unauthenticated requests during initial mount.
+        if (preloaded == null) {
+            val saved = snapshot.activeSession
+            if (saved != null) {
+                withContext(Dispatchers.IO) {
+                    val savedAddresses = ServerAddressCodec.decode(
+                        snapshot.preferences[AurefinLocalStore.serverAddressesKey(saved.serverId)],
+                    )
+                    val autoSwitch = snapshot.preferences[AurefinLocalStore.PREF_SERVER_AUTO_SWITCH]
+                        ?.toBooleanStrictOrNull() ?: true
+                    container.jellyfinClient.restoreSession(
+                        JellyfinAuthSession(
+                            serverId = saved.serverId,
+                            serverName = saved.serverName,
+                            serverUrl = saved.serverUrl,
+                            userId = saved.userId,
+                            username = saved.username,
+                            accessToken = saved.accessToken,
+                            deviceId = saved.deviceId,
+                        ),
+                    )
+                    container.serverAddressManager.configureSession(
+                        serverId = saved.serverId,
+                        serverName = saved.serverName,
+                        currentUrl = saved.serverUrl,
+                        savedAddresses = savedAddresses,
+                        autoSwitchEnabled = autoSwitch,
+                    )
+                }
+            }
+        }
+        if (initialSnapshot == null) {
+            appearanceMode = AppearanceMode.fromStorage(snapshot.preferences[AurefinLocalStore.PREF_APPEARANCE_MODE])
+            appLanguage = AppLanguage.fromStorage(snapshot.preferences[AurefinLocalStore.PREF_APP_LANGUAGE])
+            touchModePreference = TouchModePreference.fromStorage(snapshot.preferences[AurefinLocalStore.PREF_TOUCH_MODE])
+            activeSession = snapshot.activeSession
+            sessionLoaded = true
+        }
     }
 
-    LaunchedEffect(container) {
-        container.jellyfinClient.sessionExpiredEvents.collect { _ ->
+    LaunchedEffect(container, sessionLoaded) {
+        if (!sessionLoaded) return@LaunchedEffect
+        val expiredFlow = withContext(Dispatchers.IO) {
+            container.jellyfinClient.sessionExpiredEvents
+        }
+        expiredFlow.collect { _ ->
             val expired = activeSession ?: return@collect
             onSetFullscreen(false)
             runCatching {
@@ -418,12 +451,26 @@ fun AurefinApp(
             activeSession == null || isAddingAccount -> "login"
             else -> "shell:${activeSession?.serverId}:${activeSession?.userId}"
         }
+        var isPlayerActive by remember { mutableStateOf(false) }
+        LaunchedEffect(rootStateKey) {
+            if (!rootStateKey.startsWith("shell:")) {
+                isPlayerActive = false
+            }
+        }
 
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface),
         ) {
+            if (windowTitleBar != null && !isFullscreen) {
+                windowTitleBar(isPlayerActive)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
             AnimatedContent(
                 targetState = rootStateKey,
                 transitionSpec = { AurefinMotion.immersiveFadeTransition() },
@@ -504,6 +551,7 @@ fun AurefinApp(
                                 onExitApplication = onExitApplication,
                                 onRegisterGlobalSearchShortcut = onRegisterGlobalSearchShortcut,
                                 onOpenAccountSwitcher = { showAccountSwitcher = true },
+                                onPlayerActiveChanged = { isPlayerActive = it },
                                 onSignOut = {
                                     onSetFullscreen(false)
                                     scope.launch {
@@ -579,6 +627,7 @@ fun AurefinApp(
                 },
                 onDismiss = { showAccountSwitcher = false },
             )
+            }
         }
         }
     }
@@ -604,6 +653,7 @@ private fun AuthenticatedShell(
     onExitApplication: () -> Unit = {},
     onRegisterGlobalSearchShortcut: ((() -> Unit)?) -> Unit = {},
     onOpenAccountSwitcher: () -> Unit = {},
+    onPlayerActiveChanged: (Boolean) -> Unit = {},
     onSignOut: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -1118,13 +1168,21 @@ private fun AuthenticatedShell(
         runtimeLabel = platformHost.runtimeLabel,
         graphicsLabel = platformHost.graphicsLabel,
         hardwareDecodeSummary = hardwareSummary,
-        mediaEnginePath = mpvLibraryPath,
+        mediaEngineLabel = platformHost.mediaEngineLabel,
+        mediaEnginePath = platformHost.mediaEngineSummary ?: mpvLibraryPath,
+        supportsOnlineUpdate = platformHost.supportsOnlineUpdate,
     )
+
+    var showLibraryPicker by remember { mutableStateOf(false) }
 
     val backHandlerAction by rememberUpdatedState {
         when {
             overlayStack.lastOrNull() is AppRoute.Player -> {
                 exitPlayerCallback()
+                true
+            }
+            showLibraryPicker -> {
+                showLibraryPicker = false
                 true
             }
             overlayStack.isNotEmpty() -> {
@@ -1159,7 +1217,9 @@ private fun AuthenticatedShell(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        val isCompactNav = maxWidth < 840.dp
+        val isCompactNav = maxHeight > maxWidth
+        val isShortLandscape = !isCompactNav && maxHeight < 520.dp
+        val effectiveBottomBarHeight = if (maxHeight < 480.dp) 60.dp else BottomNavBarHeight
         val compactNavProgress = remember { Animatable(if (isCompactNav) 1f else 0f) }
         var compactNavInitialized by remember { mutableStateOf(false) }
         LaunchedEffect(isCompactNav, motionRevision) {
@@ -1197,6 +1257,17 @@ private fun AuthenticatedShell(
         val exitLiftSlidePx = with(LocalDensity.current) { 16.dp.toPx() }
 
         val isPlayerActive = activeRoute is AppRoute.Player
+        LaunchedEffect(isCompactNav, isShortLandscape, isPlayerActive) {
+            if ((!isCompactNav && !isShortLandscape) || isPlayerActive) {
+                showLibraryPicker = false
+            }
+        }
+        LaunchedEffect(isPlayerActive) {
+            onPlayerActiveChanged(isPlayerActive)
+        }
+        DisposableEffect(Unit) {
+            onDispose { onPlayerActiveChanged(false) }
+        }
         // Only suspend card item effects during base-tab crossfade. Do NOT read railProgress.isRunning
         // or tabProgress.value in composition here: railProgress.isRunning triggered whole-shell
         // recompositions on spring start/stop and suppressed card hover/press motion throughout rail
@@ -1469,7 +1540,7 @@ private fun AuthenticatedShell(
                                     .fillMaxSize()
                                     .parked { isDetailParked }
                                     .then(
-                                        if (isTouchMode && isTopmostDetail && !isClosing) {
+                                        if (isTouchMode && platformHost.supportsInAppEdgeBackGesture && isTopmostDetail && !isClosing) {
                                             Modifier.pointerInput(overlay.navId) {
                                                 var startX = 0f
                                                 var dragAccum = 0f
@@ -1657,24 +1728,57 @@ private fun AuthenticatedShell(
                         darkTheme = darkTheme,
                         onAppearanceModeChange = onAppearanceModeChange,
                         hasUpdateAvailable = updateCheckResult is UpdateCheckResult.UpdateAvailable,
+                        compactVertical = isShortLandscape,
+                        collapseLibrariesToPicker = isShortLandscape,
+                        showLibraryPicker = showLibraryPicker,
                         onToggleExpanded = { updateRailExpanded(!railExpanded) },
                         onExpandedGesture = { next -> updateRailExpanded(next) },
-                        onSelectHome = openHomeCallback,
-                        onSelectSearch = openSearchCallback,
-                        onSelectFavorites = openFavoritesCallback,
-                        onSelectLibrary = openLibraryCallback,
-                        onOpenSettings = openSettingsCallback,
+                        ignoreLeftEdgeGesture = !platformHost.supportsInAppEdgeBackGesture,
+                        onSelectHome = {
+                            showLibraryPicker = false
+                            openHomeCallback()
+                        },
+                        onSelectSearch = {
+                            showLibraryPicker = false
+                            openSearchCallback()
+                        },
+                        onSelectFavorites = {
+                            showLibraryPicker = false
+                            openFavoritesCallback()
+                        },
+                        onSelectLibrary = { lib ->
+                            showLibraryPicker = false
+                            openLibraryCallback(lib)
+                        },
+                        onOpenLibraryPicker = { showLibraryPicker = !showLibraryPicker },
+                        onOpenSettings = {
+                            showLibraryPicker = false
+                            openSettingsCallback()
+                        },
                         onOpenAccountSwitcher = onOpenAccountSwitcher,
                         onSignOut = onSignOut,
                     )
                     ShellBottomNavigationBar(
-                        librariesFlow = homeController.libraries,
                         selectedId = selectedNavId,
-                        onSelectHome = openHomeCallback,
-                        onSelectSearch = openSearchCallback,
-                        onSelectFavorites = openFavoritesCallback,
-                        onSelectLibrary = openLibraryCallback,
-                        onOpenSettings = openSettingsCallback,
+                        showLibraryPicker = showLibraryPicker,
+                        barHeight = effectiveBottomBarHeight,
+                        onSelectHome = {
+                            showLibraryPicker = false
+                            openHomeCallback()
+                        },
+                        onSelectSearch = {
+                            showLibraryPicker = false
+                            openSearchCallback()
+                        },
+                        onSelectFavorites = {
+                            showLibraryPicker = false
+                            openFavoritesCallback()
+                        },
+                        onOpenLibraryPicker = { showLibraryPicker = !showLibraryPicker },
+                        onOpenSettings = {
+                            showLibraryPicker = false
+                            openSettingsCallback()
+                        },
                     )
                 }
             },
@@ -1703,7 +1807,7 @@ private fun AuthenticatedShell(
                 null
             }
 
-            val fullBarH = BottomNavBarHeight.roundToPx().coerceAtMost(totalH)
+            val fullBarH = effectiveBottomBarHeight.roundToPx().coerceAtMost(totalH)
             val visibleBarH = if (bottomBarMeasurable != null) {
                 (fullBarH * compactFrac).roundToInt().coerceIn(0, totalH)
             } else {
@@ -1724,6 +1828,21 @@ private fun AuthenticatedShell(
                 barPlaceable?.placeRelative(0, totalH - visibleBarH)
             }
         }
+
+        val currentRailWidth = if (railExpanded) NavRailExpandedWidth else NavRailCollapsedWidth
+        LibraryPickerSheet(
+            visible = showLibraryPicker && (isCompactNav || isShortLandscape) && !isPlayerActive,
+            librariesFlow = homeController.libraries,
+            selectedLibraryId = selectedNavId.takeIf { it.startsWith("lib:") }?.removePrefix("lib:"),
+            anchor = if (isCompactNav) LibraryPickerAnchor.BottomBar else LibraryPickerAnchor.SideRail,
+            bottomClearance = effectiveBottomBarHeight,
+            startClearance = currentRailWidth,
+            onSelectLibrary = { lib ->
+                showLibraryPicker = false
+                openLibraryCallback(lib)
+            },
+            onDismiss = { showLibraryPicker = false },
+        )
 
         // Draw-phase-only full-window cinema curtain: 0 root recompositions during Player transitions
         Spacer(
@@ -1751,12 +1870,17 @@ private fun ShellNavigationRail(
     darkTheme: Boolean,
     onAppearanceModeChange: (AppearanceMode) -> Unit,
     hasUpdateAvailable: Boolean,
+    compactVertical: Boolean = false,
+    collapseLibrariesToPicker: Boolean = false,
+    showLibraryPicker: Boolean = false,
     onToggleExpanded: () -> Unit,
     onExpandedGesture: ((Boolean) -> Unit)? = null,
+    ignoreLeftEdgeGesture: Boolean = false,
     onSelectHome: () -> Unit,
     onSelectSearch: () -> Unit,
     onSelectFavorites: () -> Unit,
     onSelectLibrary: (CachedLibraryView) -> Unit,
+    onOpenLibraryPicker: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenAccountSwitcher: () -> Unit = {},
     onSignOut: () -> Unit,
@@ -1764,28 +1888,48 @@ private fun ShellNavigationRail(
 ) {
     val strings = aurefinStrings()
     val libraries by librariesFlow.collectAsState()
-    val destinations = remember(libraries, strings.navHome, strings.navSearch, strings.navFavorites) {
+    val destinations = remember(
+        libraries,
+        collapseLibrariesToPicker,
+        strings.navHome,
+        strings.navSearch,
+        strings.navFavorites,
+        strings.navLibraries,
+    ) {
         buildList {
             add(NavRailDestination(id = "home", label = strings.navHome, icon = Icons.Rounded.Home))
             add(NavRailDestination(id = "search", label = strings.navSearch, icon = Icons.Rounded.Search))
             add(NavRailDestination(id = "favorites", label = strings.navFavorites, icon = Icons.Rounded.Favorite))
-            libraries.forEach { lib ->
-                val icon = when (lib.collectionType.lowercase()) {
-                    "movies" -> Icons.Rounded.Movie
-                    "tvshows" -> Icons.Rounded.Tv
-                    else -> Icons.Rounded.VideoLibrary
+            if (collapseLibrariesToPicker) {
+                add(NavRailDestination(id = "libraries", label = strings.navLibraries, icon = Icons.Rounded.VideoLibrary))
+            } else {
+                libraries.forEach { lib ->
+                    add(NavRailDestination(id = "lib:${lib.id}", label = lib.name, icon = libraryCollectionIcon(lib.collectionType)))
                 }
-                add(NavRailDestination(id = "lib:${lib.id}", label = lib.name, icon = icon))
             }
         }.toImmutableList()
     }
+    val effectiveSelectedId = if (collapseLibrariesToPicker) {
+        when {
+            showLibraryPicker -> "libraries"
+            selectedId.startsWith("lib:") -> "libraries"
+            else -> selectedId
+        }
+    } else {
+        selectedId
+    }
+    val footerItemHeight = if (compactVertical) 34.dp else 40.dp
+    val footerItemSpacing = if (compactVertical) 2.dp else 4.dp
+    val footerIconSize = if (compactVertical) 18.dp else 20.dp
 
     AurefinNavigationRail(
         destinations = destinations,
-        selectedId = selectedId,
+        selectedId = effectiveSelectedId,
         expanded = expanded,
         expandProgress = expandProgress,
         onExpandedGesture = onExpandedGesture,
+        ignoreLeftEdgeGesture = ignoreLeftEdgeGesture,
+        compactVertical = compactVertical,
         modifier = modifier,
         onSelect = { destId ->
             if (destId == "home") {
@@ -1794,6 +1938,8 @@ private fun ShellNavigationRail(
                 onSelectSearch()
             } else if (destId == "favorites") {
                 onSelectFavorites()
+            } else if (destId == "libraries") {
+                onOpenLibraryPicker()
             } else if (destId.startsWith("lib:")) {
                 val libId = destId.removePrefix("lib:")
                 libraries.firstOrNull { it.id == libId }?.let(onSelectLibrary)
@@ -1838,7 +1984,7 @@ private fun ShellNavigationRail(
         footer = {
             Column(
                 horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(footerItemSpacing),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 AurefinNavigationRailItem(
@@ -1847,8 +1993,8 @@ private fun ShellNavigationRail(
                     selected = false,
                     expandProgress = expandProgress,
                     onClick = { onAppearanceModeChange(if (darkTheme) AppearanceMode.LIGHT else AppearanceMode.DARK) },
-                    itemHeight = 40.dp,
-                    iconSize = 20.dp,
+                    itemHeight = footerItemHeight,
+                    iconSize = footerIconSize,
                     key = "footer_theme",
                 )
                 AurefinNavigationRailItem(
@@ -1857,8 +2003,8 @@ private fun ShellNavigationRail(
                     selected = selectedId == "settings",
                     expandProgress = expandProgress,
                     onClick = onOpenSettings,
-                    itemHeight = 40.dp,
-                    iconSize = 20.dp,
+                    itemHeight = footerItemHeight,
+                    iconSize = footerIconSize,
                     unselectedContentColor = if (hasUpdateAvailable) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -1872,8 +2018,8 @@ private fun ShellNavigationRail(
                     selected = false,
                     expandProgress = expandProgress,
                     onClick = onOpenAccountSwitcher,
-                    itemHeight = 40.dp,
-                    iconSize = 20.dp,
+                    itemHeight = footerItemHeight,
+                    iconSize = footerIconSize,
                     key = "footer_accounts",
                 )
                 AurefinNavigationRailItem(
@@ -1882,8 +2028,8 @@ private fun ShellNavigationRail(
                     selected = false,
                     expandProgress = expandProgress,
                     onClick = onSignOut,
-                    itemHeight = 40.dp,
-                    iconSize = 20.dp,
+                    itemHeight = footerItemHeight,
+                    iconSize = footerIconSize,
                     key = "footer_sign_out",
                 )
             }
@@ -1893,48 +2039,49 @@ private fun ShellNavigationRail(
 
 @Composable
 private fun ShellBottomNavigationBar(
-    librariesFlow: StateFlow<ImmutableList<CachedLibraryView>>,
     selectedId: String,
+    showLibraryPicker: Boolean,
+    barHeight: androidx.compose.ui.unit.Dp = BottomNavBarHeight,
     onSelectHome: () -> Unit,
     onSelectSearch: () -> Unit,
     onSelectFavorites: () -> Unit,
-    onSelectLibrary: (CachedLibraryView) -> Unit,
+    onOpenLibraryPicker: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = aurefinStrings()
-    val libraries by librariesFlow.collectAsState()
-    val destinations = remember(libraries, strings.navHome, strings.navSearch, strings.navFavorites, strings.navSettings) {
-        buildList {
-            add(NavRailDestination(id = "home", label = strings.navHome, icon = Icons.Rounded.Home))
-            add(NavRailDestination(id = "search", label = strings.navSearch, icon = Icons.Rounded.Search))
-            add(NavRailDestination(id = "favorites", label = strings.navFavorites, icon = Icons.Rounded.Favorite))
-            // Keep the compact bottom bar at <= 5 destinations: home, search, favorites, 1 library, settings.
-            libraries.take(1).forEach { lib ->
-                val icon = when (lib.collectionType.lowercase()) {
-                    "movies" -> Icons.Rounded.Movie
-                    "tvshows" -> Icons.Rounded.Tv
-                    else -> Icons.Rounded.VideoLibrary
-                }
-                add(NavRailDestination(id = "lib:${lib.id}", label = lib.name, icon = icon))
-            }
-            add(NavRailDestination(id = "settings", label = strings.navSettings, icon = Icons.Rounded.Settings))
-        }.toImmutableList()
+    val destinations = remember(
+        strings.navHome,
+        strings.navSearch,
+        strings.navFavorites,
+        strings.navLibraries,
+        strings.navSettings,
+    ) {
+        listOf(
+            NavRailDestination(id = "home", label = strings.navHome, icon = Icons.Rounded.Home),
+            NavRailDestination(id = "search", label = strings.navSearch, icon = Icons.Rounded.Search),
+            NavRailDestination(id = "favorites", label = strings.navFavorites, icon = Icons.Rounded.Favorite),
+            NavRailDestination(id = "libraries", label = strings.navLibraries, icon = Icons.Rounded.VideoLibrary),
+            NavRailDestination(id = "settings", label = strings.navSettings, icon = Icons.Rounded.Settings),
+        ).toImmutableList()
+    }
+    val effectiveSelectedId = when {
+        showLibraryPicker -> "libraries"
+        selectedId.startsWith("lib:") -> "libraries"
+        else -> selectedId
     }
 
     AurefinBottomNavigationBar(
         destinations = destinations,
-        selectedId = selectedId,
+        selectedId = effectiveSelectedId,
+        barHeight = barHeight,
         onSelect = { destId ->
-            when {
-                destId == "home" -> onSelectHome()
-                destId == "search" -> onSelectSearch()
-                destId == "favorites" -> onSelectFavorites()
-                destId == "settings" -> onOpenSettings()
-                destId.startsWith("lib:") -> {
-                    val libId = destId.removePrefix("lib:")
-                    libraries.firstOrNull { it.id == libId }?.let(onSelectLibrary)
-                }
+            when (destId) {
+                "home" -> onSelectHome()
+                "search" -> onSelectSearch()
+                "favorites" -> onSelectFavorites()
+                "libraries" -> onOpenLibraryPicker()
+                "settings" -> onOpenSettings()
             }
         },
         modifier = modifier,

@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -97,7 +99,20 @@ class LibMpvPlayerController(
     @Volatile
     private var desiredHwdec: HardwareDecodeMode = HardwareDecodeMode.HARDWARE_DIRECT
     @Volatile
+    private var desiredHdrComputePeak: Boolean = false
+    @Volatile
+    private var desiredRenderQualityMode: DesktopRenderQualityMode = DesktopRenderQualityMode.FAST
+    @Volatile
     private var statsObservingEnabled: Boolean = false
+
+    private data class AssOverlayPayload(
+        val assData: String,
+        val resX: Int,
+        val resY: Int,
+        val zOrder: Int,
+    )
+
+    private val lastAssOverlays = HashMap<Int, AssOverlayPayload>()
 
     private val _state = MutableStateFlow(
         PlayerEngineState(
@@ -107,6 +122,8 @@ class LibMpvPlayerController(
             loudnessBoostEnabled = desiredLoudnessBoost,
             hardwareDecoder = desiredHwdec.toMpvHwdecValue(),
             configuredHwdec = desiredHwdec,
+            hdrComputePeakEnabled = desiredHdrComputePeak,
+            renderQualityMode = desiredRenderQualityMode,
             backendName = "libmpv (gpu-next / d3d11)",
             libraryPath = resolvedLibraryPath,
         ),
@@ -137,8 +154,9 @@ class LibMpvPlayerController(
                 detachContextAsyncLocked()
             }
             attachedHwnd = hwnd
-            val created = initializeContextLocked(hwnd)
+            val created = initializeContextLocked(hwnd = hwnd)
             if (!created) return
+            _state.update { it.copy(backendName = "libmpv (gpu-next / d3d11)") }
             mediaToLoad = pendingLoad
             pendingLoad = null
         }
@@ -158,6 +176,7 @@ class LibMpvPlayerController(
             autoRetryUsedForCurrentLoad = false
             recentErrorLogs.clear()
             pendingExternalSubs = emptyList()
+            lastAssOverlays.clear()
             attachedHwnd = 0L
             detachContextAsyncLocked()
         }
@@ -448,6 +467,28 @@ class LibMpvPlayerController(
         _state.update { it.copy(configuredHwdec = mode) }
     }
 
+    override fun setHdrComputePeak(enabled: Boolean) {
+        desiredHdrComputePeak = enabled
+        synchronized(lock) {
+            val handle = ctx
+            if (handle != null) {
+                mpv.mpv_set_property_string(handle, "hdr-compute-peak", hdrComputePeakOptionValue(enabled))
+            }
+        }
+        _state.update { it.copy(hdrComputePeakEnabled = enabled) }
+    }
+
+    override fun setRenderQualityMode(mode: DesktopRenderQualityMode) {
+        desiredRenderQualityMode = mode
+        synchronized(lock) {
+            val handle = ctx
+            if (handle != null) {
+                applyRenderQualityOptions(handle, mode, asInitOption = false)
+            }
+        }
+        _state.update { it.copy(renderQualityMode = mode) }
+    }
+
     override fun shutdown() {
         if (!isShutdown.compareAndSet(false, true)) return
         synchronized(lock) {
@@ -458,6 +499,7 @@ class LibMpvPlayerController(
             autoRetryUsedForCurrentLoad = false
             recentErrorLogs.clear()
             pendingExternalSubs = emptyList()
+            lastAssOverlays.clear()
             detachContextAsyncLocked()
         }
         destroyExecutor.shutdown()
@@ -477,21 +519,38 @@ class LibMpvPlayerController(
             return false
         }
 
-        // Core Aurefin rendering pipeline options (docs/ARCHITECTURE.md L72-L79)
+        // Core Aurefin direct HWND rendering pipeline (zero-copy D3D11VA -> D3D11 gpu-next -> HDR10 passthrough)
         setOption(handle, "wid", hwnd.toString())
         setOption(handle, "vo", "gpu-next")
         setOption(handle, "gpu-api", "d3d11")
+        setOption(handle, "gpu-context", "d3d11")
+        setOption(handle, "d3d11-flip", "yes")
+        setOption(handle, "d3d11-output-csp", "auto")
         setOption(handle, "hwdec", desiredHwdec.toMpvHwdecValue())
+        setOption(handle, "hwdec-codecs", "all")
         // Keep full 10-bit SDR/HDR fidelity while halving libplacebo FBO VRAM (rgb10_a2 vs rgba16f),
-        // trimming D3D11va extra decoder surfaces, and dropping one swapchain backbuffer.
+        // with triple-buffered swapchain and 4 extra decoder surfaces for smooth 4K 60fps HDR10 pacing.
         setOption(handle, "fbo-format", "rgb10_a2")
-        setOption(handle, "swapchain-depth", "2")
-        setOption(handle, "hwdec-extra-frames", "2")
-        setOption(handle, "vd-lavc-dr", "yes")
-        setOption(handle, "gpu-shader-cache", "no")
-        setOption(handle, "icc-cache", "no")
+        setOption(handle, "swapchain-depth", "3")
         setOption(handle, "target-colorspace-hint", "yes")
-        setOption(handle, "tone-mapping", "bt.2446a")
+        setOption(handle, "hwdec-extra-frames", "4")
+        setOption(handle, "vd-lavc-dr", "yes")
+
+        val shaderCacheDir = resolveShaderCacheDirectory()
+        if (shaderCacheDir != null) {
+            setOption(handle, "gpu-shader-cache", "yes")
+            setOption(handle, "gpu-shader-cache-dir", shaderCacheDir)
+        } else {
+            setOption(handle, "gpu-shader-cache", "no")
+        }
+        setOption(handle, "icc-cache", "no")
+
+        // Apply render quality preset (default FAST) and HDR peak computation toggle (default off)
+        if (desiredRenderQualityMode == DesktopRenderQualityMode.FAST) {
+            setOption(handle, "profile", "fast")
+        }
+        applyRenderQualityOptions(handle, desiredRenderQualityMode, asInitOption = true)
+        setOption(handle, "hdr-compute-peak", hdrComputePeakOptionValue(desiredHdrComputePeak))
         setOption(handle, "keep-open", "yes")
 
         // Disable mpv built-in Lua scripts & OSD/input:
@@ -571,7 +630,11 @@ class LibMpvPlayerController(
         ctx = handle
         startEventLoopLocked(handle)
         if (debugLogging) {
-            println("[Aurefin][libmpv] initialized wid=0x${hwnd.toString(16)} vo=gpu-next gpu-api=d3d11 hwdec=${desiredHwdec.toMpvHwdecValue()}")
+            println(
+                "[Aurefin][libmpv] initialized wid=0x${hwnd.toString(16)} vo=gpu-next gpu-api=d3d11 " +
+                    "hwdec=${desiredHwdec.toMpvHwdecValue()} quality=${desiredRenderQualityMode.shortCode} " +
+                    "hdrPeak=${desiredHdrComputePeak}",
+            )
         }
 
         _state.update {
@@ -582,6 +645,20 @@ class LibMpvPlayerController(
             )
         }
         return true
+    }
+
+    private fun applyRenderQualityOptions(
+        handle: Pointer,
+        mode: DesktopRenderQualityMode,
+        asInitOption: Boolean,
+    ) {
+        for ((name, value) in renderQualityOptionsFor(mode)) {
+            if (asInitOption) {
+                setOption(handle, name, value)
+            } else {
+                mpv.mpv_set_property_string(handle, name, value)
+            }
+        }
     }
 
     private fun setOption(handle: Pointer, name: String, value: String) {
@@ -597,6 +674,49 @@ class LibMpvPlayerController(
                 registerStatsObservedProperties(handle)
             } else {
                 unregisterStatsObservedProperties(handle)
+            }
+        }
+    }
+
+    override fun setAssOverlay(id: Int, assData: String, resX: Int, resY: Int, zOrder: Int) {
+        synchronized(lock) {
+            val handle = ctx ?: return
+            val payload = AssOverlayPayload(
+                assData = assData,
+                resX = resX.coerceAtLeast(320),
+                resY = resY.coerceAtLeast(240),
+                zOrder = zOrder,
+            )
+            if (lastAssOverlays[id] == payload) return
+            val rc = runCatching {
+                MpvAssOverlayHelper.sendOverlayAsync(
+                    mpv = mpv,
+                    handle = handle,
+                    id = id,
+                    assData = payload.assData,
+                    resX = payload.resX,
+                    resY = payload.resY,
+                    zOrder = payload.zOrder,
+                )
+            }.getOrDefault(-1)
+            if (rc >= 0) {
+                lastAssOverlays[id] = payload
+            }
+        }
+    }
+
+    override fun clearAssOverlay(id: Int) {
+        synchronized(lock) {
+            val handle = ctx
+            val removed = lastAssOverlays.remove(id)
+            if (handle == null || removed == null) return
+            runCatching {
+                MpvAssOverlayHelper.sendOverlayAsync(
+                    mpv = mpv,
+                    handle = handle,
+                    id = id,
+                    assData = null,
+                )
             }
         }
     }
@@ -1226,6 +1346,58 @@ class LibMpvPlayerController(
         const val DEFAULT_INITIAL_LOAD_RETRY_DELAY_MS = 300L
         const val DEFAULT_DEMUXER_MAX_BYTES_MIB = 48
         const val DEFAULT_DEMUXER_MAX_BACK_BYTES_MIB = 12
+
+        internal fun hdrComputePeakOptionValue(enabled: Boolean): String =
+            if (enabled) "auto" else "no"
+
+        internal fun renderQualityOptionsFor(mode: DesktopRenderQualityMode): List<Pair<String, String>> =
+            when (mode) {
+                DesktopRenderQualityMode.FAST -> listOf(
+                    "scale" to "bilinear",
+                    "cscale" to "bilinear",
+                    "dscale" to "bilinear",
+                    "dither-depth" to "no",
+                    "correct-downscaling" to "no",
+                    "sigmoid-upscaling" to "no",
+                    "linear-downscaling" to "no",
+                    "deband" to "no",
+                    "tone-mapping" to "hable",
+                )
+                DesktopRenderQualityMode.BALANCED -> listOf(
+                    "scale" to "spline36",
+                    "cscale" to "bilinear",
+                    "dscale" to "mitchell",
+                    "dither-depth" to "auto",
+                    "correct-downscaling" to "no",
+                    "sigmoid-upscaling" to "no",
+                    "linear-downscaling" to "no",
+                    "deband" to "no",
+                    "tone-mapping" to "bt.2446a",
+                )
+                DesktopRenderQualityMode.HIGH_QUALITY -> listOf(
+                    "scale" to "ewa_lanczossharp",
+                    "cscale" to "spline36",
+                    "dscale" to "mitchell",
+                    "dither-depth" to "auto",
+                    "correct-downscaling" to "yes",
+                    "sigmoid-upscaling" to "yes",
+                    "linear-downscaling" to "yes",
+                    "deband" to "no",
+                    "tone-mapping" to "bt.2446a",
+                )
+            }
+
+        internal fun resolveShaderCacheDirectory(
+            appDataEnv: String? = System.getenv("APPDATA"),
+            userHome: String? = System.getProperty("user.home"),
+        ): String? = runCatching {
+            val baseDir = appDataEnv?.takeIf { it.isNotBlank() }?.let { Path.of(it, "Aurefin") }
+                ?: userHome?.takeIf { it.isNotBlank() }?.let { Path.of(it, ".aurefin") }
+                ?: return null
+            val cacheDir = baseDir.resolve("cache").resolve("mpv-shaders")
+            Files.createDirectories(cacheDir)
+            cacheDir.toAbsolutePath().toString()
+        }.getOrNull()
 
         internal fun shouldAutoRetryInitialLoad(
             errorCode: Int,

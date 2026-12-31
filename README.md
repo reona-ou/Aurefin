@@ -20,7 +20,7 @@ Natively supports **Windows x64**, **Windows ARM64**, **Android**, and **Android
 
 ## Highlights
 
-- **Native `libmpv` Hardware Playback**: Zero-copy `vo=gpu-next` + `gpu-api=d3d11` + `hwdec=d3d11va` video output with a synchronized transparent Material 3 Expressive OSD overlay (0fps UI overhead when hidden) and automatic D3D11VA codec capability negotiation.
+- **Native `libmpv` Hardware Playback**: Zero-copy `vo=gpu-next` + `gpu-api=d3d11` + `hwdec=d3d11va` video output with native HDR10 passthrough, automatic D3D11VA codec capability negotiation, and Material 3 Expressive OSD (synchronized transparent overlay + native ASS OSD rendering).
 - **120Hz Material 3 Expressive UI**: Powered by Skiko Direct3D 12, expressive spring physics, dynamic HCT detail-page color theming, and Windows 11 native dark titlebar.
 - **Instant Local-First Startup**: SQLDelight (SQLite + Kotlin Flow) stale-while-revalidate caching, slim Jellyfin field queries, and bounded Coil 3 WebP thumbnail caching on tuned G1GC.
 - **Windows Native Integration**:
@@ -28,7 +28,7 @@ Natively supports **Windows x64**, **Windows ARM64**, **Android**, and **Android
   - **MediaSegments & Auto-Next**: Intro/Outro markers on the seek bar, floating one-click skip (`Enter`), persistent auto-skip toggles, and 5-second next-episode countdown.
   - **Multi-Endpoint Failover**: Priority-ordered LAN / VPN / Public server URLs with automatic failover, OS network-change recovery, and one-click latency probing.
   - **Multi-Language & Adaptive Input**: Instant switching between **简体中文**, **English**, and **日本語**, system/dark/light themes, reduced-motion mode, and Windows 11 tablet touch gestures.
-- **Dual-Arch Releases & In-App Updates**: Standalone Windows x64 & ARM64 Inno Setup `.exe` installers and portable ZIP builds with SHA-256 verification and in-app update checking.
+- **Dual-Arch Releases & In-App Updates**: Standalone Windows x64 & ARM64 Inno Setup `.exe` installers with SHA-256 verification and in-app update checking.
 
 ---
 
@@ -37,7 +37,6 @@ Natively supports **Windows x64**, **Windows ARM64**, **Android**, and **Android
 Download the latest **Windows x64**, **Windows ARM64**, **Android**, or **Android TV** artifacts from [GitHub Releases](https://github.com/reona-ou/Aurefin/releases).
 
 - **Windows EXE Installer (Inno Setup)**: Bundles a trimmed JDK 25 runtime and matching-architecture `libmpv-2.dll` — per-user install by default, ready to run out of the box.
-- **Windows Portable ZIP**: Extract anywhere and run `run-aurefin.bat` (requires JDK 21+ / 25+).
 - **Android / Android TV APK**: Sideload the matching ABI APK (`arm64-v8a` / `armeabi-v7a`) or `universal` APK.
 
 ---
@@ -73,11 +72,14 @@ Prerequisites: **JDK 21 / 25** (Microsoft Build of OpenJDK recommended), `libmpv
 # Run full unit test suite
 .\gradlew.bat test
 
-# Package portable ZIP (+ optional Inno Setup .exe installer) and Android TV APKs with SHA256SUMS.txt
-.\scripts\package-release.ps1 -Version 0.3.0 -VersionCode 5 -TargetArch x64 -IncludeExe -IncludeAndroidTv
+# Package Windows x64 Inno Setup .exe installer and Android TV APKs with SHA256SUMS.txt
+.\scripts\package-release.ps1 -Version 0.4.0 -VersionCode 6 -TargetArch x64 -IncludeAndroidTv
+
+# Cross-build Windows ARM64 Inno Setup .exe installer from an x64 host (requires ARM64 JDK 25)
+.\scripts\package-release.ps1 -Version 0.4.0 -VersionCode 6 -TargetArch arm64 -Arm64JdkPath "<path-to-jdk25-win-arm64>"
 
 # Build Android phone/tablet APK
-.\gradlew.bat --no-daemon --no-parallel :app-android:assembleRelease -PaurefinVersion=0.3.0 -PaurefinVersionCode=5
+.\gradlew.bat --no-daemon --no-parallel :app-android:assembleRelease -PaurefinVersion=0.4.0 -PaurefinVersionCode=6
 ```
 
 ---

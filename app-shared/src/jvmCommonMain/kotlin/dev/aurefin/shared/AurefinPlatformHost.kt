@@ -23,6 +23,13 @@ interface AurefinPlatformHost {
     val supportsTouchModeToggle: Boolean
         get() = true
 
+    /**
+     * Whether the shell should attach its custom left-edge horizontal drag-to-pop gesture on
+     * touch devices. Disabled on Android where the OS owns system edge back navigation.
+     */
+    val supportsInAppEdgeBackGesture: Boolean
+        get() = true
+
     /** Whether the device is an Android TV / 10-foot leanback host. */
     val isTvDevice: Boolean
         get() = false
@@ -38,6 +45,18 @@ interface AurefinPlatformHost {
 
     /** Graphics backend label shown in Settings -> About (e.g. `Skiko DIRECT3D · VSync=true`). */
     val graphicsLabel: String
+
+    /** Diagnostic row label for the active media engine (e.g. `libmpv` on desktop, `播放引擎` on Android). */
+    val mediaEngineLabel: String
+        get() = "libmpv"
+
+    /** Optional platform-provided media engine summary overriding `peekMediaEnginePath()`. */
+    val mediaEngineSummary: String?
+        get() = null
+
+    /** Whether Settings -> About should show the desktop online update checker card. */
+    val supportsOnlineUpdate: Boolean
+        get() = true
 
     /** Base URL of the release update feed; blank disables the opt-in silent background check. */
     val updateFeedUrl: String

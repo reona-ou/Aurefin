@@ -3,6 +3,7 @@ package dev.aurefin.feature.player
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
 import dev.aurefin.core.designsystem.LocalInputMode
 import dev.aurefin.core.designsystem.mouseOnlyHover
 import androidx.compose.foundation.layout.padding
@@ -64,9 +66,13 @@ import dev.aurefin.core.player.PlayerTimeState
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.StateFlow
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.math.sin
 
 /**
@@ -87,6 +93,8 @@ fun ExpressiveSeekBar(
     onScrubbingChanged: (Boolean) -> Unit,
     onPointerActivity: () -> Unit,
     isPlaying: Boolean = false,
+    playbackSpeed: Double = 1.0,
+    onChapterClick: (() -> Unit)? = null,
     trickplay: JellyfinTrickplayInfo? = null,
     peekTrickplayTile: ((tileIndex: Int) -> ImageBitmap?)? = null,
     loadTrickplayTile: (suspend (tileIndex: Int) -> ImageBitmap?)? = null,
@@ -507,33 +515,91 @@ fun ExpressiveSeekBar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(
-                text = formatPlaybackTime(displayPosWholeSec.toDouble()),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.92f),
-            )
-            val rightLabel = if (showRemaining && durationWholeSec > 0L) {
-                "-${formatPlaybackTime((durationWholeSec - displayPosWholeSec).coerceAtLeast(0L).toDouble())}"
-            } else {
-                formatPlaybackTime(durationWholeSec.toDouble())
-            }
-            Box(
-                contentAlignment = Alignment.CenterEnd,
-                modifier = Modifier
-                    .then(if (isTouch) Modifier.heightIn(min = 36.dp) else Modifier)
-                    .expressivePointerHand(!isTouch)
-                    .pointerInput(Unit) {
-                        detectTapGestures { showRemaining = !showRemaining }
-                    }
-                    .padding(horizontal = if (isTouch) 6.dp else 0.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f, fill = false),
             ) {
                 Text(
-                    text = rightLabel,
+                    text = formatPlaybackTime(displayPosWholeSec.toDouble()),
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.78f),
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.94f),
                 )
+                val currentChapterName = remember(chapters, displayPosWholeSec) {
+                    if (chapters.isEmpty()) {
+                        null
+                    } else {
+                        chapters.lastOrNull { it.startSeconds <= displayPosWholeSec.toDouble() }?.name?.takeIf { it.isNotBlank() }
+                    }
+                }
+                if (currentChapterName != null) {
+                    Text(
+                        text = "· $currentChapterName",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .widthIn(max = 280.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(
+                                if (onChapterClick != null) {
+                                    Modifier
+                                        .expressivePointerHand(!isTouch)
+                                        .clickable(onClick = onChapterClick)
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    )
+                }
+            }
+            val remainingWholeSec = (durationWholeSec - displayPosWholeSec).coerceAtLeast(0L)
+            val rightLabel = when {
+                durationWholeSec <= 0L -> "--:--"
+                showRemaining -> "-${formatPlaybackTime(remainingWholeSec.toDouble())}"
+                else -> formatPlaybackTime(durationWholeSec.toDouble())
+            }
+            val etaLabel = if (durationWholeSec > 0L && remainingWholeSec > 0L) {
+                formatEndTimeEta(
+                    remainingSeconds = remainingWholeSec.toDouble(),
+                    speed = playbackSpeed,
+                )
+            } else {
+                null
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (etaLabel != null) {
+                    Text(
+                        text = "结束于 $etaLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.68f),
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.CenterEnd,
+                    modifier = Modifier
+                        .then(if (isTouch) Modifier.heightIn(min = 36.dp) else Modifier)
+                        .expressivePointerHand(!isTouch)
+                        .pointerInput(Unit) {
+                            detectTapGestures { showRemaining = !showRemaining }
+                        }
+                        .padding(horizontal = if (isTouch) 6.dp else 0.dp),
+                ) {
+                    Text(
+                        text = rightLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.86f),
+                    )
+                }
             }
         }
     }
@@ -548,6 +614,25 @@ internal fun seekBarBubbleTargetX(fraction: Float, barWidthPx: Float, bubbleWidt
     val barW = barWidthPx.coerceAtLeast(0f)
     val bW = bubbleWidthPx.coerceIn(0f, barW)
     return (fraction.coerceIn(0f, 1f) * barW - bW / 2f).coerceIn(0f, (barW - bW).coerceAtLeast(0f))
+}
+
+private val ETA_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+/**
+ * Formats the estimated local wall-clock finish time ("HH:mm") for [remainingSeconds] at [speed].
+ * Returns null when remaining duration is non-positive.
+ */
+internal fun formatEndTimeEta(
+    remainingSeconds: Double,
+    speed: Double = 1.0,
+    nowMillis: Long = System.currentTimeMillis(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String? {
+    if (remainingSeconds <= 0.0 || !remainingSeconds.isFinite()) return null
+    val effectiveSpeed = speed.coerceIn(0.25, 4.0)
+    val wallRemainingMillis = ((remainingSeconds / effectiveSpeed) * 1000.0).roundToLong()
+    val endInstant = Instant.ofEpochMilli(nowMillis + wallRemainingMillis)
+    return ETA_TIME_FORMATTER.format(endInstant.atZone(zoneId))
 }
 
 fun formatPlaybackTime(seconds: Double): String {

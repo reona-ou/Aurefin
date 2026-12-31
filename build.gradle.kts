@@ -16,7 +16,7 @@ plugins {
     alias(libs.plugins.android.kotlin.multiplatform.library) apply false
 }
 
-val aurefinVersion = providers.gradleProperty("aurefinVersion").orElse("0.1.0")
+val aurefinVersion = providers.gradleProperty("aurefinVersion").orElse("0.4.0")
 
 val enableComposeReports = providers.gradleProperty("composeCompilerReports")
     .map { it.equals("true", ignoreCase = true) }

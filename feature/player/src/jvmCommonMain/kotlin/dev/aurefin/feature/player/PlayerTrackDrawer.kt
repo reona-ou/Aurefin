@@ -72,6 +72,7 @@ import dev.aurefin.core.designsystem.smoothDesktopVerticalScroll
 import dev.aurefin.core.jellyfin.JellyfinChapterMarker
 import dev.aurefin.core.jellyfin.JellyfinPlaybackPlan
 import dev.aurefin.core.jellyfin.PlaybackQualityPreset
+import dev.aurefin.core.player.DesktopRenderQualityMode
 import dev.aurefin.core.player.HardwareDecodeMode
 import dev.aurefin.core.player.PlayerEngineState
 import dev.aurefin.core.player.PlayerTrack
@@ -116,6 +117,8 @@ fun PlayerTrackDrawer(
     onSelectAspectRatio: (VideoAspectMode) -> Unit = {},
     onSelectQualityPreset: (PlaybackQualityPreset) -> Unit = {},
     onSelectHwdec: (HardwareDecodeMode) -> Unit,
+    onSelectRenderQuality: (DesktopRenderQualityMode) -> Unit = {},
+    onToggleHdrComputePeak: () -> Unit = {},
     onToggleLoudnessBoost: () -> Unit,
     onToggleAutoSkipIntro: () -> Unit = {},
     onToggleAutoSkipOutro: () -> Unit = {},
@@ -227,7 +230,7 @@ fun PlayerTrackDrawer(
                         )
                         if (trackState.audioTracks.isEmpty()) {
                             Text(
-                                text = "播放就绪后自动载入 libmpv 实时音轨列表",
+                                text = "播放就绪后自动载入实时音轨列表",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -494,6 +497,33 @@ fun PlayerTrackDrawer(
                                     badge = mode.shortCode,
                                     selected = mpvState.configuredHwdec == mode,
                                     onClick = { onSelectHwdec(mode) },
+                                )
+                            }
+                        }
+
+                        if (mpvState.backendName.contains("libmpv", ignoreCase = true)) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+
+                            DrawerSectionHeader(
+                                icon = Icons.Rounded.Tune,
+                                title = "桌面渲染画质预设",
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for (mode in DesktopRenderQualityMode.entries) {
+                                    SimpleTrackOptionRow(
+                                        title = mode.displayLabel,
+                                        subtitle = mode.description,
+                                        badge = mode.shortCode,
+                                        selected = mpvState.renderQualityMode == mode,
+                                        onClick = { onSelectRenderQuality(mode) },
+                                    )
+                                }
+                                SimpleTrackOptionRow(
+                                    title = "动态 HDR 峰值亮度计算 (hdr-compute-peak)",
+                                    subtitle = "开启可提升 SDR 屏映射 HDR 对比度，但会增加每帧 4K HDR10 GPU 3D 计算负载（默认关闭）",
+                                    badge = if (mpvState.hdrComputePeakEnabled) "已开启" else "已关闭",
+                                    selected = mpvState.hdrComputePeakEnabled,
+                                    onClick = onToggleHdrComputePeak,
                                 )
                             }
                         }

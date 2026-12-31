@@ -9,6 +9,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -46,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
@@ -74,6 +78,8 @@ fun TvDetailScreen(
     val detail = state.detail
     val seed = state.seedItem
     val playButtonRequester = remember { FocusRequester() }
+    val selectedSeasonRequester = remember { FocusRequester() }
+    val firstEpisodeRequester = remember { FocusRequester() }
 
     LaunchedEffect(seed.id) {
         runCatching { playButtonRequester.requestFocus() }
@@ -133,7 +139,7 @@ fun TvDetailScreen(
                         modifier = Modifier
                             .width(184.dp)
                             .aspectRatio(2f / 3f)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(colors.surfaceContainerHigh),
                     ) {
                         AurefinPosterImage(
@@ -189,8 +195,9 @@ fun TvDetailScreen(
                         }
 
                         detail?.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                            val normalizedOverview = remember(overview) { normalizeTvOverview(overview) }
                             Text(
-                                text = overview,
+                                text = normalizedOverview,
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = colors.onSurface.copy(alpha = 0.9f),
                                 maxLines = 4,
@@ -208,15 +215,26 @@ fun TvDetailScreen(
 
                         Spacer(Modifier.height(6.dp))
 
-                        Row(
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.focusGroup(),
                         ) {
                             val playLabel = when {
                                 state.isSeries -> "播放剧集"
                                 state.progressFraction > 0.01f && !state.played -> "继续播放"
                                 else -> "立即播放"
+                            }
+                            val nextRowDownTarget = when {
+                                state.isSeries && state.seasons.isNotEmpty() -> selectedSeasonRequester
+                                state.episodes.isNotEmpty() -> firstEpisodeRequester
+                                else -> null
+                            }
+                            val actionDownModifier = if (nextRowDownTarget != null) {
+                                Modifier.focusProperties { down = nextRowDownTarget }
+                            } else {
+                                Modifier
                             }
                             TvButton(
                                 label = playLabel,
@@ -231,24 +249,29 @@ fun TvDetailScreen(
                                         onPlayRequest(controller.buildPlaybackRequest())
                                     }
                                 },
-                                modifier = Modifier.focusRequester(playButtonRequester),
+                                modifier = Modifier
+                                    .focusRequester(playButtonRequester)
+                                    .then(actionDownModifier),
                             )
                             TvButton(
                                 label = if (state.isFavorite) "已收藏" else "收藏",
                                 icon = if (state.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                 enabled = !state.isUpdatingUserData,
                                 onClick = { controller.toggleFavorite() },
+                                modifier = actionDownModifier,
                             )
                             TvButton(
                                 label = if (state.played) "已看" else "标为已看",
                                 icon = Icons.Rounded.CheckCircle,
                                 enabled = !state.isUpdatingUserData,
                                 onClick = { controller.togglePlayed() },
+                                modifier = actionDownModifier,
                             )
                             TvButton(
                                 label = "返回",
                                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                 onClick = onBack,
+                                modifier = actionDownModifier,
                             )
                         }
                     }
@@ -276,19 +299,37 @@ fun TvDetailScreen(
                         }
 
                         if (state.seasons.isNotEmpty()) {
+                            val selectedSeasonIndex = state.seasons
+                                .indexOfFirst { it.id == state.selectedSeasonId }
+                                .coerceAtLeast(0)
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 contentPadding = PaddingValues(vertical = 4.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusGroup()
-                                    .focusRestorer(),
+                                    .focusRestorer(selectedSeasonRequester),
                             ) {
-                                items(state.seasons, key = { it.id }) { season ->
+                                itemsIndexed(state.seasons, key = { _, season -> season.id }) { index, season ->
                                     TvChip(
                                         label = season.name,
                                         selected = season.id == state.selectedSeasonId,
                                         onClick = { controller.selectSeason(season.id) },
+                                        modifier = Modifier
+                                            .then(
+                                                if (index == selectedSeasonIndex) {
+                                                    Modifier.focusRequester(selectedSeasonRequester)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
+                                            .then(
+                                                if (state.episodes.isNotEmpty()) {
+                                                    Modifier.focusProperties { down = firstEpisodeRequester }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                     )
                                 }
                             }
@@ -301,13 +342,18 @@ fun TvDetailScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusGroup()
-                                    .focusRestorer(),
+                                    .focusRestorer(firstEpisodeRequester),
                             ) {
-                                items(state.episodes, key = { it.id }) { episode ->
+                                itemsIndexed(state.episodes, key = { _, episode -> episode.id }) { index, episode ->
                                     TvEpisodeCard(
                                         serverUrl = state.serverUrl,
                                         episode = episode,
                                         onClick = { onPlayRequest(controller.buildPlaybackRequest(episode)) },
+                                        modifier = if (index == 0) {
+                                            Modifier.focusRequester(firstEpisodeRequester)
+                                        } else {
+                                            Modifier
+                                        },
                                     )
                                 }
                             }
@@ -345,11 +391,16 @@ fun TvDetailScreen(
                                     .focusGroup()
                                     .focusRestorer(),
                             ) {
-                                items(state.episodes, key = { "season_ep_${it.id}" }) { episode ->
+                                itemsIndexed(state.episodes, key = { _, ep -> "season_ep_${ep.id}" }) { index, episode ->
                                     TvEpisodeCard(
                                         serverUrl = state.serverUrl,
                                         episode = episode,
                                         onClick = { onPlayRequest(controller.buildPlaybackRequest(episode)) },
+                                        modifier = if (index == 0) {
+                                            Modifier.focusRequester(firstEpisodeRequester)
+                                        } else {
+                                            Modifier
+                                        },
                                     )
                                 }
                             }
@@ -422,15 +473,16 @@ private fun TvEpisodeCard(
     serverUrl: String,
     episode: JellyfinEpisodeSummary,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardShape = RoundedCornerShape(8.dp)
     val epCode = formatTvEpisodeCode(episode.seasonNumber, episode.episodeNumber)
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .width(268.dp)
             .graphicsLayer {
                 val scale = if (isFocused) 1.05f else 1f
@@ -515,7 +567,10 @@ private fun TvEpisodeCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val sub = formatTvRuntime(episode.runtimeTicks) ?: episode.overview.orEmpty()
+            val sub = remember(episode.runtimeTicks, episode.overview) {
+                formatTvRuntime(episode.runtimeTicks)
+                    ?: episode.overview?.takeIf { it.isNotBlank() }?.let(::normalizeTvOverview).orEmpty()
+            }
             if (sub.isNotEmpty()) {
                 Text(
                     text = sub,

@@ -9,6 +9,7 @@ import dev.aurefin.core.jellyfin.ServerAddressManager
 import dev.aurefin.core.player.AurefinPlayerController
 import dev.aurefin.core.player.SystemMediaControls
 import dev.aurefin.feature.settings.AppUpdateController
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -28,6 +29,8 @@ interface AurefinAppContainer {
     val memoryTrimEvents: SharedFlow<MemoryTrimLevel> get() = EmptyMemoryTrimFlow
     fun dispatchMemoryTrim(level: MemoryTrimLevel) {}
     val localStore: AurefinLocalStore
+    /** Optional startup snapshot preloaded off-EDT before Window composition starts. */
+    val preloadedStartup: Deferred<AurefinLocalStore.StartupSnapshot>? get() = null
     val jellyfinClient: AurefinJellyfinClient
     val serverAddressManager: ServerAddressManager
     val colorExtractor: HctSeedColorExtractor

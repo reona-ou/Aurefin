@@ -49,6 +49,8 @@ interface AurefinPlayerController {
     fun setSubtitleStyle(scale: Float, verticalPosition: Int, backgroundAlpha: Float) = Unit
     fun setAspectRatioMode(mode: VideoAspectMode) = Unit
     fun setHardwareDecodeMode(mode: HardwareDecodeMode)
+    fun setHdrComputePeak(enabled: Boolean) = Unit
+    fun setRenderQualityMode(mode: DesktopRenderQualityMode) = Unit
     fun setStatsObservingEnabled(enabled: Boolean) = Unit
 
     fun shutdown()
@@ -146,6 +148,14 @@ class StubPlayerController(
 
     override fun setHardwareDecodeMode(mode: HardwareDecodeMode) {
         _state.update { it.copy(configuredHwdec = mode, hardwareDecoder = mode.shortCode) }
+    }
+
+    override fun setHdrComputePeak(enabled: Boolean) {
+        _state.update { it.copy(hdrComputePeakEnabled = enabled) }
+    }
+
+    override fun setRenderQualityMode(mode: DesktopRenderQualityMode) {
+        _state.update { it.copy(renderQualityMode = mode) }
     }
 
     override fun shutdown() = Unit

@@ -516,7 +516,6 @@ fun AurefinPosterCard(
                     hoverScale = 1f,
                     pressScale = 0.966f,
                 )
-                .clip(PosterCornerShape)
                 .clickable(
                     interactionSource = interactionSource,
                     indication = LocalIndication.current,

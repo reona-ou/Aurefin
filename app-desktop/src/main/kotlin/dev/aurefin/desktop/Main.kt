@@ -71,6 +71,15 @@ private fun startEdtStallWatchdog() {
 }
 
 fun main() {
+    val startupT0Ns = System.nanoTime()
+    val logStartup = System.getProperty("aurefin.debug.startup") == "true"
+    fun markStartup(stage: String) {
+        if (logStartup) {
+            val elapsedMs = (System.nanoTime() - startupT0Ns) / 1_000_000L
+            println("[Aurefin][STARTUP] +${elapsedMs}ms $stage")
+        }
+    }
+
     // Enforce Direct3D 12 Skiko pipeline on Windows unless explicitly overridden
     if (System.getProperty("skiko.renderApi").isNullOrBlank()) {
         System.setProperty("skiko.renderApi", "DIRECT3D")
@@ -78,6 +87,7 @@ fun main() {
     if (System.getProperty("aurefin.debug.perf") == "true") {
         startEdtStallWatchdog()
     }
+    markStartup("main_enter")
     println(
         "[Aurefin] startup version=${AurefinBuildInfo.version} target=${AurefinBuildInfo.platformArch} " +
             "os=${System.getProperty("os.name")} arch=${System.getProperty("os.arch")} " +
@@ -91,6 +101,7 @@ fun main() {
 
     val container = AppContainer()
     container.warmUpAsync()
+    markStartup("container_warmup_dispatched")
     val defaultWindowSize = runCatching {
         val workArea = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
         val w = minOf(1360, (workArea.width * 0.90).toInt()).coerceAtLeast(540)
@@ -112,9 +123,14 @@ fun main() {
         val globalSearchShortcut = remember { mutableStateOf<(() -> Unit)?>(null) }
         var isFullscreen by remember { mutableStateOf(false) }
         val setFullscreenAction = remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+        val mainWindowRef = remember { mutableStateOf<java.awt.Window?>(null) }
 
         Window(
             onCloseRequest = {
+                mainWindowRef.value?.let { win ->
+                    WindowsHwndHelper.hideOwnedOverlayForOwner(win)
+                    WindowsHwndHelper.hideOverlayNative(win)
+                }
                 container.close()
                 exitApplication()
             },
@@ -159,10 +175,24 @@ fun main() {
             },
         ) {
             window.minimumSize = Dimension(540, 600)
+            // Paint the native AWT frame & content pane dark so Windows WM_ERASEBKGND never
+            // flashes a white box during maximize/restore before Skiko & MpvRenderCanvas catch up.
+            val darkWindowBg = java.awt.Color(0x0E, 0x10, 0x15)
+            window.background = darkWindowBg
+            window.rootPane.background = darkWindowBg
+            window.layeredPane.background = darkWindowBg
+            window.contentPane.background = darkWindowBg
+            mainWindowRef.value = window
             val windowScope = rememberCoroutineScope()
+            var isMaximized by remember(window) {
+                mutableStateOf((window.extendedState and Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH)
+            }
+            var customFrameInstalled by remember(window) { mutableStateOf(false) }
             DisposableEffect(window, container) {
                 var minimizeTrimJob: Job? = null
                 val listener = WindowStateListener { event ->
+                    isMaximized = (event.newState and Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH ||
+                        WindowsHwndHelper.isWindowMaximized(window)
                     val isIconified = (event.newState and Frame.ICONIFIED) != 0
                     if (isIconified) {
                         minimizeTrimJob?.cancel()
@@ -194,9 +224,24 @@ fun main() {
             LaunchedEffect(window) {
                 WindowsTabletModeObserver.startMonitoring()
                 WindowsHwndHelper.disableWindowsPressAndHold(window)
+                WindowsHwndHelper.applyAntiFlickerFrameFix(window)
+                customFrameInstalled = WindowsHwndHelper.applyFladderCustomFrame(
+                    window = window,
+                    titleBarHeightDp = DESKTOP_TITLE_BAR_HEIGHT_DP,
+                    captionButtonsWidthDp = DESKTOP_CAPTION_BUTTONS_WIDTH_DP,
+                )
                 // Re-apply after SkiaLayer heavyweight child HWND finishes mounting
                 delay(400L)
                 WindowsHwndHelper.disableWindowsPressAndHold(window)
+                WindowsHwndHelper.applyAntiFlickerFrameFix(window)
+                if (WindowsHwndHelper.applyFladderCustomFrame(
+                        window = window,
+                        titleBarHeightDp = DESKTOP_TITLE_BAR_HEIGHT_DP,
+                        captionButtonsWidthDp = DESKTOP_CAPTION_BUTTONS_WIDTH_DP,
+                    )
+                ) {
+                    customFrameInstalled = true
+                }
             }
             val applyFullscreen = remember(window, windowState) {
                 { full: Boolean ->
@@ -216,8 +261,19 @@ fun main() {
             setFullscreenAction.value = applyFullscreen
 
             LaunchedEffect(window) {
+                markStartup("window_first_effect")
                 WindowsHwndHelper.applyImmersiveDarkTitleBar(window, dark = true)
-                println("[Aurefin] active ComposeWindow renderApi=${window.renderApi} size=${window.width}x${window.height}")
+                // Wait until Compose applies the initial WindowState DpSize so startup telemetry
+                // reflects the real opened window dimensions rather than minimumSize (540x600).
+                kotlinx.coroutines.yield()
+                androidx.compose.runtime.withFrameNanos { }
+                val scaleX = window.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0
+                val physW = (window.width * scaleX).toInt()
+                val physH = (window.height * scaleX).toInt()
+                println(
+                    "[Aurefin] active ComposeWindow renderApi=${window.renderApi} " +
+                        "logicalSize=${window.width}x${window.height} physicalSize=${physW}x${physH} dpiScale=$scaleX",
+                )
                 val aotExitMs = System.getProperty("aurefin.aot.trainingExitMs")?.toLongOrNull()
                 if (aotExitMs != null && aotExitMs > 0L) {
                     delay(aotExitMs)
@@ -241,6 +297,28 @@ fun main() {
                 onExitApplication = {
                     container.close()
                     exitApplication()
+                },
+                windowTitleBar = if (customFrameInstalled) {
+                    { isPlayerActive ->
+                        AurefinDesktopTitleBar(
+                            title = "Aurefin",
+                            iconPainter = windowIcon,
+                            isMaximized = isMaximized,
+                            isPlayerActive = isPlayerActive,
+                            onMinimize = { WindowsHwndHelper.minimizeWindow(window) },
+                            onToggleMaximize = {
+                                WindowsHwndHelper.toggleMaximizeWindow(window)
+                            },
+                            onClose = {
+                                WindowsHwndHelper.hideOwnedOverlayForOwner(window)
+                                WindowsHwndHelper.hideOverlayNative(window)
+                                container.close()
+                                exitApplication()
+                            },
+                        )
+                    }
+                } else {
+                    null
                 },
             )
         }

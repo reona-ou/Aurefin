@@ -57,7 +57,10 @@ object WindowsTabletModeObserver {
     }
     private var pollTask: ScheduledFuture<*>? = null
 
-    private val _isSystemTabletMode = MutableStateFlow(queryNow())
+    // Start with false so accessing `isSystemTabletMode` during Frame 0 composition never blocks
+    // EDT on JNA (`jnidispatch.dll`) extraction, Win32 User32 binding, or registry reads.
+    // `startMonitoring()` performs the first query immediately on the background daemon thread.
+    private val _isSystemTabletMode = MutableStateFlow(false)
     val isSystemTabletMode: StateFlow<Boolean> = _isSystemTabletMode.asStateFlow()
 
     fun startMonitoring() {
@@ -69,7 +72,7 @@ object WindowsTabletModeObserver {
                     _isSystemTabletMode.value = next
                 }
             },
-            1_200L,
+            0L,
             1_200L,
             TimeUnit.MILLISECONDS,
         )

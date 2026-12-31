@@ -88,7 +88,7 @@ fun TvPersonScreen(
                     modifier = Modifier
                         .width(172.dp)
                         .aspectRatio(2f / 3f)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(colors.surfaceContainerHigh),
                     contentAlignment = Alignment.Center,
                 ) {

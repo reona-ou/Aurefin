@@ -2,6 +2,7 @@ package dev.aurefin.tv
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import coil3.SingletonImageLoader
@@ -49,7 +50,9 @@ class TvAppContainer(
     val memoryTrimEvents: SharedFlow<MemoryTrimLevel> = _memoryTrimEvents.asSharedFlow()
 
     val appVersionName: String by lazy { readTvVersionName(appContext) }
+    val packageName: String get() = appContext.packageName
     val activeAbi: String by lazy { resolveCurrentAbi() }
+    val androidOsLabel: String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
 
     val memoryProfile: AurefinMemoryProfile by lazy {
         resolveTvMemoryProfile(appContext)
@@ -90,9 +93,10 @@ class TvAppContainer(
     }
 
     val jellyfinClient: AurefinJellyfinClient by lazy {
-        val deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android TV" }
+        val deviceLabel = formatTvDeviceName(Build.MANUFACTURER, Build.MODEL)
         AurefinJellyfinClient(
             clientVersion = appVersionName,
+            clientName = "Aurefin TV",
             hostName = "$deviceLabel (TV)",
             configureJellyfin = {
                 context = appContext
@@ -206,10 +210,23 @@ internal fun applyDirectPlayHeightCap(
     }
 }
 
-@Suppress("DEPRECATION")
 private fun readTvVersionName(context: Context): String = runCatching {
-    context.packageManager.getPackageInfo(context.packageName, 0).versionName
-}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.3.0"
+    context.packageManager.getPackageInfo(
+        context.packageName,
+        PackageManager.PackageInfoFlags.of(0),
+    ).versionName
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.4.0"
+
+private fun formatTvDeviceName(manufacturer: String?, model: String?): String {
+    val mfg = manufacturer.orEmpty().trim()
+    val mdl = model.orEmpty().trim()
+    return when {
+        mdl.isBlank() -> mfg.ifBlank { "Android TV" }
+        mfg.isBlank() -> mdl
+        mdl.startsWith(mfg, ignoreCase = true) -> mdl
+        else -> "$mfg $mdl"
+    }
+}
 
 private fun resolveCurrentAbi(): String {
     val abis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS

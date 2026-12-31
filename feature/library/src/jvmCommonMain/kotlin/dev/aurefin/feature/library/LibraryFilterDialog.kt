@@ -109,6 +109,7 @@ internal fun LibraryFilterPanel(
                 Column(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .heightIn(max = 460.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {

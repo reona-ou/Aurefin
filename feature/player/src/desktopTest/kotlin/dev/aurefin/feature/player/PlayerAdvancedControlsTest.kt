@@ -1,11 +1,14 @@
 package dev.aurefin.feature.player
 
+import dev.aurefin.core.player.DesktopRenderQualityMode
 import dev.aurefin.core.player.StubPlayerController
 import dev.aurefin.core.player.SubtitleStyle
 import dev.aurefin.core.player.VideoAspectMode
+import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PlayerAdvancedControlsTest {
@@ -42,6 +45,8 @@ class PlayerAdvancedControlsTest {
         stub.setSubtitleDelay(1.5)
         stub.setSubtitleStyle(scale = 1.25f, verticalPosition = 92, backgroundAlpha = 0.5f)
         stub.setAspectRatioMode(VideoAspectMode.RATIO_4_3)
+        stub.setHdrComputePeak(true)
+        stub.setRenderQualityMode(DesktopRenderQualityMode.HIGH_QUALITY)
 
         val state = stub.state.value
         assertEquals(1.5, state.subtitleDelaySeconds)
@@ -49,5 +54,27 @@ class PlayerAdvancedControlsTest {
         assertEquals(92, state.subtitleStyle.verticalPosition)
         assertEquals(0.5f, state.subtitleStyle.backgroundAlpha)
         assertEquals(VideoAspectMode.RATIO_4_3, state.aspectRatioMode)
+        assertTrue(state.hdrComputePeakEnabled)
+        assertEquals(DesktopRenderQualityMode.HIGH_QUALITY, state.renderQualityMode)
+    }
+
+    @Test
+    fun desktopRenderQualityModeMapsShortCodes() {
+        assertEquals(DesktopRenderQualityMode.FAST, DesktopRenderQualityMode.fromShortCode(null))
+        assertEquals(DesktopRenderQualityMode.FAST, DesktopRenderQualityMode.fromShortCode("unknown"))
+        assertEquals(DesktopRenderQualityMode.FAST, DesktopRenderQualityMode.fromShortCode("fast"))
+        assertEquals(DesktopRenderQualityMode.BALANCED, DesktopRenderQualityMode.fromShortCode("BALANCED"))
+        assertEquals(DesktopRenderQualityMode.HIGH_QUALITY, DesktopRenderQualityMode.fromShortCode("high_quality"))
+        assertEquals(DesktopRenderQualityMode.HIGH_QUALITY, DesktopRenderQualityMode.fromShortCode("quality"))
+    }
+
+    @Test
+    fun formatEndTimeEtaRespectsPlaybackSpeedAndBounds() {
+        // 2026-12-31T10:00:00Z = 1798711200000L
+        val baseMillis = 1_798_711_200_000L
+        assertEquals("11:00", formatEndTimeEta(3600.0, speed = 1.0, nowMillis = baseMillis, zoneId = ZoneOffset.UTC))
+        assertEquals("10:30", formatEndTimeEta(3600.0, speed = 2.0, nowMillis = baseMillis, zoneId = ZoneOffset.UTC))
+        assertNull(formatEndTimeEta(0.0, speed = 1.0, nowMillis = baseMillis, zoneId = ZoneOffset.UTC))
+        assertNull(formatEndTimeEta(-10.0, speed = 1.0, nowMillis = baseMillis, zoneId = ZoneOffset.UTC))
     }
 }

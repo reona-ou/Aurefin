@@ -6,6 +6,32 @@ import kotlin.test.assertEquals
 class PlayerBackActionTest {
 
     @Test
+    fun screenLockTakesHighestPriorityOverAllBackActions() {
+        assertEquals(
+            PlayerBackAction.POKE_UNLOCK,
+            resolvePlayerBackAction(
+                showShortcutsHelp = true,
+                hasActiveDrawer = true,
+                hasCountdown = true,
+                isOsdVisible = true,
+                isFullscreen = true,
+                isScreenLocked = true,
+            ),
+        )
+        assertEquals(
+            PlayerBackAction.POKE_UNLOCK,
+            resolvePlayerBackAction(
+                showShortcutsHelp = false,
+                hasActiveDrawer = false,
+                hasCountdown = false,
+                isOsdVisible = false,
+                isFullscreen = false,
+                isScreenLocked = true,
+            ),
+        )
+    }
+
+    @Test
     fun backActionFollowsExpectedPriorityOrder() {
         assertEquals(
             PlayerBackAction.CLOSE_HELP,

@@ -201,4 +201,68 @@ class PlayerTouchGestureEngineTest {
         assertNull(actions.lastCommittedSeek)
         assertEquals(80, actions.volume)
     }
+
+    @Test
+    fun systemGestureEdgeZonesBlockSwipesLongPressAndTaps() = runTest {
+        val actions = FakeActions().apply {
+            tabletMode = true
+            brightnessSupported = true
+            brightness = 50
+            volume = 60
+        }
+        val engine = PlayerTouchGestureEngine(
+            scope = this,
+            actions = actions,
+            edgeInsetsProvider = {
+                PlayerGestureEdgeInsets(leftPx = 64f, topPx = 64f, rightPx = 64f, bottomPx = 80f)
+            },
+        )
+
+        // Left-edge inward swipe (Android back gesture) must not trigger seek
+        engine.onPointerDown(20f, 300f, 1000f, 600f, nowMs = 100L)
+        engine.onPointerMove(260f, 300f, 1000f, 600f, nowMs = 200L)
+        engine.onPointerUp(260f, 300f, 1000f, 600f, nowMs = 240L)
+        assertNull(actions.lastCommittedSeek)
+        assertNull(actions.lastHud)
+
+        // Right-edge inward swipe (Android back gesture) must not trigger seek
+        engine.onPointerDown(980f, 300f, 1000f, 600f, nowMs = 400L)
+        engine.onPointerMove(740f, 300f, 1000f, 600f, nowMs = 500L)
+        engine.onPointerUp(740f, 300f, 1000f, 600f, nowMs = 540L)
+        assertNull(actions.lastCommittedSeek)
+
+        // Top-edge downward swipe (notification shade / status bar) must not trigger brightness or volume
+        engine.onPointerDown(200f, 20f, 1000f, 600f, nowMs = 700L)
+        engine.onPointerMove(200f, 280f, 1000f, 600f, nowMs = 800L)
+        engine.onPointerUp(200f, 280f, 1000f, 600f, nowMs = 840L)
+        assertEquals(50, actions.brightness)
+        assertEquals(60, actions.volume)
+
+        // Bottom-edge upward swipe (home bar / nav bar) must not trigger volume or brightness
+        engine.onPointerDown(800f, 560f, 1000f, 600f, nowMs = 1000L)
+        engine.onPointerMove(800f, 300f, 1000f, 600f, nowMs = 1100L)
+        engine.onPointerUp(800f, 300f, 1000f, 600f, nowMs = 1140L)
+        assertEquals(60, actions.volume)
+        assertEquals(50, actions.brightness)
+
+        // Long press inside edge zone must not activate 2.0x speed
+        engine.onPointerDown(20f, 300f, 1000f, 600f, nowMs = 1300L)
+        advanceTimeBy(400L)
+        runCurrent()
+        assertEquals(1.0, actions.speed)
+        engine.onPointerCancel()
+
+        // Tap inside edge zone must not fire single tap
+        engine.onPointerDown(20f, 300f, 1000f, 600f, nowMs = 1900L)
+        engine.onPointerUp(20f, 300f, 1000f, 600f, nowMs = 1920L)
+        advanceTimeBy(300L)
+        runCurrent()
+        assertEquals(0, actions.singleTapCount)
+
+        // Gesture starting inside safe region immediately works after edge cancel
+        engine.onPointerDown(300f, 300f, 1000f, 600f, nowMs = 2400L)
+        engine.onPointerMove(500f, 300f, 1000f, 600f, nowMs = 2500L)
+        engine.onPointerUp(500f, 300f, 1000f, 600f, nowMs = 2540L)
+        assertEquals(140.0, actions.lastCommittedSeek!!, 0.01)
+    }
 }

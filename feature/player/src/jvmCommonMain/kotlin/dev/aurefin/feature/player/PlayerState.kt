@@ -65,6 +65,7 @@ data class PlayerOsdHostState(
     val isFullscreen: Boolean,
     val onToggleFullscreen: () -> Unit,
     val onBack: () -> Unit,
+    val useNativePassiveOsd: Boolean = false,
 )
 
 @Immutable
@@ -78,6 +79,7 @@ data class PlayerUiState(
     val autoSkipIntro: Boolean = false,
     val autoSkipOutro: Boolean = false,
     val autoPlayNextEpisode: Boolean = true,
+    val prefsLoaded: Boolean = false,
     val nextEpisodeCountdownSeconds: Int? = null,
     val errorMessage: String? = null,
     val osdVisible: Boolean = true,

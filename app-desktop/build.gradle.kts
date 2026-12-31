@@ -1,6 +1,5 @@
-import org.gradle.api.tasks.bundling.Zip
 import java.net.URI
-import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -94,10 +93,15 @@ tasks.named("processResources") {
     dependsOn(generateAurefinBuildProperties)
 }
 
+val enablePackagedAotCache: Boolean = providers.gradleProperty("aurefinEnableAotCache")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(false)
+    .get()
+
 // Packaged JVM args (clean, zero build-machine paths)
 val aurefinPackagedJvmArgs = buildList {
     val javaMajor = JavaVersion.current().majorVersion.toIntOrNull() ?: 25
-    add("-Xms32m")
+    add("-Xms64m")
     add("-Xmx256m")
     add("-XX:+UseG1GC")
     add("-XX:MaxGCPauseMillis=20")
@@ -107,32 +111,159 @@ val aurefinPackagedJvmArgs = buildList {
     add("-XX:ReservedCodeCacheSize=64m")
     if (javaMajor >= 25) {
         add("-XX:+UseCompactObjectHeaders")
+        if (enablePackagedAotCache) {
+            add("-XX:AOTMode=auto")
+            add("-XX:AOTCache=\$APPDIR/aurefin.aot")
+        }
     }
     add("-Dskiko.renderApi=DIRECT3D")
     add("-Dskiko.vsync.enabled=true")
+    add("-Dsun.awt.noerasebackground=true")
+    // Load pre-extracted native DLLs directly from the install dir to avoid per-launch
+    // JAR -> %TEMP% extraction and Windows Defender re-scanning.
+    // Use forward slashes so Compose Desktop's jpackage arg passing does not interpret `\r`/`\n` as escapes.
+    add("-Dskiko.library.path=\$APPDIR/resources/native/$targetNativeSubdir")
+    add("-Dorg.sqlite.lib.path=\$APPDIR/resources/native/$targetNativeSubdir")
+    add("-Dorg.sqlite.lib.name=sqlitejdbc.dll")
+    add("-Djna.boot.library.path=\$APPDIR/resources/native/$targetNativeSubdir")
     if (javaMajor >= 24) {
         add("--enable-native-access=ALL-UNNAMED")
     }
 }
 
 /**
- * Stages ONLY the target architecture's native libmpv-2.dll into Compose Desktop's
- * `appResourcesRootDir` so `createReleaseDistributable` (packaged into an `.exe`
- * installer by Inno Setup via `scripts/packaging/aurefin.iss`) ships a working libmpv
- * cleanly (resolved automatically via `compose.application.resources.dir` in LibMpvLocator).
+ * Stages ONLY the target architecture's native binaries (`libmpv-2.dll`, plus pre-extracted
+ * `skiko-windows-<arch>.dll`, `sqlitejdbc.dll`, and `jnidispatch.dll`) into Compose Desktop's
+ * `appResourcesRootDir` so `createReleaseDistributable` loads them in-place with zero %TEMP% unpack.
  */
 val jpackageResourcesDir = layout.buildDirectory.dir("jpackage-resources")
 val prepareJpackageNativeResources = tasks.register<Sync>("prepareJpackageNativeResources") {
     group = "distribution"
-    description = "Copies matching architecture libmpv native binary into jpackage resources"
+    description = "Copies matching architecture native DLLs into jpackage resources"
     inputs.property("targetNativeSubdir", targetNativeSubdir)
+    inputs.files(configurations.runtimeClasspath)
     into(jpackageResourcesDir.map { it.dir("windows") })
     val archSourceDir = rootProject.file("native-libs/$targetNativeSubdir")
     if (archSourceDir.exists()) {
         from(archSourceDir) {
             include("*.dll")
+            exclude("aurefin-render-bridge.dll", "libEGL.dll", "libGLESv2.dll")
             into("native/$targetNativeSubdir")
         }
+    }
+    doLast {
+        val nativeOutDir = destinationDir.resolve("native/$targetNativeSubdir")
+        nativeOutDir.mkdirs()
+        val skikoEntry = "skiko-windows-$targetArchSlug.dll"
+        val sqliteEntry = if (targetArchSlug == "arm64") {
+            "org/sqlite/native/Windows/aarch64/sqlitejdbc.dll"
+        } else {
+            "org/sqlite/native/Windows/x86_64/sqlitejdbc.dll"
+        }
+        val jnaEntry = if (targetArchSlug == "arm64") {
+            "com/sun/jna/win32-aarch64/jnidispatch.dll"
+        } else {
+            "com/sun/jna/win32-x86-64/jnidispatch.dll"
+        }
+        val wantedEntries = mapOf(
+            skikoEntry to skikoEntry,
+            sqliteEntry to "sqlitejdbc.dll",
+            jnaEntry to "jnidispatch.dll",
+        )
+        val candidateJars = buildList {
+            if (targetArchSlug != hostArchSlug) {
+                // Compose 1.13+ resolves Skiko natives via `skiko-awt-runtime-all`, so take the
+                // version from any Skiko module on the runtime classpath instead of a fixed name.
+                val skikoArtifact = configurations.runtimeClasspath.get().resolvedConfiguration.resolvedArtifacts
+                    .firstOrNull { it.moduleVersion.id.group == "org.jetbrains.skiko" && it.name.startsWith("skiko") }
+                val skikoVersion = skikoArtifact?.moduleVersion?.id?.version
+                    ?: error("Could not resolve Skiko version from runtimeClasspath for cross-arch packaging ($targetNativeSubdir)")
+                val crossSkikoConf = configurations.detachedConfiguration(
+                    dependencies.create("org.jetbrains.skiko:skiko-awt-runtime-windows-$targetArchSlug:$skikoVersion"),
+                ).apply { isTransitive = false }
+                addAll(crossSkikoConf.resolve())
+            }
+            addAll(configurations.runtimeClasspath.get().files)
+        }
+        val extracted = mutableSetOf<String>()
+        for (file in candidateJars) {
+            if (!file.isFile || !file.name.endsWith(".jar", ignoreCase = true)) continue
+            if (extracted.size == wantedEntries.size) break
+            ZipFile(file).use { zip ->
+                for ((entryPath, outName) in wantedEntries) {
+                    if (outName in extracted) continue
+                    val entry = zip.getEntry(entryPath) ?: continue
+                    val outFile = nativeOutDir.resolve(outName)
+                    zip.getInputStream(entry).use { input ->
+                        outFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    extracted.add(outName)
+                }
+            }
+        }
+        val missing = wantedEntries.values.filterNot { it in extracted }
+        require(missing.isEmpty()) {
+            "Missing pre-extracted native DLLs for $targetNativeSubdir: ${missing.joinToString(", ")}"
+        }
+        val allStaged = nativeOutDir.listFiles()?.map { it.name }?.sorted().orEmpty()
+        logger.lifecycle("Staged native DLLs for $targetNativeSubdir (${allStaged.size}): ${allStaged.joinToString(", ")}")
+    }
+}
+
+/**
+ * Stages cross-architecture application JARs (replacing the host Skiko runtime JAR with the
+ * target architecture's JAR) and writes `jvm-args.txt` for x64 -> ARM64 Inno Setup builds.
+ */
+val prepareCrossArchApp = tasks.register("prepareCrossArchApp") {
+    group = "distribution"
+    description = "Prepares cross-arch app JARs and jvm-args.txt for scripts/package-release.ps1"
+    dependsOn(tasks.named("jar"), prepareJpackageNativeResources)
+    val outRoot = layout.buildDirectory.dir("cross-arch/$targetNativeSubdir")
+    val libsOutDir = outRoot.map { it.dir("app-libs") }
+    // Declare upstream JARs/args as inputs so changed module JARs are always re-staged instead of
+    // Gradle keeping a stale app-libs snapshot as UP-TO-DATE across incremental releases.
+    inputs.property("targetArchSlug", targetArchSlug)
+    inputs.property("packagedJvmArgs", aurefinPackagedJvmArgs)
+    inputs.files(configurations.runtimeClasspath)
+    inputs.files(tasks.named("jar").map { it.outputs.files })
+    outputs.dir(outRoot)
+    doLast {
+        val libsDir = libsOutDir.get().asFile
+        if (libsDir.exists()) libsDir.deleteRecursively()
+        libsDir.mkdirs()
+
+        val mainJar = tasks.named("jar").get().outputs.files.singleFile
+        mainJar.copyTo(libsDir.resolve(mainJar.name), overwrite = true)
+
+        val runtimeFiles = configurations.runtimeClasspath.get().files
+        for (file in runtimeFiles) {
+            if (!file.isFile || !file.name.endsWith(".jar", ignoreCase = true)) continue
+            if (targetArchSlug != hostArchSlug && (
+                    file.name.startsWith("skiko-awt-runtime-windows-$hostArchSlug") ||
+                        file.name.startsWith("skiko-awt-runtime-all")
+                    )
+            ) {
+                continue
+            }
+            file.copyTo(libsDir.resolve(file.name), overwrite = true)
+        }
+
+        if (targetArchSlug != hostArchSlug) {
+            val skikoArtifact = configurations.runtimeClasspath.get().resolvedConfiguration.resolvedArtifacts
+                .firstOrNull { it.moduleVersion.id.group == "org.jetbrains.skiko" && it.name.startsWith("skiko") }
+            val skikoVersion = skikoArtifact?.moduleVersion?.id?.version
+                ?: error("Could not resolve Skiko version from runtimeClasspath for cross-arch packaging ($targetNativeSubdir)")
+            val crossSkikoConf = configurations.detachedConfiguration(
+                dependencies.create("org.jetbrains.skiko:skiko-awt-runtime-windows-$targetArchSlug:$skikoVersion"),
+            ).apply { isTransitive = false }
+            for (jar in crossSkikoConf.resolve()) {
+                jar.copyTo(libsDir.resolve(jar.name), overwrite = true)
+            }
+        }
+
+        val jvmArgsFile = outRoot.get().file("jvm-args.txt").asFile
+        jvmArgsFile.writeText(aurefinPackagedJvmArgs.joinToString("\n") + "\n", Charsets.UTF_8)
+        logger.lifecycle("Prepared cross-arch app libs (${libsDir.listFiles()?.size ?: 0} JARs) and jvm-args.txt for $targetNativeSubdir")
     }
 }
 
@@ -197,6 +328,19 @@ tasks.matching { it.name == "run" }.configureEach {
         environment("SKIKO_RENDER_API", "DIRECT3D")
         jvmArgs("-Daurefin.native.dir=${rootProject.file("native-libs").absolutePath}")
     }
+}
+
+// `application.jvmArgs` carries jpackage-only `$APPDIR` placeholders (expanded solely by the
+// packaged launcher). The Compose plugin also feeds them into the local `run` task, which makes
+// Skiko/SQLite/JNA try to load a literal `$APPDIR\...` path. Strip those after evaluation so a
+// debug `:app-desktop:run` falls back to the bundled JAR extraction instead.
+afterEvaluate {
+    val runTask = tasks.named("run", JavaExec::class.java).get()
+    runTask.setJvmArgs(
+        runTask.jvmArgs.orEmpty().filterNot { arg ->
+            arg.contains("\$APPDIR") || arg.startsWith("-XX:AOTMode=")
+        },
+    )
 }
 
 /**
@@ -295,42 +439,5 @@ val stagePortableDist = tasks.register<Sync>("stagePortableDist") {
             """.trimIndent() + "\r\n",
             Charsets.UTF_8,
         )
-    }
-}
-
-/**
- * Builds an architecture-scoped portable release ZIP + SHA-256 checksum
- * (`Aurefin-<version>-win-<arch>-portable.zip`), excluding other architectures' native DLLs.
- */
-val packagePortableZip = tasks.register<Zip>("packagePortableZip") {
-    group = "distribution"
-    description = "Packages an architecture-specific portable release ZIP and SHA-256 checksum"
-    dependsOn(stagePortableDist)
-
-    archiveFileName.set("Aurefin-$aurefinAppVersion-$targetNativeSubdir-portable.zip")
-    destinationDirectory.set(layout.buildDirectory.dir("distributions"))
-
-    from(layout.buildDirectory.dir("portable")) {
-        exclude("native/**")
-    }
-    from(layout.buildDirectory.dir("portable/native/$targetNativeSubdir")) {
-        into("native/$targetNativeSubdir")
-    }
-
-    doLast {
-        val zipFile = archiveFile.get().asFile
-        val digest = MessageDigest.getInstance("SHA-256")
-        zipFile.inputStream().use { input ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val read = input.read(buf)
-                if (read <= 0) break
-                digest.update(buf, 0, read)
-            }
-        }
-        val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
-        val shaFile = zipFile.parentFile.resolve("${zipFile.name}.sha256")
-        shaFile.writeText("$shaHex  ${zipFile.name}\n", Charsets.UTF_8)
-        logger.lifecycle("Packaged portable release: ${zipFile.name} (SHA-256: $shaHex)")
     }
 }

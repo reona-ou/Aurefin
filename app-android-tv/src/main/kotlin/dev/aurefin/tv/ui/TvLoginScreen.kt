@@ -9,6 +9,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -18,9 +20,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Login
@@ -106,6 +111,7 @@ fun TvLoginScreen(
                         modifier = Modifier
                             .weight(1.1f)
                             .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
                             .focusGroup(),
                         verticalArrangement = Arrangement.Center,
                     ) {
@@ -122,7 +128,7 @@ fun TvLoginScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "连接后将优先使用 Quick Connect 6 位授权码免密登录，也可切换账号密码。",
+                            text = "连接后将优先使用快速连接 6 位授权码免密登录，也可切换账号密码。",
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.onSurfaceVariant,
                         )
@@ -134,12 +140,17 @@ fun TvLoginScreen(
                             placeholder = "http://192.168.1.10:8096",
                             onValueChange = controller::onServerUrlChange,
                             keyboardType = KeyboardType.Uri,
+                            nextFocusDown = primaryFocusRequester,
                             onDone = { controller.connectServer() },
                         )
 
                         Spacer(Modifier.height(20.dp))
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                             TvButton(
                                 label = if (state.isBusy) "连接中…" else "连接服务器",
                                 icon = Icons.AutoMirrored.Rounded.Login,
@@ -167,7 +178,7 @@ fun TvLoginScreen(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = colors.surfaceContainerLow,
                         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.3f)),
                         modifier = Modifier
@@ -262,14 +273,14 @@ fun TvLoginScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "在手机或电脑端 Jellyfin 打开「快速连接 / Quick Connect」并输入下方 6 位授权码",
+                        text = "在手机或电脑端 Jellyfin 打开「快速连接」并输入下方 6 位授权码",
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(28.dp))
 
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = colors.surfaceContainerHigh,
                         border = BorderStroke(2.dp, colors.primary.copy(alpha = 0.6f)),
                     ) {
@@ -286,7 +297,7 @@ fun TvLoginScreen(
                                     ) {
                                         CircularProgressIndicator(modifier = Modifier.size(28.dp))
                                         Text(
-                                            text = "正在获取 Quick Connect 授权码…",
+                                            text = "正在获取快速连接授权码…",
                                             style = MaterialTheme.typography.titleLarge,
                                             color = colors.onSurface,
                                         )
@@ -329,7 +340,11 @@ fun TvLoginScreen(
 
                     Spacer(Modifier.height(28.dp))
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         TvButton(
                             label = "刷新授权码",
                             icon = Icons.Rounded.Refresh,
@@ -352,15 +367,19 @@ fun TvLoginScreen(
             }
 
             LoginMode.PASSWORD -> {
-                val passwordFocus = remember { FocusRequester() }
+                val usernameFieldFocus = remember { FocusRequester() }
+                val passwordFieldFocus = remember { FocusRequester() }
+                val loginButtonFocus = remember { FocusRequester() }
                 LaunchedEffect(Unit) {
-                    runCatching { passwordFocus.requestFocus() }
+                    runCatching { loginButtonFocus.requestFocus() }
                 }
 
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth(0.56f)
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
                         .align(Alignment.Center)
+                        .verticalScroll(rememberScrollState())
                         .focusGroup(),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -379,6 +398,8 @@ fun TvLoginScreen(
                         label = "用户名（按确认键输入）",
                         value = state.usernameInput,
                         placeholder = "输入 Jellyfin 用户名",
+                        focusRequester = usernameFieldFocus,
+                        nextFocusDown = passwordFieldFocus,
                         onValueChange = controller::onUsernameChange,
                     )
 
@@ -388,6 +409,9 @@ fun TvLoginScreen(
                         placeholder = "输入密码",
                         isPassword = true,
                         keyboardType = KeyboardType.Password,
+                        focusRequester = passwordFieldFocus,
+                        nextFocusUp = usernameFieldFocus,
+                        nextFocusDown = loginButtonFocus,
                         onValueChange = controller::onPasswordChange,
                         onDone = { controller.submitPasswordLogin() },
                     )
@@ -402,17 +426,21 @@ fun TvLoginScreen(
 
                     Spacer(Modifier.height(4.dp))
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         TvButton(
                             label = if (state.isBusy) "登录中…" else "登录",
                             icon = Icons.AutoMirrored.Rounded.Login,
                             primary = true,
                             enabled = !state.isBusy,
                             onClick = { controller.submitPasswordLogin() },
-                            modifier = Modifier.focusRequester(passwordFocus),
+                            modifier = Modifier.focusRequester(loginButtonFocus),
                         )
                         TvButton(
-                            label = "Quick Connect",
+                            label = "快速连接",
                             icon = Icons.Rounded.QrCode2,
                             onClick = { controller.startQuickConnect() },
                         )
@@ -436,7 +464,7 @@ private fun DiscoveredServerCard(
     val colors = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(8.dp)
 
     Surface(
         shape = shape,

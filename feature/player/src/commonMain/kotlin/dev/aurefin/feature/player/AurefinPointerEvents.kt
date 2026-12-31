@@ -13,6 +13,8 @@ import androidx.compose.ui.input.pointer.PointerEvent
 expect fun Modifier.aurefinDesktopPointerEvents(
     onMove: ((PointerEvent) -> Unit)? = null,
     onScroll: ((PointerEvent) -> Unit)? = null,
+    onEnter: ((PointerEvent) -> Unit)? = null,
+    onExit: ((PointerEvent) -> Unit)? = null,
 ): Modifier
 
 /**

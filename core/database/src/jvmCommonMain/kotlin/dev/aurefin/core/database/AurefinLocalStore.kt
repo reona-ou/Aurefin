@@ -311,6 +311,17 @@ class AurefinLocalStore(
         }
     }
 
+    data class StartupSnapshot(
+        val preferences: Map<String, String>,
+        val activeSession: CachedSession?,
+    )
+
+    suspend fun loadStartupSnapshot(): StartupSnapshot = withContext(ioDispatcher) {
+        val prefs = queries.selectAllPreferences().executeAsList().associate { it.pref_key to it.pref_value }
+        val active = queries.selectActiveSession().executeAsOneOrNull()?.toModel()
+        StartupSnapshot(preferences = prefs, activeSession = active)
+    }
+
     suspend fun getPreference(key: String): String? = withContext(ioDispatcher) {
         queries.selectPreference(key).executeAsOneOrNull()
     }
@@ -336,6 +347,8 @@ class AurefinLocalStore(
             subtitleVerticalPosition = all[PREF_SUBTITLE_POS]?.toIntOrNull() ?: 95,
             subtitleBackgroundAlpha = all[PREF_SUBTITLE_BG_ALPHA]?.toFloatOrNull() ?: 0.0f,
             aspectRatioModeCode = all[PREF_ASPECT_RATIO_MODE] ?: "fit",
+            hdrComputePeak = all[PREF_HDR_COMPUTE_PEAK]?.toBooleanStrictOrNull() ?: false,
+            renderQualityModeCode = all[PREF_RENDER_QUALITY_MODE] ?: "fast",
         )
     }
 
@@ -351,6 +364,8 @@ class AurefinLocalStore(
                 queries.upsertPreference(PREF_SUBTITLE_POS, prefs.subtitleVerticalPosition.toString(), now)
                 queries.upsertPreference(PREF_SUBTITLE_BG_ALPHA, prefs.subtitleBackgroundAlpha.toString(), now)
                 queries.upsertPreference(PREF_ASPECT_RATIO_MODE, prefs.aspectRatioModeCode, now)
+                queries.upsertPreference(PREF_HDR_COMPUTE_PEAK, prefs.hdrComputePeak.toString(), now)
+                queries.upsertPreference(PREF_RENDER_QUALITY_MODE, prefs.renderQualityModeCode, now)
             }
         }
     }
@@ -367,6 +382,8 @@ class AurefinLocalStore(
         const val PREF_SUBTITLE_POS = "player.subtitle_vertical_pos"
         const val PREF_SUBTITLE_BG_ALPHA = "player.subtitle_bg_alpha"
         const val PREF_ASPECT_RATIO_MODE = "player.aspect_ratio_mode"
+        const val PREF_HDR_COMPUTE_PEAK = "player.hdr_compute_peak"
+        const val PREF_RENDER_QUALITY_MODE = "player.render_quality_mode"
         const val PREF_APPEARANCE_MODE = "ui.appearance_mode"
         const val PREF_APP_LANGUAGE = "ui.app_language"
         const val PREF_NAV_RAIL_EXPANDED = "ui.nav_rail_expanded"

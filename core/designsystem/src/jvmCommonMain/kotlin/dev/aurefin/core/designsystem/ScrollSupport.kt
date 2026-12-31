@@ -70,6 +70,7 @@ fun AurefinVerticalScrollbar(
     listState: LazyListState,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalInputMode.current.isTouchLike) return
     val scope = rememberCoroutineScope()
     AurefinDrawOnlyScrollbar(
         computeThumb = {
@@ -81,21 +82,25 @@ fun AurefinVerticalScrollbar(
             if (visibleCount >= total &&
                 visible.first().index == 0 &&
                 visible.first().offset >= 0 &&
-                visible.last().offset + visible.last().size <= info.viewportEndOffset
+                visible.last().offset + visible.last().size + info.afterContentPadding <= info.viewportEndOffset
             ) {
                 return@AurefinDrawOnlyScrollbar null
             }
             val first = visible.first()
-            val itemFraction = if (first.size > 0) {
-                (-first.offset).coerceAtLeast(0).toFloat() / first.size.toFloat()
-            } else {
-                0f
+            val spacing = info.mainAxisItemSpacing
+            val visibleItemsPx = visible.sumOf { it.size } + (visibleCount - 1).coerceAtLeast(0) * spacing
+            val avgItemPx = (visibleItemsPx.toFloat() / visibleCount.toFloat()).coerceAtLeast(1f)
+            val totalContentPx = (avgItemPx * total + info.beforeContentPadding + info.afterContentPadding)
+                .coerceAtLeast(1f)
+            val viewportPx = info.viewportSize.height.toFloat().coerceAtLeast(1f)
+            if (totalContentPx <= viewportPx + 1f) {
+                return@AurefinDrawOnlyScrollbar null
             }
-            val exactFirst = first.index + itemFraction
-            val visibleSpan = visibleCount.toFloat().coerceAtLeast(1f)
-            val thumbFrac = (visibleSpan / total.toFloat()).coerceIn(0.06f, 1f)
-            val maxStart = (total - visibleSpan).coerceAtLeast(1f)
-            val posFrac = (exactFirst / maxStart).coerceIn(0f, 1f)
+            val scrollablePx = (totalContentPx - viewportPx).coerceAtLeast(1f)
+            val thumbFrac = (viewportPx / totalContentPx).coerceIn(0.08f, 0.92f)
+            val scrolledPx = (first.index * (avgItemPx + spacing) - first.offset + info.beforeContentPadding)
+                .coerceIn(0f, scrollablePx)
+            val posFrac = (scrolledPx / scrollablePx).coerceIn(0f, 1f)
             ScrollbarMetrics(thumbFraction = thumbFrac, positionFraction = posFrac)
         },
         onScrubFraction = { fraction ->
@@ -124,6 +129,7 @@ fun AurefinVerticalScrollbar(
     modifier: Modifier = Modifier,
     extraBottomViewport: Dp = 0.dp,
 ) {
+    if (LocalInputMode.current.isTouchLike) return
     val scope = rememberCoroutineScope()
     val extraBottomPx = with(LocalDensity.current) { extraBottomViewport.roundToPx().coerceAtLeast(0) }
     AurefinDrawOnlyScrollbar(

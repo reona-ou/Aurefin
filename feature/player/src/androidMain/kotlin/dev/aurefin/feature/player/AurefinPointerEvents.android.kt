@@ -7,6 +7,8 @@ import androidx.compose.ui.input.pointer.PointerEvent
 actual fun Modifier.aurefinDesktopPointerEvents(
     onMove: ((PointerEvent) -> Unit)?,
     onScroll: ((PointerEvent) -> Unit)?,
+    onEnter: ((PointerEvent) -> Unit)?,
+    onExit: ((PointerEvent) -> Unit)?,
 ): Modifier = this
 
 actual fun Modifier.aurefinHidePointerCursor(hidden: Boolean): Modifier = this

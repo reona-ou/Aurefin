@@ -124,7 +124,10 @@ fun SearchScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                ) {
                     Text(
                         text = strings.searchTitle,
                         style = if (isCompact) {

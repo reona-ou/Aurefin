@@ -8,13 +8,93 @@ import kotlinx.collections.immutable.toImmutableList
 const val SHUFFLE_QUEUE_LIMIT: Int = 50
 const val CONTAINER_ITEMS_LIMIT: Int = 200
 
+private val EpisodeTitleSeparatorChars = charArrayOf(' ', '\t', '\u3000', '·', '-', '–', '—', ':', '：', '|', '/', '\\')
+
+private fun buildFlexiblePrefixRegex(prefix: String): Regex {
+    val body = buildString {
+        var i = 0
+        while (i < prefix.length) {
+            val ch = prefix[i]
+            when {
+                ch.isWhitespace() || ch == '\u3000' -> {
+                    append("\\s+")
+                    while (i + 1 < prefix.length && (prefix[i + 1].isWhitespace() || prefix[i + 1] == '\u3000')) {
+                        i++
+                    }
+                }
+                ch == ':' || ch == '：' -> append("[:：]")
+                else -> append(Regex.escape(ch.toString()))
+            }
+            i++
+        }
+    }
+    return Regex("^$body(?=$|[\\s\\u3000·\\-–—:：|/\\\\])", RegexOption.IGNORE_CASE)
+}
+
+/**
+ * Formats an episode label (`SxxEyy Title` or `SxxEyy`) without duplicating the series name or
+ * episode code when servers (e.g. Jellyfin 12.4+) already embed them inside [episodeName].
+ */
+internal fun formatEpisodeSubtitle(
+    seriesName: String?,
+    seasonNumber: Int?,
+    episodeNumber: Int?,
+    episodeName: String,
+): String {
+    val code = formatEpisodeCode(seasonNumber, episodeNumber)
+    val rawName = episodeName.trim()
+    var remainder = rawName
+
+    val series = seriesName?.trim().orEmpty()
+    if (series.isNotEmpty()) {
+        val seriesRegex = buildFlexiblePrefixRegex(series)
+        if (seriesRegex.containsMatchIn(remainder)) {
+            remainder = seriesRegex.replaceFirst(remainder, "")
+                .trimStart { it in EpisodeTitleSeparatorChars }
+        }
+    }
+
+    if (code.isNotEmpty()) {
+        val codeRegex = Regex("^${Regex.escape(code)}(?=$|[\\s\\u3000·\\-–—:：|/\\\\])", RegexOption.IGNORE_CASE)
+        if (codeRegex.containsMatchIn(remainder)) {
+            remainder = codeRegex.replaceFirst(remainder, "")
+                .trimStart { it in EpisodeTitleSeparatorChars }
+        }
+    }
+
+    return listOfNotNull(code.takeIf { it.isNotBlank() }, remainder.takeIf { it.isNotBlank() })
+        .joinToString(" ")
+        .ifBlank { rawName }
+}
+
+/**
+ * Formats a full episode display title (`Series · SxxEyy Title` or `Series · SxxEyy`) without
+ * repeating series title or episode code already present in [episodeName].
+ */
+internal fun formatEpisodeDisplayTitle(
+    seriesName: String?,
+    seasonNumber: Int?,
+    episodeNumber: Int?,
+    episodeName: String,
+): String {
+    val series = seriesName?.trim().orEmpty()
+    val epLabel = formatEpisodeSubtitle(series, seasonNumber, episodeNumber, episodeName)
+    return if (series.isNotEmpty()) {
+        if (epLabel.isNotBlank()) "$series · $epLabel" else series
+    } else {
+        epLabel
+    }
+}
+
 /** Formats a queue entry title: episodes become `Series · SxxEyy Name`, others just the name. */
 fun queueEntryTitle(item: JellyfinMediaSummary): String {
     if (!item.itemType.equals("Episode", ignoreCase = true)) return item.name
-    val code = formatEpisodeCode(item.seasonNumber, item.episodeNumber)
-    val series = item.seriesName?.takeIf { it.isNotBlank() }
-    val tail = listOfNotNull(code.takeIf { it.isNotBlank() }, item.name).joinToString(" ")
-    return if (series != null) "$series · $tail".trim() else tail
+    return formatEpisodeDisplayTitle(
+        seriesName = item.seriesName,
+        seasonNumber = item.seasonNumber,
+        episodeNumber = item.episodeNumber,
+        episodeName = item.name,
+    )
 }
 
 private fun isPlayableQueueItem(type: String): Boolean =

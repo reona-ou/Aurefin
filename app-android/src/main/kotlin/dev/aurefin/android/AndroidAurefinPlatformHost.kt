@@ -3,10 +3,13 @@ package dev.aurefin.android
 import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Process
 import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,10 +21,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.mandatorySystemGestures
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,14 +41,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -61,6 +70,7 @@ import dev.aurefin.core.player.android.AndroidSubtitleCue
 import dev.aurefin.core.player.android.AndroidSubtitleRegion
 import dev.aurefin.core.player.android.Media3PlayerController
 import dev.aurefin.core.player.computeFittedVideoBounds
+import dev.aurefin.feature.player.PlayerGestureEdgeInsets
 import dev.aurefin.feature.player.PlayerGestureHud
 import dev.aurefin.feature.player.PlayerOsdContent
 import dev.aurefin.feature.player.PlayerOsdHostState
@@ -104,13 +114,21 @@ class AndroidAurefinPlatformHost(
 
     override val supportsTouchModeToggle: Boolean = false
 
+    override val supportsInAppEdgeBackGesture: Boolean = false
+
     override val appVersion: String = readAppVersionName(context)
 
     override val platformArch: String = "android-${currentAbi()}"
 
     override val runtimeLabel: String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
 
-    override val graphicsLabel: String = "${Build.MANUFACTURER} ${Build.MODEL} · ${currentAbi()}"
+    override val graphicsLabel: String = "Android HWUI · ${formatAndroidDeviceName(Build.MANUFACTURER, Build.MODEL)}"
+
+    override val mediaEngineLabel: String = ""
+
+    override val mediaEngineSummary: String = "Media3 · ExoPlayer + libass"
+
+    override val supportsOnlineUpdate: Boolean = false
 
     override val updateFeedUrl: String = ""
 
@@ -137,12 +155,52 @@ class AndroidAurefinPlatformHost(
         val latestOnBack by rememberUpdatedState(onBack)
         val scope = rememberCoroutineScope()
 
+        val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val systemGestureInsets = WindowInsets.systemGestures
+        val mandatoryGestureInsets = WindowInsets.mandatorySystemGestures
+        val cutoutInsets = WindowInsets.displayCutout
+        val gestureEdgeInsets = if (isTelevision) {
+            PlayerGestureEdgeInsets.Zero
+        } else {
+            with(density) {
+                PlayerGestureEdgeInsets(
+                    leftPx = maxOf(
+                        32.dp.toPx(),
+                        systemGestureInsets.getLeft(this, layoutDirection).toFloat(),
+                        mandatoryGestureInsets.getLeft(this, layoutDirection).toFloat(),
+                        cutoutInsets.getLeft(this, layoutDirection).toFloat(),
+                    ),
+                    topPx = maxOf(
+                        32.dp.toPx(),
+                        systemGestureInsets.getTop(this).toFloat(),
+                        mandatoryGestureInsets.getTop(this).toFloat(),
+                        cutoutInsets.getTop(this).toFloat(),
+                    ),
+                    rightPx = maxOf(
+                        32.dp.toPx(),
+                        systemGestureInsets.getRight(this, layoutDirection).toFloat(),
+                        mandatoryGestureInsets.getRight(this, layoutDirection).toFloat(),
+                        cutoutInsets.getRight(this, layoutDirection).toFloat(),
+                    ),
+                    bottomPx = maxOf(
+                        40.dp.toPx(),
+                        systemGestureInsets.getBottom(this).toFloat(),
+                        mandatoryGestureInsets.getBottom(this).toFloat(),
+                        cutoutInsets.getBottom(this).toFloat(),
+                    ),
+                )
+            }
+        }
+        val latestGestureEdgeInsets by rememberUpdatedState(gestureEdgeInsets)
+
         val currentBrightnessState = remember(controller) {
             floatArrayOf(readScreenBrightness().coerceIn(0.05f, 1f))
         }
         val touchGestureEngine = remember(controller) {
             PlayerTouchGestureEngine(
                 scope = scope,
+                edgeInsetsProvider = { latestGestureEdgeInsets },
                 actions = object : PlayerTouchGestureActions {
                     override fun isTabletMode(): Boolean = latestInputMode.isTouchLike
                     override fun isLocked(): Boolean = controller.uiState.value.isScreenLocked
@@ -234,16 +292,28 @@ class AndroidAurefinPlatformHost(
                 media3?.detachSurface()
             }
         }
+        BackHandler {
+            controller.handleBackPress(
+                isFullscreen = latestIsFullscreen,
+                onToggleFullscreen = latestOnToggleFullscreen,
+                onExitPlayer = latestOnBack,
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black),
         ) {
             if (media3 != null) {
+                val uiState by controller.uiState.collectAsState()
+                val controlsVisible by remember(controller, engineState, uiState) {
+                    derivedStateOf { controller.shouldShowOsdControls(engineState, uiState) }
+                }
                 // Lay out both SurfaceView and AssSubtitleView to the exact same fitted video bounds so
                 // AssHandler.onSurfaceSizeChanged (driven by SurfaceView) and AssSubtitleTextureView agree
                 // 1:1 on frame dimensions — preventing bottom-edge clipping on letterboxed/pillarboxed screens.
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
                     val videoBounds = computeFittedVideoBounds(
                         containerWidth = maxWidth.value,
                         containerHeight = maxHeight.value,
@@ -259,6 +329,19 @@ class AndroidAurefinPlatformHost(
                             end = videoBounds.rightInset.dp,
                             bottom = videoBounds.bottomInset.dp,
                         )
+                    val assLiftDp = if (controlsVisible) {
+                        val avoidDp = computeOsdBottomAvoidDp(maxHeight.value)
+                        (avoidDp - videoBounds.bottomInset).coerceIn(
+                            0f,
+                            (videoBounds.renderedHeight * 0.28f).coerceAtLeast(0f),
+                        )
+                    } else {
+                        0f
+                    }
+                    val assLiftPx by animateFloatAsState(
+                        targetValue = with(density) { assLiftDp.dp.toPx() },
+                        label = "androidAssSubtitleLift",
+                    )
                     AndroidView(
                         factory = { ctx ->
                             SurfaceView(ctx).also { sv ->
@@ -267,15 +350,14 @@ class AndroidAurefinPlatformHost(
                         },
                         modifier = fittedVideoModifier,
                     )
-                    // Native libass overlay renders ASS/SSA effects and MKV-embedded fonts directly.
+                    // Native libass overlay renders ASS/SSA effects and MKV-embedded fonts directly;
+                    // lifts cleanly in graphicsLayer when OSD is expanded without altering surface size.
                     AndroidView(
                         factory = { ctx -> media3.createAssSubtitleView(ctx) },
-                        modifier = fittedVideoModifier,
+                        modifier = fittedVideoModifier.graphicsLayer {
+                            translationY = -assLiftPx
+                        },
                     )
-                }
-                val uiState by controller.uiState.collectAsState()
-                val controlsVisible by remember(controller, engineState, uiState) {
-                    derivedStateOf { controller.shouldShowOsdControls(engineState, uiState) }
                 }
                 Media3SubtitleOverlay(
                     cuesFlow = media3.subtitleCues,
@@ -294,7 +376,10 @@ class AndroidAurefinPlatformHost(
                 onBack = onBack,
                 supportsFullscreenToggle = false,
                 touchGestureEngine = touchGestureEngine,
-                modifier = Modifier.fillMaxSize(),
+                showBatteryStatus = !isTelevision,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.displayCutout),
             )
         }
     }
@@ -540,6 +625,17 @@ private fun buildStyledSubtitleText(
     }
 }
 
+internal fun computeOsdBottomAvoidDp(containerHeightDp: Float): Float {
+    val safeH = containerHeightDp.coerceAtLeast(0f)
+    return if (safeH < 520f) {
+        // Short phone landscape (360-411dp): clear the wavy seekbar (~128-133dp from bottom)
+        // while staying below the upward-shifted center transport row (~172-197dp from bottom).
+        (safeH * 0.36f).coerceIn(136f, 152f)
+    } else {
+        minOf(188f, safeH * 0.36f)
+    }
+}
+
 internal fun computeSubtitleBottomPaddingDp(
     containerHeightDp: Float,
     renderedHeightDp: Float,
@@ -554,8 +650,8 @@ internal fun computeSubtitleBottomPaddingDp(
     val userMarginAboveBottom = safeRenderedH * ((100 - verticalPosition.coerceIn(10, 100)) / 100f)
     val anchoredToVideo = safeLetterboxBottom + maxOf(userMarginAboveBottom, minAboveVideoBottom)
     val baseBottomPadding = maxOf(anchoredToVideo, safeBottomInsetDp.coerceAtLeast(0f))
-    // Lift bottom subtitles above the dock when OSD controls are visible, capped for short phone landscapes.
-    val bottomControlAvoidDp = minOf(138f, containerHeightDp.coerceAtLeast(0f) * 0.30f)
+    // Lift bottom subtitles above the dock + seekbar when OSD controls are visible.
+    val bottomControlAvoidDp = computeOsdBottomAvoidDp(containerHeightDp)
     return if (controlsVisible) maxOf(baseBottomPadding, bottomControlAvoidDp) else baseBottomPadding
 }
 
@@ -565,10 +661,23 @@ internal fun isTelevisionUiMode(context: Context): Boolean {
     return modeType == Configuration.UI_MODE_TYPE_TELEVISION
 }
 
-@Suppress("DEPRECATION")
 internal fun readAppVersionName(context: Context): String = runCatching {
-    context.packageManager.getPackageInfo(context.packageName, 0).versionName
-}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.3.0"
+    context.packageManager.getPackageInfo(
+        context.packageName,
+        PackageManager.PackageInfoFlags.of(0),
+    ).versionName
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.4.0"
+
+internal fun formatAndroidDeviceName(manufacturer: String?, model: String?): String {
+    val mfg = manufacturer.orEmpty().trim()
+    val mdl = model.orEmpty().trim()
+    return when {
+        mdl.isBlank() -> mfg.ifBlank { "Android" }
+        mfg.isBlank() -> mdl
+        mdl.startsWith(mfg, ignoreCase = true) -> mdl
+        else -> "$mfg $mdl"
+    }
+}
 
 internal fun currentAbi(): String {
     val abis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS

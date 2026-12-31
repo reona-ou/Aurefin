@@ -20,6 +20,7 @@ import dev.aurefin.core.jellyfin.JellyfinPlaybackPlan
 import dev.aurefin.core.jellyfin.PlaybackQualityPreset
 import dev.aurefin.core.player.AurefinPlayerController
 import dev.aurefin.core.player.ExternalSubtitleSource
+import dev.aurefin.core.player.DesktopRenderQualityMode
 import dev.aurefin.core.player.HardwareDecodeMode
 import dev.aurefin.core.player.MediaLoadOptions
 import dev.aurefin.core.player.SubtitleFontAttachment
@@ -104,6 +105,7 @@ class PlayerSessionController(
 
     private val dismissedSegmentIds = ConcurrentHashMap.newKeySet<String>()
     private val autoSkippedSegmentIds = ConcurrentHashMap.newKeySet<String>()
+    private val hoveredControlZones = ConcurrentHashMap.newKeySet<String>()
 
     private var eventCollectorJob: Job? = null
     private var stateSyncJob: Job? = null
@@ -122,6 +124,9 @@ class PlayerSessionController(
 
     @Volatile
     private var osdHideDeadlineMs: Long = 0L
+
+    @Volatile
+    private var isWindowDragging: Boolean = false
 
     @Volatile
     private var lastSubtitleTrackId: Int? = null
@@ -212,11 +217,14 @@ class PlayerSessionController(
                 backgroundAlpha = prefs.subtitleBackgroundAlpha,
             )
             mpvController.setAspectRatioMode(VideoAspectMode.fromShortCode(prefs.aspectRatioModeCode))
+            mpvController.setHdrComputePeak(prefs.hdrComputePeak)
+            mpvController.setRenderQualityMode(DesktopRenderQualityMode.fromShortCode(prefs.renderQualityModeCode))
             _uiState.update {
                 it.copy(
                     autoSkipIntro = prefs.autoSkipIntro,
                     autoSkipOutro = prefs.autoSkipOutro,
                     autoPlayNextEpisode = prefs.autoPlayNextEpisode,
+                    prefsLoaded = true,
                 )
             }
             if (!stopped.get() && _uiState.value.launch.itemId == initial.itemId) {
@@ -542,6 +550,8 @@ class PlayerSessionController(
             subtitleVerticalPosition = mpv.subtitleStyle.verticalPosition,
             subtitleBackgroundAlpha = mpv.subtitleStyle.backgroundAlpha,
             aspectRatioModeCode = mpv.aspectRatioMode.shortCode,
+            hdrComputePeak = mpv.hdrComputePeakEnabled,
+            renderQualityModeCode = mpv.renderQualityMode.shortCode,
         )
         scope.launch {
             runCatching { localStore.savePlayerPreferences(prefs) }
@@ -584,6 +594,23 @@ class PlayerSessionController(
         persistPlayerPreferences()
         showToast("画面比例：${mode.displayLabel}")
         pokeOsd()
+    }
+
+    fun cycleAspectRatioMode(): VideoAspectMode {
+        val entries = VideoAspectMode.entries
+        val current = mpvController.state.value.aspectRatioMode
+        val next = entries[(entries.indexOf(current) + 1) % entries.size]
+        setAspectRatioMode(next)
+        return next
+    }
+
+    fun seekToPercent(percent: Int) {
+        val duration = mpvController.timeState.value.durationSeconds
+        if (duration <= 0.0) return
+        val clamped = percent.coerceIn(0, 95)
+        val target = duration * (clamped / 100.0)
+        seekAbsolute(target)
+        showToast("跳转至 $clamped% (${formatPlaybackTime(target)})")
     }
 
     fun loadLocalSubtitle(path: String) {
@@ -1009,6 +1036,21 @@ class PlayerSessionController(
         pokeOsd()
     }
 
+    fun toggleHdrComputePeak() {
+        val next = !mpvController.state.value.hdrComputePeakEnabled
+        mpvController.setHdrComputePeak(next)
+        persistPlayerPreferences()
+        showToast(if (next) "动态 HDR 峰值亮度计算：已开启" else "动态 HDR 峰值亮度计算：已关闭")
+        pokeOsd()
+    }
+
+    fun setRenderQualityMode(mode: DesktopRenderQualityMode) {
+        mpvController.setRenderQualityMode(mode)
+        persistPlayerPreferences()
+        showToast("渲染画质预设：${mode.displayLabel}")
+        pokeOsd()
+    }
+
     fun toggleDrawer(tab: PlayerDrawerTab) {
         _uiState.update { current ->
             val next = if (current.activeDrawer == tab) null else tab
@@ -1022,14 +1064,19 @@ class PlayerSessionController(
         scheduleOsdAutoHide()
     }
 
-    fun toggleStatsOverlay() {
+    fun toggleStatsOverlay(isTouch: Boolean = false) {
         _uiState.update { current ->
             val next = !current.showStatsOverlay
             current.copy(showStatsOverlay = next)
         }
         val enabled = _uiState.value.showStatsOverlay
         mpvController.setStatsObservingEnabled(enabled)
-        showToast(if (enabled) "播放信息：已开启 (按 I 关闭)" else "播放信息：已关闭")
+        val toastText = when {
+            !enabled -> "播放信息：已关闭"
+            isTouch -> "播放信息：已开启"
+            else -> "播放信息：已开启 (按 I 关闭)"
+        }
+        showToast(toastText)
         pokeOsd()
     }
 
@@ -1059,6 +1106,40 @@ class PlayerSessionController(
             scheduleOsdAutoHide()
         }
     }
+
+    fun setWindowDragging(dragging: Boolean) {
+        if (isWindowDragging == dragging) return
+        isWindowDragging = dragging
+        if (dragging) {
+            osdHideJob?.cancel()
+        } else if (_uiState.value.osdVisible) {
+            scheduleOsdAutoHide()
+        }
+    }
+
+    /**
+     * Fladder-style hover-lock: while the desktop cursor rests over interactive OSD zones
+     * (top bar, center controls, bottom bar), pause auto-hide so controls never vanish mid-click.
+     */
+    fun setControlZoneHovered(zone: String, hovered: Boolean) {
+        val changed = if (hovered) hoveredControlZones.add(zone) else hoveredControlZones.remove(zone)
+        if (!changed) return
+        if (hoveredControlZones.isNotEmpty()) {
+            osdHideJob?.cancel()
+        } else if (_uiState.value.osdVisible) {
+            scheduleOsdAutoHide()
+        }
+    }
+
+    fun clearControlHoverZones() {
+        if (hoveredControlZones.isEmpty()) return
+        hoveredControlZones.clear()
+        if (_uiState.value.osdVisible) {
+            scheduleOsdAutoHide()
+        }
+    }
+
+    internal fun isHoveringControls(): Boolean = hoveredControlZones.isNotEmpty()
 
     fun pokeOsd() {
         if (_uiState.value.isScreenLocked) return
@@ -1189,17 +1270,31 @@ class PlayerSessionController(
             mpv.status == PlayerPlaybackStatus.ENDED
     }
 
-    fun shouldKeepOsdVisible(mpv: PlayerEngineState, ui: PlayerUiState): Boolean {
-        return shouldShowOsdControls(mpv, ui) ||
+    fun shouldKeepOsdVisible(
+        mpv: PlayerEngineState,
+        ui: PlayerUiState,
+        useNativePassiveOsd: Boolean = false,
+        firstFrameReady: Boolean = true,
+    ): Boolean {
+        if (!firstFrameReady && mpv.isNativeAvailable && ui.errorMessage == null && mpv.errorMessage == null) {
+            return true
+        }
+        if (shouldShowOsdControls(mpv, ui) ||
             mpv.status == PlayerPlaybackStatus.LOADING ||
             mpv.isBuffering ||
-            ui.showStatsOverlay ||
             ui.showShortcutsHelp ||
-            ui.toastMessage != null ||
             ui.activeSegment != null ||
             ui.nextEpisodeCountdownSeconds != null ||
-            ui.gestureHud != null ||
             ui.lockUnlockButtonVisible
+        ) {
+            return true
+        }
+        if (useNativePassiveOsd) {
+            return false
+        }
+        return ui.showStatsOverlay ||
+            ui.toastMessage != null ||
+            ui.gestureHud != null
     }
 
     /**
@@ -1208,9 +1303,13 @@ class PlayerSessionController(
      * `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE` in this state preserves continuous pointer capture
      * on `MpvRenderCanvas` throughout drags and long-presses.
      */
-    fun shouldOverlayClickThrough(mpv: PlayerEngineState, ui: PlayerUiState): Boolean {
+    fun shouldOverlayClickThrough(
+        mpv: PlayerEngineState,
+        ui: PlayerUiState,
+        useNativePassiveOsd: Boolean = false,
+    ): Boolean {
         if (shouldShowOsdControls(mpv, ui)) return false
-        if (ui.showStatsOverlay || ui.showShortcutsHelp) return false
+        if ((!useNativePassiveOsd && ui.showStatsOverlay) || ui.showShortcutsHelp) return false
         if (ui.activeSegment != null || ui.nextEpisodeCountdownSeconds != null) return false
         if (ui.lockUnlockButtonVisible) return false
         return true
@@ -1227,6 +1326,33 @@ class PlayerSessionController(
         return true
     }
 
+    fun handleBackPress(
+        isFullscreen: Boolean,
+        onToggleFullscreen: () -> Unit,
+        onExitPlayer: () -> Unit,
+        hideOsdOnBack: Boolean = true,
+    ) {
+        val ui = _uiState.value
+        when (
+            resolvePlayerBackAction(
+                showShortcutsHelp = ui.showShortcutsHelp,
+                hasActiveDrawer = ui.activeDrawer != null,
+                hasCountdown = ui.nextEpisodeCountdownSeconds != null,
+                isOsdVisible = ui.osdVisible && hideOsdOnBack,
+                isFullscreen = isFullscreen,
+                isScreenLocked = ui.isScreenLocked,
+            )
+        ) {
+            PlayerBackAction.POKE_UNLOCK -> pokeUnlockButton()
+            PlayerBackAction.CLOSE_HELP -> closeShortcutsHelp()
+            PlayerBackAction.CLOSE_DRAWER -> closeDrawer()
+            PlayerBackAction.CANCEL_COUNTDOWN -> cancelNextEpisodeCountdown()
+            PlayerBackAction.HIDE_OSD -> _uiState.update { it.copy(osdVisible = false) }
+            PlayerBackAction.EXIT_FULLSCREEN -> onToggleFullscreen()
+            PlayerBackAction.EXIT_PLAYER -> onExitPlayer()
+        }
+    }
+
     fun handleKeyEvent(
         event: KeyEvent,
         isFullscreen: Boolean,
@@ -1234,6 +1360,16 @@ class PlayerSessionController(
         onExitPlayer: () -> Unit,
     ): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
+        if (_uiState.value.isScreenLocked) {
+            // While screen lock is active, never let playback/navigation/back keys act or exit.
+            return when (event.key) {
+                Key.VolumeUp, Key.VolumeDown, Key.VolumeMute -> false
+                else -> {
+                    pokeUnlockButton()
+                    true
+                }
+            }
+        }
         return when (event.key) {
             Key.Spacebar, Key.K, Key.MediaPlayPause -> {
                 togglePlayPause()
@@ -1404,24 +1540,65 @@ class PlayerSessionController(
                 }
             }
 
-            Key.Escape, Key.Back -> {
-                val ui = _uiState.value
-                when (
-                    resolvePlayerBackAction(
-                        showShortcutsHelp = ui.showShortcutsHelp,
-                        hasActiveDrawer = ui.activeDrawer != null,
-                        hasCountdown = ui.nextEpisodeCountdownSeconds != null,
-                        isOsdVisible = ui.osdVisible && event.key == Key.Back,
-                        isFullscreen = isFullscreen,
-                    )
-                ) {
-                    PlayerBackAction.CLOSE_HELP -> closeShortcutsHelp()
-                    PlayerBackAction.CLOSE_DRAWER -> closeDrawer()
-                    PlayerBackAction.CANCEL_COUNTDOWN -> cancelNextEpisodeCountdown()
-                    PlayerBackAction.HIDE_OSD -> _uiState.update { it.copy(osdVisible = false) }
-                    PlayerBackAction.EXIT_FULLSCREEN -> onToggleFullscreen()
-                    PlayerBackAction.EXIT_PLAYER -> onExitPlayer()
+            Key.Z -> {
+                cycleAspectRatioMode()
+                true
+            }
+
+            Key.B -> {
+                if (_uiState.value.chapters.isNotEmpty()) {
+                    toggleDrawer(PlayerDrawerTab.CHAPTERS)
+                } else {
+                    showToast("当前视频无章节信息")
                 }
+                true
+            }
+
+            Key.G -> {
+                if (_uiState.value.launch.episodeQueue.size > 1) {
+                    toggleDrawer(PlayerDrawerTab.QUEUE)
+                } else {
+                    showToast("当前播放队列仅 1 项")
+                }
+                true
+            }
+
+            Key.Comma -> {
+                seekRelative(-1.0)
+                true
+            }
+
+            Key.Period -> {
+                seekRelative(+1.0)
+                true
+            }
+
+            Key.Zero -> {
+                if (!event.isCtrlPressed) {
+                    seekToPercent(0)
+                    true
+                } else {
+                    false
+                }
+            }
+
+            Key.One -> if (!event.isCtrlPressed) { seekToPercent(10); true } else false
+            Key.Two -> if (!event.isCtrlPressed) { seekToPercent(20); true } else false
+            Key.Three -> if (!event.isCtrlPressed) { seekToPercent(30); true } else false
+            Key.Four -> if (!event.isCtrlPressed) { seekToPercent(40); true } else false
+            Key.Five -> if (!event.isCtrlPressed) { seekToPercent(50); true } else false
+            Key.Six -> if (!event.isCtrlPressed) { seekToPercent(60); true } else false
+            Key.Seven -> if (!event.isCtrlPressed) { seekToPercent(70); true } else false
+            Key.Eight -> if (!event.isCtrlPressed) { seekToPercent(80); true } else false
+            Key.Nine -> if (!event.isCtrlPressed) { seekToPercent(90); true } else false
+
+            Key.Escape, Key.Back -> {
+                handleBackPress(
+                    isFullscreen = isFullscreen,
+                    onToggleFullscreen = onToggleFullscreen,
+                    onExitPlayer = onExitPlayer,
+                    hideOsdOnBack = event.key == Key.Back,
+                )
                 true
             }
 
@@ -1498,12 +1675,15 @@ class PlayerSessionController(
             val mpv = mpvController.state.value
             val canHide = mpv.isNativeAvailable &&
                 mpv.isPlaying &&
+                !isWindowDragging &&
+                hoveredControlZones.isEmpty() &&
                 !ui.isLoadingPlan &&
                 ui.errorMessage == null &&
                 ui.activeDrawer == null &&
                 !ui.showShortcutsHelp &&
                 !ui.isScrubbing
             if (canHide) {
+                hoveredControlZones.clear()
                 _uiState.update { it.copy(osdVisible = false) }
             }
         }
@@ -1541,6 +1721,7 @@ class PlayerSessionController(
 }
 
 enum class PlayerBackAction {
+    POKE_UNLOCK,
     CLOSE_HELP,
     CLOSE_DRAWER,
     CANCEL_COUNTDOWN,
@@ -1550,8 +1731,8 @@ enum class PlayerBackAction {
 }
 
 /**
- * Pure priority resolver for Back / Escape during playback (TV remote + desktop keyboard):
- * shortcuts help -> drawer -> countdown -> OSD (on Back) -> fullscreen -> exit player.
+ * Pure priority resolver for Back / Escape during playback (TV remote + desktop keyboard + Android Back):
+ * screen lock -> shortcuts help -> drawer -> countdown -> OSD (on Back) -> fullscreen -> exit player.
  */
 fun resolvePlayerBackAction(
     showShortcutsHelp: Boolean,
@@ -1559,7 +1740,9 @@ fun resolvePlayerBackAction(
     hasCountdown: Boolean,
     isOsdVisible: Boolean,
     isFullscreen: Boolean,
+    isScreenLocked: Boolean = false,
 ): PlayerBackAction = when {
+    isScreenLocked -> PlayerBackAction.POKE_UNLOCK
     showShortcutsHelp -> PlayerBackAction.CLOSE_HELP
     hasActiveDrawer -> PlayerBackAction.CLOSE_DRAWER
     hasCountdown -> PlayerBackAction.CANCEL_COUNTDOWN

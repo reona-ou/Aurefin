@@ -155,6 +155,7 @@ internal fun AccountSwitcherDialog(
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState()),
                     ) {

@@ -85,6 +85,8 @@ fun TvButton(
     primary: Boolean = false,
     enabled: Boolean = true,
     compact: Boolean = false,
+    dense: Boolean = false,
+    contentDescription: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
@@ -132,25 +134,36 @@ fun TvButton(
     ) {
         Row(
             modifier = Modifier.padding(
-                horizontal = if (compact) 12.dp else 20.dp,
-                vertical = if (compact) 10.dp else 12.dp,
+                horizontal = when {
+                    dense && label.isEmpty() -> 9.dp
+                    dense -> 9.dp
+                    compact -> 12.dp
+                    else -> 20.dp
+                },
+                vertical = when {
+                    dense -> 8.dp
+                    compact -> 10.dp
+                    else -> 12.dp
+                },
             ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (dense) 4.dp else if (compact) 6.dp else 8.dp),
         ) {
             if (icon != null) {
                 Icon(
                     imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(if (compact) 18.dp else 20.dp),
+                    contentDescription = if (label.isEmpty()) contentDescription else null,
+                    modifier = Modifier.size(if (dense) 16.dp else if (compact) 18.dp else 20.dp),
                 )
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (label.isNotEmpty()) {
+                Text(
+                    text = label,
+                    style = if (dense) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -243,13 +256,16 @@ fun TvEditableField(
     modifier: Modifier = Modifier,
     isPassword: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
+    focusRequester: FocusRequester? = null,
+    nextFocusUp: FocusRequester? = null,
+    nextFocusDown: FocusRequester? = null,
     onDone: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var isEditing by remember { mutableStateOf(false) }
     var wasEditing by remember { mutableStateOf(false) }
     var hasFocusedInput by remember { mutableStateOf(false) }
-    val cardFocusRequester = remember { FocusRequester() }
+    val cardFocusRequester = focusRequester ?: remember { FocusRequester() }
     val inputFocusRequester = remember { FocusRequester() }
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -333,6 +349,10 @@ fun TvEditableField(
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(cardFocusRequester)
+                .focusProperties {
+                    if (nextFocusUp != null) up = nextFocusUp
+                    if (nextFocusDown != null) down = nextFocusDown
+                }
                 .clip(shape)
                 .clickable(
                     interactionSource = interactionSource,
@@ -748,3 +768,15 @@ internal fun formatTvRuntime(runtimeTicks: Long): String? {
     val mins = totalMinutes % 60
     return if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
 }
+
+private val TV_OVERVIEW_LINE_BREAK_REGEX = Regex("[\\r\\n]+")
+private val TV_OVERVIEW_MULTI_SPACE_REGEX = Regex(" {2,}")
+
+/**
+ * Collapses server paragraph line breaks (`\r\n` / `\n\n`) into single spaces so `maxLines`
+ * truncation never lands on an empty line and renders an orphaned `…` line.
+ */
+internal fun normalizeTvOverview(raw: String): String =
+    raw.replace(TV_OVERVIEW_LINE_BREAK_REGEX, " ")
+        .replace(TV_OVERVIEW_MULTI_SPACE_REGEX, " ")
+        .trim()

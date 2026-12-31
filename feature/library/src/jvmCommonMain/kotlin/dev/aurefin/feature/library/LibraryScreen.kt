@@ -157,7 +157,7 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(
                                 text = state.library?.name ?: "媒体库",
                                 style = MaterialTheme.typography.headlineMedium,
@@ -201,7 +201,7 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
                             text = state.library?.name ?: "媒体库",
                             style = MaterialTheme.typography.headlineLarge,

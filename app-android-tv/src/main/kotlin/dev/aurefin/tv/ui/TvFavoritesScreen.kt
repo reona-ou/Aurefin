@@ -3,6 +3,7 @@ package dev.aurefin.tv.ui
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,9 +30,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.unit.dp
@@ -55,15 +58,33 @@ fun TvFavoritesScreen(
     val colors = MaterialTheme.colorScheme
     val tabState = state.tab(state.selectedTab)
     val restoreRequester = remember { FocusRequester() }
+    val firstGridItemRequester = remember { FocusRequester() }
+    val activeTabRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
         controller.start()
     }
 
     LaunchedEffect(restoreFocusItemId, tabState.items.size) {
-        if (restoreFocusItemId != null && tabState.items.any { it.id == restoreFocusItemId }) {
-            runCatching { restoreRequester.requestFocus() }
-            onClearRestoreFocusItemId()
+        if (restoreFocusItemId != null) {
+            val targetIdx = tabState.items.indexOfFirst { it.id == restoreFocusItemId }
+            if (targetIdx >= 0) {
+                if (gridState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
+                    gridState.scrollToItem(targetIdx)
+                }
+                for (attempt in 0..3) {
+                    withFrameNanos {}
+                    if (runCatching { restoreRequester.requestFocus() }.isSuccess) break
+                }
+                onClearRestoreFocusItemId()
+            }
+        }
+    }
+
+    LaunchedEffect(state.selectedTab, tabState.hasLoaded, tabState.items.size) {
+        if (restoreFocusItemId == null && tabState.hasLoaded && !tabState.isLoading && tabState.items.isNotEmpty()) {
+            withFrameNanos {}
+            runCatching { activeTabRequester.requestFocus() }
         }
     }
 
@@ -125,11 +146,22 @@ fun TvFavoritesScreen(
                     label = tab.tvLabel(),
                     selected = tab == state.selectedTab,
                     onClick = { controller.selectTab(tab) },
-                    modifier = if (index == 0) {
-                        Modifier.tvBridgeLeftToRail(activeRailRequester)
-                    } else {
-                        Modifier
-                    },
+                    modifier = Modifier
+                        .then(if (tab == state.selectedTab) Modifier.focusRequester(activeTabRequester) else Modifier)
+                        .then(
+                            if (tabState.items.isNotEmpty()) {
+                                Modifier.focusProperties { down = firstGridItemRequester }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .then(
+                            if (index == 0) {
+                                Modifier.tvBridgeLeftToRail(activeRailRequester)
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
             }
             item(key = "fav_refresh") {
@@ -180,56 +212,63 @@ fun TvFavoritesScreen(
 
             else -> {
                 val isEpisodeTab = state.selectedTab == FavoritesTab.EPISODES
-                val columns = if (isEpisodeTab) 3 else TV_FAVORITES_COLUMNS
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    state = gridState,
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 48.dp, start = 4.dp, end = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .focusGroup()
-                        .focusRestorer(),
-                ) {
-                    itemsIndexed(tabState.items, key = { _, item -> item.id }) { index, item ->
-                        val cardModifier = Modifier
-                            .then(
-                                if (restoreFocusItemId == item.id) {
-                                    Modifier.focusRequester(restoreRequester)
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .then(
-                                if (index % columns == 0) {
-                                    Modifier.tvBridgeLeftToRail(activeRailRequester)
-                                } else {
-                                    Modifier
-                                },
-                            )
-                        if (isEpisodeTab) {
-                            TvLandscapeCard(
-                                serverUrl = state.serverUrl,
-                                item = item,
-                                cardWidth = 256.dp,
-                                onClick = {
-                                    onRememberFocusItemId(item.id)
-                                    onOpenDetail(item)
-                                },
-                                modifier = cardModifier,
-                            )
-                        } else {
-                            TvPosterCard(
-                                serverUrl = state.serverUrl,
-                                item = item,
-                                cardWidth = 152.dp,
-                                onClick = {
-                                    onRememberFocusItemId(item.id)
-                                    onOpenDetail(item)
-                                },
-                                modifier = cardModifier,
-                            )
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val columns = if (isEpisodeTab) {
+                        ((maxWidth - 16.dp) / 274.dp).toInt().coerceIn(2, 5)
+                    } else {
+                        ((maxWidth - 16.dp) / 172.dp).toInt().coerceIn(3, 8)
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        state = gridState,
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 48.dp, start = 4.dp, end = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(22.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusGroup()
+                            .focusRestorer(),
+                    ) {
+                        itemsIndexed(tabState.items, key = { _, item -> item.id }) { index, item ->
+                            val cardModifier = Modifier
+                                .then(if (index == 0) Modifier.focusRequester(firstGridItemRequester) else Modifier)
+                                .then(
+                                    if (restoreFocusItemId == item.id) {
+                                        Modifier.focusRequester(restoreRequester)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .then(
+                                    if (index % columns == 0) {
+                                        Modifier.tvBridgeLeftToRail(activeRailRequester)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                            if (isEpisodeTab) {
+                                TvLandscapeCard(
+                                    serverUrl = state.serverUrl,
+                                    item = item,
+                                    cardWidth = 256.dp,
+                                    onClick = {
+                                        onRememberFocusItemId(item.id)
+                                        onOpenDetail(item)
+                                    },
+                                    modifier = cardModifier,
+                                )
+                            } else {
+                                TvPosterCard(
+                                    serverUrl = state.serverUrl,
+                                    item = item,
+                                    cardWidth = 152.dp,
+                                    onClick = {
+                                        onRememberFocusItemId(item.id)
+                                        onOpenDetail(item)
+                                    },
+                                    modifier = cardModifier,
+                                )
+                            }
                         }
                     }
                 }

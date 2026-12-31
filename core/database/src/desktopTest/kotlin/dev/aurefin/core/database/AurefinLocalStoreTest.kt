@@ -127,6 +127,8 @@ class AurefinLocalStoreTest {
         assertEquals(95, defaults.subtitleVerticalPosition)
         assertEquals(0.0f, defaults.subtitleBackgroundAlpha)
         assertEquals("fit", defaults.aspectRatioModeCode)
+        assertEquals(false, defaults.hdrComputePeak)
+        assertEquals("fast", defaults.renderQualityModeCode)
 
         store.savePlayerPreferences(
             PlayerPreferences(
@@ -138,6 +140,8 @@ class AurefinLocalStoreTest {
                 subtitleVerticalPosition = 90,
                 subtitleBackgroundAlpha = 0.65f,
                 aspectRatioModeCode = "fill",
+                hdrComputePeak = true,
+                renderQualityModeCode = "high_quality",
             ),
         )
         val reloaded = store.loadPlayerPreferences()
@@ -149,6 +153,8 @@ class AurefinLocalStoreTest {
         assertEquals(90, reloaded.subtitleVerticalPosition)
         assertEquals(0.65f, reloaded.subtitleBackgroundAlpha)
         assertEquals("fill", reloaded.aspectRatioModeCode)
+        assertEquals(true, reloaded.hdrComputePeak)
+        assertEquals("high_quality", reloaded.renderQualityModeCode)
 
         store.setPreference(AurefinLocalStore.PREF_APPEARANCE_MODE, "system")
         assertEquals("system", store.getPreference(AurefinLocalStore.PREF_APPEARANCE_MODE))

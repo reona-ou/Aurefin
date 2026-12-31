@@ -200,11 +200,24 @@ fun DetailScreen(
                 .drawBehind { drawRect(color = surfaceColor.value) },
         ) {
             val isCompactDetail = maxWidth < 720.dp
+            val isShortDetail = maxHeight < 480.dp
             val detailHPad = if (isCompactDetail) 16.dp else 32.dp
+            val backdropHeight = if (isShortDetail) 220.dp else 380.dp
+            val heroVPad = if (isShortDetail) 12.dp else 24.dp
+            val heroTopSpacer = when {
+                isShortDetail -> 14.dp
+                isCompactDetail -> 56.dp
+                else -> 104.dp
+            }
+            val posterWidth = when {
+                isShortDetail -> 104.dp
+                isCompactDetail -> 124.dp
+                else -> 204.dp
+            }
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(bottom = 44.dp),
-                verticalArrangement = Arrangement.spacedBy(26.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isShortDetail) 18.dp else 26.dp),
                 modifier = Modifier
                     .fillMaxSize()
                     .smoothDesktopVerticalScroll(listState),
@@ -212,7 +225,7 @@ fun DetailScreen(
             item(key = "hero_stage", contentType = "hero_stage") {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     // Low-res 1280px WebP Backdrop + static gradient transition to solid surface (zero blur)
-                    Box(modifier = Modifier.fillMaxWidth().height(380.dp)) {
+                    Box(modifier = Modifier.fillMaxWidth().height(backdropHeight)) {
                         AurefinBackdropImage(
                             serverUrl = state.serverUrl,
                             itemId = backdropId,
@@ -256,7 +269,7 @@ fun DetailScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = detailHPad, vertical = 24.dp),
+                            .padding(horizontal = detailHPad, vertical = heroVPad),
                     ) {
                         // Top Floating Pill Action Bar
                         Row(
@@ -366,23 +379,23 @@ fun DetailScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(if (isCompactDetail) 56.dp else 104.dp))
+                        Spacer(Modifier.height(heroTopSpacer))
 
-                        // Main Poster + Metadata + Actions Row (compact poster on narrow screens)
+                        // Main Poster + Metadata + Actions Row (compact poster on narrow/short screens)
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(if (isCompactDetail) 16.dp else 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactDetail || isShortDetail) 16.dp else 28.dp),
                             verticalAlignment = Alignment.Bottom,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(if (isCompactDetail) 124.dp else 204.dp)
+                                    .width(posterWidth)
                                     .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(if (isCompactDetail) 16.dp else 22.dp))
+                                    .clip(RoundedCornerShape(if (isCompactDetail || isShortDetail) 14.dp else 22.dp))
                                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                     .border(
                                         BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                                        RoundedCornerShape(if (isCompactDetail) 16.dp else 22.dp),
+                                        RoundedCornerShape(if (isCompactDetail || isShortDetail) 14.dp else 22.dp),
                                     ),
                             ) {
                                 AurefinPosterImage(
@@ -424,7 +437,11 @@ fun DetailScreen(
 
                                 Text(
                                     text = detail?.name ?: item.name,
-                                    style = MaterialTheme.typography.displaySmall,
+                                    style = if (isShortDetail) {
+                                        MaterialTheme.typography.headlineMedium
+                                    } else {
+                                        MaterialTheme.typography.displaySmall
+                                    },
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
@@ -463,9 +480,10 @@ fun DetailScreen(
 
                                 Spacer(Modifier.height(2.dp))
 
-                                Row(
+                                FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     val playLabel = when {
                                         state.isSeries -> {
@@ -512,8 +530,9 @@ fun DetailScreen(
                                 }
 
                                 detail?.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                                    val normalizedOverview = remember(overview) { normalizeOverviewParagraphs(overview) }
                                     Text(
-                                        text = overview,
+                                        text = normalizedOverview,
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 5,
@@ -1146,9 +1165,10 @@ private fun EpisodeListRow(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     val code = formatEpisodeCode(episode.seasonNumber, episode.episodeNumber)
                     if (code.isNotEmpty()) {
@@ -1167,8 +1187,9 @@ private fun EpisodeListRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 episode.overview?.takeIf { it.isNotBlank() }?.let { ov ->
+                    val normalizedOv = remember(ov) { normalizeOverviewParagraphs(ov) }
                     Text(
-                        text = ov,
+                        text = normalizedOv,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -1189,6 +1210,14 @@ private fun EpisodeListRow(
         }
     }
 }
+
+private val OVERVIEW_LINE_BREAK_REGEX = Regex("[\\r\\n]+")
+private val OVERVIEW_MULTI_SPACE_REGEX = Regex(" {2,}")
+
+private fun normalizeOverviewParagraphs(raw: String): String =
+    raw.replace(OVERVIEW_LINE_BREAK_REGEX, " ")
+        .replace(OVERVIEW_MULTI_SPACE_REGEX, " ")
+        .trim()
 
 @Composable
 private fun PersonChipCard(

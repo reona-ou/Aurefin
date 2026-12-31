@@ -10,17 +10,23 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
@@ -50,6 +56,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.database.CachedMediaItem
@@ -163,10 +170,11 @@ fun TvShell(
 
     LaunchedEffect(Unit) {
         onKeepScreenOn(false)
-        val savedSession = runCatching { container.localStore.getActiveSession() }.getOrNull()
-        val savedLang = runCatching { container.localStore.getPreference(AurefinLocalStore.PREF_APP_LANGUAGE) }.getOrNull()
-        val savedAppearance = runCatching { container.localStore.getPreference(AurefinLocalStore.PREF_APPEARANCE_MODE) }.getOrNull()
-        val savedCap = runCatching { container.localStore.getPreference(PREF_MAX_DIRECT_PLAY_RESOLUTION) }.getOrNull()
+        val snapshot = runCatching { container.localStore.loadStartupSnapshot() }.getOrNull()
+        val savedSession = snapshot?.activeSession
+        val savedLang = snapshot?.preferences?.get(AurefinLocalStore.PREF_APP_LANGUAGE)
+        val savedAppearance = snapshot?.preferences?.get(AurefinLocalStore.PREF_APPEARANCE_MODE)
+        val savedCap = snapshot?.preferences?.get(PREF_MAX_DIRECT_PLAY_RESOLUTION)
 
         appLanguage = AppLanguage.fromStorage(savedLang)
         appearanceMode = if (savedAppearance.isNullOrBlank()) {
@@ -488,7 +496,11 @@ private fun TvAuthenticatedShell(
             }
 
             else -> {
-                Row(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.displayCutout),
+                ) {
                     TvLeftNavigationRail(
                         activeDestination = activeDestination,
                         railRequesters = railRequesters,
@@ -602,32 +614,42 @@ private fun TvLeftNavigationRail(
     onFocusChanged: (Boolean) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .width(96.dp)
             .fillMaxHeight()
-            .background(colors.surfaceContainerLow)
-            .padding(vertical = 28.dp, horizontal = 12.dp)
-            .onFocusChanged { onFocusChanged(it.hasFocus) }
-            .focusGroup(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .background(colors.surfaceContainerLow),
     ) {
-        AurefinJellyfishLogo(
-            size = 38.dp,
-            showBackdrop = false,
-            modifier = Modifier.padding(bottom = 12.dp),
-        )
-
-        TvNavDestination.entries.forEach { destination ->
-            val requester = railRequesters.getValue(destination)
-            TvRailItem(
-                destination = destination,
-                selected = destination == activeDestination,
-                modifier = Modifier.focusRequester(requester),
-                onClick = { onSelectDestination(destination) },
-                onFocused = { onSelectDestination(destination) },
+        val compactHeight = maxHeight < 500.dp
+        val vPad = if (compactHeight) 12.dp else 28.dp
+        val itemGap = if (compactHeight) 6.dp else 12.dp
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = vPad, horizontal = 12.dp)
+                .onFocusChanged { onFocusChanged(it.hasFocus) }
+                .focusGroup(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(itemGap),
+        ) {
+            AurefinJellyfishLogo(
+                size = if (compactHeight) 30.dp else 38.dp,
+                showBackdrop = false,
+                modifier = Modifier.padding(bottom = if (compactHeight) 4.dp else 12.dp),
             )
+
+            TvNavDestination.entries.forEach { destination ->
+                val requester = railRequesters.getValue(destination)
+                TvRailItem(
+                    destination = destination,
+                    selected = destination == activeDestination,
+                    compact = compactHeight,
+                    modifier = Modifier.focusRequester(requester),
+                    onClick = { onSelectDestination(destination) },
+                    onFocused = { onSelectDestination(destination) },
+                )
+            }
         }
     }
 }
@@ -636,6 +658,7 @@ private fun TvLeftNavigationRail(
 private fun TvRailItem(
     destination: TvNavDestination,
     selected: Boolean,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onFocused: () -> Unit,
@@ -681,21 +704,22 @@ private fun TvRailItem(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(vertical = 10.dp, horizontal = 6.dp),
+            .padding(vertical = if (compact) 6.dp else 10.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
     ) {
         Icon(
             imageVector = destination.icon,
             contentDescription = destination.label,
             tint = contentColor,
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(if (compact) 20.dp else 24.dp),
         )
         Text(
             text = destination.label,
             style = MaterialTheme.typography.labelMedium,
             color = contentColor,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

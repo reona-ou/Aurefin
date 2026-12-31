@@ -12,6 +12,7 @@ import dev.aurefin.core.image.MemoryTrimLevel
 import dev.aurefin.core.image.warmUp
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
 import dev.aurefin.core.jellyfin.ClientHardwareDecodeCapabilities
+import dev.aurefin.core.jellyfin.JellyfinAuthSession
 import dev.aurefin.core.jellyfin.ServerAddressCodec
 import dev.aurefin.core.jellyfin.ServerAddressManager
 import dev.aurefin.core.player.AurefinPlayerController
@@ -27,8 +28,10 @@ import dev.aurefin.desktop.update.AurefinUpdateChecker
 import dev.aurefin.feature.settings.AppUpdateController
 import dev.aurefin.shared.AurefinAppContainer
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -52,6 +55,11 @@ class AppContainer : AurefinAppContainer {
     private val managedDatabaseLazy = lazy { AurefinDatabaseFactory.createManaged() }
     val database: AurefinDatabase get() = managedDatabaseLazy.value.database
     override val localStore: AurefinLocalStore by lazy { AurefinLocalStore(database) }
+
+    @Volatile
+    private var _preloadedStartup: Deferred<AurefinLocalStore.StartupSnapshot>? = null
+    override val preloadedStartup: Deferred<AurefinLocalStore.StartupSnapshot>?
+        get() = _preloadedStartup
     override val serverAddressManager: ServerAddressManager by lazy {
         ServerAddressManager(
             scope = appScope,
@@ -139,11 +147,51 @@ class AppContainer : AurefinAppContainer {
      *   HotSpot JIT CPU during initial paint.
      */
     fun warmUpAsync() {
+        // Start SQLite snapshot preload immediately in parallel with AWT/Skiko window creation
+        // so Frame 0 can skip the splash screen and paint Home directly.
+        _preloadedStartup = appScope.async(Dispatchers.IO) {
+            val snapshot = localStore.loadStartupSnapshot()
+            val saved = snapshot.activeSession
+            if (saved != null) {
+                val savedAddresses = ServerAddressCodec.decode(
+                    snapshot.preferences[AurefinLocalStore.serverAddressesKey(saved.serverId)],
+                )
+                val autoSwitch = snapshot.preferences[AurefinLocalStore.PREF_SERVER_AUTO_SWITCH]
+                    ?.toBooleanStrictOrNull() ?: true
+                jellyfinClient.restoreSession(
+                    JellyfinAuthSession(
+                        serverId = saved.serverId,
+                        serverName = saved.serverName,
+                        serverUrl = saved.serverUrl,
+                        userId = saved.userId,
+                        username = saved.username,
+                        accessToken = saved.accessToken,
+                        deviceId = saved.deviceId,
+                    ),
+                )
+                serverAddressManager.configureSession(
+                    serverId = saved.serverId,
+                    serverName = saved.serverName,
+                    currentUrl = saved.serverUrl,
+                    savedAddresses = savedAddresses,
+                    autoSwitchEnabled = autoSwitch,
+                )
+            }
+            snapshot
+        }
         appScope.launch(Dispatchers.IO) {
             runCatching { warmUpAurefinTypography() }
+        }
+        // Defer non-critical CPU/allocation warmup until after Frame 0 settles so HotSpot JIT
+        // and first-frame Compose layout get full CPU priority during launch.
+        appScope.launch(Dispatchers.IO) {
+            delay(350L)
+            if (closed.get()) return@launch
             runCatching { AurefinImageLoaderFactory.warmUp() }
             runCatching { AurefinColorSchemeCache.warmUp() }
-            delay(650L)
+        }
+        appScope.launch(Dispatchers.IO) {
+            delay(1800L)
             if (closed.get()) return@launch
             runCatching { jellyfinClient.currentHardwareCapabilities() }
             // Keep libmpv-2.dll strictly on-demand (loaded on first playback behind the 140ms fade-in)

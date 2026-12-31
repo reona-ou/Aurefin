@@ -32,6 +32,9 @@ import javax.swing.SwingUtilities
 import kotlin.math.abs
 
 private class MpvRenderCanvas : Canvas() {
+    @Volatile
+    var mpvAttached: Boolean = false
+
     init {
         background = java.awt.Color.BLACK
         isFocusable = false
@@ -42,7 +45,9 @@ private class MpvRenderCanvas : Canvas() {
     }
 
     override fun paint(g: Graphics?) {
-        if (g == null) return
+        // Once libmpv owns this HWND's D3D11 swapchain, never blast GDI black over the video
+        // (otherwise AWT repaints on cross-monitor WM_DPICHANGED / maximize flash the video black).
+        if (mpvAttached || g == null) return
         g.color = java.awt.Color.BLACK
         g.fillRect(0, 0, width, height)
     }
@@ -98,6 +103,7 @@ fun MpvVideoSurface(
                 val hwnd = WindowsHwndHelper.getComponentHwnd(canvas)
                 if (hwnd != 0L && hwnd != lastHwnd) {
                     lastHwnd = hwnd
+                    canvas.mpvAttached = true
                     WindowsHwndHelper.disableWindowsPressAndHold(canvas)
                     latestHwndReady(hwnd)
                 }
@@ -193,6 +199,10 @@ fun MpvVideoSurface(
             }
 
             override fun mousePressed(e: MouseEvent) {
+                if (!ownerWindow.isFocused) {
+                    WindowsHwndHelper.activateWindowFromUserClick(ownerWindow)
+                    EventQueue.invokeLater { focusComposeContent(ownerWindow) }
+                }
                 if (SwingUtilities.isLeftMouseButton(e)) {
                     latestTouchEngine?.onPointerDown(
                         x = e.x.toFloat(),
@@ -265,6 +275,7 @@ fun MpvVideoSurface(
         EventQueue.invokeLater { publishState() }
 
         onDispose {
+            canvas.mpvAttached = false
             DesktopOsdBoundsCoordinator.unregisterCanvas(ownerWindow, canvas)
             canvas.cursor = Cursor.getDefaultCursor()
             canvas.removeComponentListener(componentListener)

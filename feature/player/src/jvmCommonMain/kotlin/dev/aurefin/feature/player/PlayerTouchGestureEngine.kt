@@ -72,6 +72,31 @@ interface PlayerTouchGestureActions {
 }
 
 /**
+ * Edge exclusion zone (in pixels) where pointers are owned by OS navigation/system bar gestures
+ * (e.g. Android back edge swipes, top notification shade pull, bottom home indicator swipe).
+ */
+@Immutable
+data class PlayerGestureEdgeInsets(
+    val leftPx: Float = 0f,
+    val topPx: Float = 0f,
+    val rightPx: Float = 0f,
+    val bottomPx: Float = 0f,
+) {
+    fun contains(x: Float, y: Float, width: Float, height: Float): Boolean {
+        val w = width.coerceAtLeast(1f)
+        val h = height.coerceAtLeast(1f)
+        return (leftPx > 0f && x < leftPx) ||
+            (rightPx > 0f && x > w - rightPx) ||
+            (topPx > 0f && y < topPx) ||
+            (bottomPx > 0f && y > h - bottomPx)
+    }
+
+    companion object {
+        val Zero = PlayerGestureEdgeInsets()
+    }
+}
+
+/**
  * Unified touch gesture state machine shared identically by:
  * 1. Hidden-OSD state (`MpvRenderCanvas` AWT pointer events, while overlay is click-through), and
  * 2. Visible-OSD state (`TransparentOsdOverlayWindow` Compose pointer events).
@@ -84,6 +109,7 @@ class PlayerTouchGestureEngine(
     private val doubleTapWindowMs: Long = 260L,
     private val seekComboWindowMs: Long = 750L,
     private val hudThrottleMs: Long = 40L,
+    private val edgeInsetsProvider: () -> PlayerGestureEdgeInsets = { PlayerGestureEdgeInsets.Zero },
 ) {
     private enum class ActiveMode {
         NONE,
@@ -94,6 +120,7 @@ class PlayerTouchGestureEngine(
     }
 
     private var pointerDown = false
+    private var startedInEdgeZone = false
     private var startX = 0f
     private var startY = 0f
     private var viewportW = 1f
@@ -132,8 +159,12 @@ class PlayerTouchGestureEngine(
         lastSeekDeltaWhole = Int.MIN_VALUE
         lastReportedVolume = Int.MIN_VALUE
         lastReportedBrightness = Int.MIN_VALUE
+        startedInEdgeZone = edgeInsetsProvider().contains(x, y, viewportW, viewportH)
 
         longPressJob?.cancel()
+        if (startedInEdgeZone) {
+            return
+        }
         if (!actions.isLocked()) {
             longPressJob = scope.launch {
                 delay(longPressDelayMs)
@@ -150,7 +181,7 @@ class PlayerTouchGestureEngine(
     }
 
     fun onPointerMove(x: Float, y: Float, width: Float, height: Float, nowMs: Long = System.currentTimeMillis()) {
-        if (!pointerDown) return
+        if (!pointerDown || startedInEdgeZone) return
         if (actions.isLocked()) return
 
         viewportW = width.coerceAtLeast(1f)
@@ -248,6 +279,11 @@ class PlayerTouchGestureEngine(
         if (!pointerDown) return
         pointerDown = false
         longPressJob?.cancel()
+        if (startedInEdgeZone) {
+            startedInEdgeZone = false
+            activeMode = ActiveMode.NONE
+            return
+        }
 
         when (activeMode) {
             ActiveMode.SEEK -> {
@@ -358,6 +394,7 @@ class PlayerTouchGestureEngine(
 
     fun onPointerCancel() {
         pointerDown = false
+        startedInEdgeZone = false
         longPressJob?.cancel()
         pendingSingleTapJob?.cancel()
         if (activeMode == ActiveMode.LONG_PRESS_SPEED) {

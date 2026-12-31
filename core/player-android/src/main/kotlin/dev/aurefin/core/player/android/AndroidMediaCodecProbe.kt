@@ -27,48 +27,56 @@ object AndroidMediaCodecProbe {
 
     fun probe(): ClientHardwareDecodeCapabilities = runCatching {
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-        val descriptors = list.codecInfos.map { info ->
-            val types = info.supportedTypes.toList()
-            var main10 = false
-            var maxW = 1920
-            var maxH = 1080
-            if (!info.isEncoder && info.isHardwareAccelerated) {
-                for (type in types) {
-                    if (!type.startsWith("video/", ignoreCase = true)) continue
-                    runCatching {
-                        val caps = info.getCapabilitiesForType(type)
-                        val vc = caps.videoCapabilities
-                        if (vc != null) {
-                            maxW = maxOf(maxW, vc.supportedWidths.upper)
-                            maxH = maxOf(maxH, vc.supportedHeights.upper)
-                        }
-                        if (caps.profileLevels.any { pl -> isTenBitProfile(type, pl.profile) }) {
-                            main10 = true
-                        }
-                        if (
-                            !main10 &&
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            type.equals("video/hevc", ignoreCase = true) &&
-                            caps.colorFormats.any { it == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010 }
-                        ) {
-                            main10 = true
-                        }
+        val descriptors = list.codecInfos.flatMap { info ->
+            val videoTypes = info.supportedTypes.filter { it.startsWith("video/", ignoreCase = true) }
+            if (info.isEncoder || !info.isHardwareAccelerated || videoTypes.isEmpty()) {
+                return@flatMap emptyList()
+            }
+            videoTypes.map { type ->
+                var main10 = false
+                var maxW = 1920
+                var maxH = 1080
+                runCatching {
+                    val caps = info.getCapabilitiesForType(type)
+                    val vc = caps.videoCapabilities
+                    if (vc != null) {
+                        maxW = maxOf(maxW, vc.supportedWidths.upper)
+                        maxH = maxOf(maxH, vc.supportedHeights.upper)
+                    }
+                    if (caps.profileLevels.any { pl -> isTenBitProfile(type, pl.profile) }) {
+                        main10 = true
+                    }
+                    if (
+                        !main10 &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        type.equals("video/hevc", ignoreCase = true) &&
+                        caps.colorFormats.any { it == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010 }
+                    ) {
+                        main10 = true
                     }
                 }
+                AndroidCodecDescriptor(
+                    name = info.name,
+                    isEncoder = info.isEncoder,
+                    isHardwareAccelerated = info.isHardwareAccelerated,
+                    supportedTypes = listOf(type),
+                    supportsMain10 = main10,
+                    maxWidth = maxW,
+                    maxHeight = maxH,
+                )
             }
-            AndroidCodecDescriptor(
-                name = info.name,
-                isEncoder = info.isEncoder,
-                isHardwareAccelerated = info.isHardwareAccelerated,
-                supportedTypes = types,
-                supportsMain10 = main10,
-                maxWidth = maxW,
-                maxHeight = maxH,
-            )
+        }
+        val mfg = Build.MANUFACTURER.orEmpty().trim()
+        val mdl = Build.MODEL.orEmpty().trim()
+        val deviceName = when {
+            mdl.isBlank() -> mfg.ifBlank { "Android" }
+            mfg.isBlank() -> mdl
+            mdl.startsWith(mfg, ignoreCase = true) -> mdl
+            else -> "$mfg $mdl"
         }
         val result = parseCodecCapabilities(
             entries = descriptors,
-            adapterName = "${Build.MANUFACTURER} ${Build.MODEL} MediaCodec",
+            adapterName = "$deviceName MediaCodec",
         )
         runCatching {
             val hevcDecoders = descriptors

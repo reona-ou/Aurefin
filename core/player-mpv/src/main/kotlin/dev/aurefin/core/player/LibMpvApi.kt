@@ -3,12 +3,13 @@ package dev.aurefin.core.player
 import com.sun.jna.Library
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
+import com.sun.jna.Union
 import com.sun.jna.ptr.DoubleByReference
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.LongByReference
 
 /**
- * Minimal libmpv C API surface (~15 exported functions) mapped via JNA.
+ * Minimal libmpv C API surface (core client) mapped via JNA.
  * Works identically on Windows x64 and Windows ARM64 across JDK 21 and JDK 25.
  */
 interface LibMpvLibrary : Library {
@@ -33,6 +34,7 @@ interface LibMpvLibrary : Library {
 
     fun mpv_command(ctx: Pointer, args: Array<String?>): Int
     fun mpv_command_async(ctx: Pointer, replyUserdata: Long, args: Array<String?>): Int
+    fun mpv_command_node_async(ctx: Pointer, replyUserdata: Long, args: MpvNode): Int
     fun mpv_command_string(ctx: Pointer, args: String): Int
 
     fun mpv_observe_property(ctx: Pointer, replyUserdata: Long, name: String, format: Int): Int
@@ -55,6 +57,8 @@ object MpvConstants {
     const val MPV_FORMAT_FLAG = 3
     const val MPV_FORMAT_INT64 = 4
     const val MPV_FORMAT_DOUBLE = 5
+    const val MPV_FORMAT_NODE_ARRAY = 7
+    const val MPV_FORMAT_NODE_MAP = 8
 
     // mpv_event_id
     const val MPV_EVENT_NONE = 0
@@ -99,6 +103,26 @@ open class MpvEvent : Structure() {
     @JvmField var error: Int = 0
     @JvmField var reply_userdata: Long = 0L
     @JvmField var data: Pointer? = null
+}
+
+@Structure.FieldOrder("u", "format")
+open class MpvNode : Structure() {
+    open class ValueUnion : Union() {
+        @JvmField var ptr: Pointer? = null
+        @JvmField var flag: Int = 0
+        @JvmField var int64: Long = 0L
+        @JvmField var doubleValue: Double = 0.0
+    }
+
+    @JvmField var u: ValueUnion = ValueUnion()
+    @JvmField var format: Int = 0
+}
+
+@Structure.FieldOrder("num", "values", "keys")
+open class MpvNodeList : Structure() {
+    @JvmField var num: Int = 0
+    @JvmField var values: Pointer? = null // MpvNode*
+    @JvmField var keys: Pointer? = null   // char**
 }
 
 @Structure.FieldOrder("name", "format", "data")

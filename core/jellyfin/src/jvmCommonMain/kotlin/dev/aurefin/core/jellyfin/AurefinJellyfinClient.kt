@@ -63,13 +63,14 @@ import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import java.util.UUID
 
 class AurefinJellyfinClient(
-    private val clientVersion: String = "0.1.0",
+    private val clientVersion: String = "0.4.0",
     private val hostName: String = defaultHostName(),
+    private val clientName: String = "Aurefin",
     configureJellyfin: JellyfinOptions.Builder.() -> Unit = {},
 ) {
     private val sdk: Jellyfin = createJellyfin {
-        clientInfo = ClientInfo(name = "Aurefin", version = clientVersion)
-        deviceInfo = DeviceInfo(id = generateOrDefaultDeviceId(), name = "Aurefin on $hostName")
+        clientInfo = ClientInfo(name = clientName, version = clientVersion)
+        deviceInfo = DeviceInfo(id = generateOrDefaultDeviceId(), name = "$clientName on $hostName")
         configureJellyfin()
     }
 
@@ -177,36 +178,56 @@ class AurefinJellyfinClient(
 
     suspend fun probeServer(rawUrl: String): Result<DiscoveredServer> = withContext(Dispatchers.IO) {
         runSuspendCatching {
+            val trimmedRaw = rawUrl.trim()
+            val hasExplicitScheme = trimmedRaw.startsWith("http://", ignoreCase = true) ||
+                trimmedRaw.startsWith("https://", ignoreCase = true)
             val normalized = normalizeServerUrl(rawUrl)
-            val candidates = sdk.discovery.getAddressCandidates(normalized)
-            val recommended = sdk.discovery.getRecommendedServers(candidates)
             var bestUrl = normalized
             var bestName = normalized
             var bestId = normalized
             var bestVersion: String? = null
 
-            val collected = recommended.mapNotNull { result ->
-                val info = result.systemInfo.getOrNull()
-                if (info != null && result.issues.none { it is RecommendedServerIssue.InvalidProductName }) {
-                    result.address.trimEnd('/') to info
-                } else {
-                    null
-                }
+            // When the caller specifies an explicit http(s):// URL, probe it directly first so
+            // plaintext HTTP endpoints don't stall waiting for SDK discovery's HTTPS TLS timeout.
+            val directInfo = if (hasExplicitScheme) {
+                runSuspendCatching {
+                    sdk.createApi(baseUrl = normalized).systemApi.getPublicSystemInfo().content
+                }.getOrNull()
+            } else {
+                null
             }
 
-            if (collected.isNotEmpty()) {
-                val (url, info) = collected.first()
-                bestUrl = url
-                bestName = info.serverName ?: url
-                bestId = info.id ?: url
-                bestVersion = info.version
-            } else {
-                val directApi = sdk.createApi(baseUrl = normalized)
-                val info = directApi.systemApi.getPublicSystemInfo().content
+            if (directInfo != null) {
                 bestUrl = normalized
-                bestName = info.serverName ?: normalized
-                bestId = info.id ?: normalized
-                bestVersion = info.version
+                bestName = directInfo.serverName ?: normalized
+                bestId = directInfo.id ?: normalized
+                bestVersion = directInfo.version
+            } else {
+                val candidates = sdk.discovery.getAddressCandidates(normalized)
+                val recommended = sdk.discovery.getRecommendedServers(candidates)
+                val collected = recommended.mapNotNull { result ->
+                    val info = result.systemInfo.getOrNull()
+                    if (info != null && result.issues.none { it is RecommendedServerIssue.InvalidProductName }) {
+                        result.address.trimEnd('/') to info
+                    } else {
+                        null
+                    }
+                }
+
+                if (collected.isNotEmpty()) {
+                    val (url, info) = collected.first()
+                    bestUrl = url
+                    bestName = info.serverName ?: url
+                    bestId = info.id ?: url
+                    bestVersion = info.version
+                } else {
+                    val directApi = sdk.createApi(baseUrl = normalized)
+                    val info = directApi.systemApi.getPublicSystemInfo().content
+                    bestUrl = normalized
+                    bestName = info.serverName ?: normalized
+                    bestId = info.id ?: normalized
+                    bestVersion = info.version
+                }
             }
 
             val qcEnabled = runSuspendCatching {
@@ -1148,7 +1169,7 @@ class AurefinJellyfinClient(
                 .toImmutableList()
 
             val authHeader = token?.takeIf { it.isNotBlank() }?.let { t ->
-                """MediaBrowser Client="Aurefin", Device="Aurefin on $hostName", DeviceId="$activeDeviceId", Version="$clientVersion", Token="$t""""
+                """MediaBrowser Client="$clientName", Device="$clientName on $hostName", DeviceId="$activeDeviceId", Version="$clientVersion", Token="$t""""
             }
 
             val trickplayInfo = runCatching {

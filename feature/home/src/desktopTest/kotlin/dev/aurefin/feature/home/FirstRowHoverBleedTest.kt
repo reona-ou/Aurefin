@@ -130,8 +130,11 @@ class FirstRowHoverBleedTest {
             // Outer position should match original grid top padding (40dp at density 1) within 3px
             assertTrue(abs(restTopY - 40f) <= 3f, "hoverBleed must preserve exact outer item position, expected ~40 got $restTopY")
 
-            // Hover inside first card to drive scale -> 1.028
+            // Hover inside first card to drive scale -> 1.028.
+            // Send an entry Move followed by a >= 2px Move so AurefinPosterCard's scroll-safe hover
+            // intent activates deterministically under ImageComposeScene's virtual frame clock.
             scene.sendPointerEvent(PointerEventType.Move, Offset(midCol.toFloat(), (restTopY + 110).toFloat()))
+            scene.sendPointerEvent(PointerEventType.Move, Offset(midCol.toFloat() + 6f, (restTopY + 114).toFloat()))
             renderFrames(55)
             savePng("hover-first-row-hover")
 

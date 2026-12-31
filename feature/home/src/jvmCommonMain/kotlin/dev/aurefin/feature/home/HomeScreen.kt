@@ -66,7 +66,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.aurefin.core.database.CachedLibraryView
@@ -165,15 +168,30 @@ fun HomeScreen(
         )
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
+        val isCompact = maxWidth < 680.dp
+        val isShortViewport = maxHeight < 500.dp
+        val hPad = if (isCompact) 16.dp else 28.dp
+        val vPad = if (isShortViewport) 14.dp else 22.dp
+        val sectionSpacing = if (isShortViewport) 18.dp else 28.dp
+        val heroHeight = if (isShortViewport) {
+            (maxHeight * 0.52f).coerceIn(176.dp, 224.dp)
+        } else {
+            292.dp
+        }
+        val posterCardWidth = if (isShortViewport || maxWidth < 400.dp) 128.dp else 164.dp
+        val backdropCardWidth = (maxWidth - hPad * 2 - 16.dp).coerceIn(
+            220.dp,
+            if (isShortViewport) 248.dp else 300.dp,
+        )
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(28.dp),
+            contentPadding = PaddingValues(horizontal = hPad, vertical = vPad),
+            verticalArrangement = Arrangement.spacedBy(sectionSpacing),
             modifier = Modifier
                 .fillMaxSize()
                 .smoothDesktopVerticalScroll(listState),
@@ -184,11 +202,17 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
                         text = "欢迎回来，${state.username}",
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = if (isCompact) {
+                            MaterialTheme.typography.headlineMedium
+                        } else {
+                            MaterialTheme.typography.headlineLarge
+                        },
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = state.serverName + if (state.isSyncing) " · 正在同步增量更新" else " · 本地缓存已就绪",
@@ -210,6 +234,7 @@ fun HomeScreen(
                     serverUrl = state.serverUrl,
                     items = state.heroItems,
                     isActive = isActive,
+                    heroHeight = heroHeight,
                     onOpenItem = onOpenItem,
                 )
             }
@@ -286,7 +311,7 @@ fun HomeScreen(
                                     progressFraction = item.progressFraction,
                                     onClick = onCardClick,
                                     onHoverIntent = onCardHover,
-                                    modifier = Modifier.width(300.dp),
+                                    modifier = Modifier.width(backdropCardWidth),
                                 ) {
                                     AurefinBackdropImage(
                                         serverUrl = state.serverUrl,
@@ -294,7 +319,7 @@ fun HomeScreen(
                                         imageTag = item.backdropImageTag,
                                         fallbackPrimaryItemId = item.id,
                                         fallbackPrimaryTag = item.primaryImageTag,
-                                        targetWidth = 300.dp,
+                                        targetWidth = backdropCardWidth,
                                         contentDescription = item.name,
                                         modifier = Modifier.fillMaxSize(),
                                     )
@@ -338,7 +363,7 @@ fun HomeScreen(
                                     progressFraction = item.progressFraction,
                                     onClick = onCardClick,
                                     onHoverIntent = onCardHover,
-                                    modifier = Modifier.width(300.dp),
+                                    modifier = Modifier.width(backdropCardWidth),
                                 ) {
                                     AurefinBackdropImage(
                                         serverUrl = state.serverUrl,
@@ -346,7 +371,7 @@ fun HomeScreen(
                                         imageTag = item.backdropImageTag,
                                         fallbackPrimaryItemId = item.id,
                                         fallbackPrimaryTag = item.primaryImageTag,
-                                        targetWidth = 300.dp,
+                                        targetWidth = backdropCardWidth,
                                         contentDescription = item.name,
                                         modifier = Modifier.fillMaxSize(),
                                     )
@@ -403,13 +428,13 @@ fun HomeScreen(
                                     badge = ratingBadge,
                                     onClick = onCardClick,
                                     onHoverIntent = onCardHover,
-                                    modifier = Modifier.width(164.dp),
+                                    modifier = Modifier.width(posterCardWidth),
                                 ) {
                                     AurefinPosterImage(
                                         serverUrl = state.serverUrl,
                                         itemId = item.id,
                                         imageTag = item.primaryImageTag,
-                                        targetWidth = 164.dp,
+                                        targetWidth = posterCardWidth,
                                         contentDescription = item.name,
                                         modifier = Modifier.fillMaxSize(),
                                     )
@@ -453,6 +478,7 @@ private fun HomeHeroCarousel(
     serverUrl: String,
     items: ImmutableList<CachedMediaItem>,
     isActive: Boolean,
+    heroHeight: androidx.compose.ui.unit.Dp = 292.dp,
     onOpenItem: (CachedMediaItem) -> Unit,
 ) {
     var activeIndex by remember(items.size) { mutableIntStateOf(0) }
@@ -479,23 +505,48 @@ private fun HomeHeroCarousel(
             1.0f to Color.Transparent,
         )
     }
+    val heroShape = RoundedCornerShape(26.dp)
+    val isDark = surfaceColor.luminance() < 0.5f
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(292.dp)
+            .height(heroHeight)
             .then(mouseHoverModifier)
             .expressivePointerHand()
-            .clip(RoundedCornerShape(26.dp))
+            // In light themes, composite background + backdrop image + light scrim into an
+            // offscreen buffer first, then clip once to the rounded corners so Skia anti-aliasing
+            // never bleeds dark image pixels through the light scrim along the four corner arcs.
+            .graphicsLayer {
+                shape = heroShape
+                clip = true
+                compositingStrategy = if (isDark) {
+                    CompositingStrategy.Auto
+                } else {
+                    CompositingStrategy.Offscreen
+                }
+            }
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .then(
                 if (items.size > 1) {
                     Modifier.pointerInput(items.size, safeIndex) {
+                        var startX = 0f
                         var swipeDx = 0f
+                        val edgeGuardPx = 24.dp.toPx()
                         val swipeThresholdPx = 48.dp.toPx()
                         detectHorizontalDragGestures(
-                            onDragStart = { swipeDx = 0f },
-                            onHorizontalDrag = { _, dragAmount -> swipeDx += dragAmount },
+                            onDragStart = { offset ->
+                                startX = offset.x
+                                swipeDx = 0f
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                val w = size.width.toFloat()
+                                if (startX in edgeGuardPx..(w - edgeGuardPx)) {
+                                    swipeDx += dragAmount
+                                }
+                            },
                             onDragEnd = {
+                                val w = size.width.toFloat()
+                                if (startX !in edgeGuardPx..(w - edgeGuardPx)) return@detectHorizontalDragGestures
                                 if (swipeDx < -swipeThresholdPx) {
                                     movingForward = true
                                     activeIndex = (safeIndex + 1) % items.size
@@ -517,6 +568,7 @@ private fun HomeHeroCarousel(
             ),
     ) {
         val isCompactHero = maxWidth < 680.dp
+        val isShortHero = maxHeight < 236.dp
         Box(modifier = Modifier.fillMaxSize()) {
             AurefinBackdropImage(
                 serverUrl = serverUrl,
@@ -538,16 +590,32 @@ private fun HomeHeroCarousel(
 
             AnimatedContent(
                 targetState = item,
-                transitionSpec = { AurefinMotion.horizontalStepTransition(forward = movingForward) },
+                transitionSpec = {
+                    if (isShortHero) {
+                        AurefinMotion.immersiveFadeTransition()
+                    } else {
+                        AurefinMotion.horizontalStepTransition(forward = movingForward)
+                    }
+                },
                 label = "heroForegroundTransition",
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(
                         start = if (isCompactHero) 20.dp else 28.dp,
                         end = if (isCompactHero) 20.dp else 28.dp,
-                        bottom = if (isCompactHero) 58.dp else 36.dp,
+                        bottom = when {
+                            isShortHero -> 16.dp
+                            isCompactHero -> 58.dp
+                            else -> 36.dp
+                        },
                     )
-                    .fillMaxWidth(if (isCompactHero) 0.92f else 0.62f),
+                    .fillMaxWidth(
+                        when {
+                            isShortHero && isCompactHero -> 0.70f
+                            isCompactHero -> 0.92f
+                            else -> 0.62f
+                        },
+                    ),
             ) { heroItem ->
                 Column(verticalArrangement = Arrangement.Bottom) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -557,15 +625,19 @@ private fun HomeHeroCarousel(
                             AurefinMediaBadge(text = "★ ${String.format("%.1f", it)}", emphasized = true)
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(if (isShortHero) 6.dp else 10.dp))
                     Text(
                         text = heroItem.name,
-                        style = MaterialTheme.typography.displaySmall,
+                        style = if (isShortHero) {
+                            MaterialTheme.typography.headlineSmall
+                        } else {
+                            MaterialTheme.typography.displaySmall
+                        },
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
+                        maxLines = if (isShortHero) 1 else 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(if (isShortHero) 10.dp else 16.dp))
                     AurefinMorphingButton(
                         text = if (heroItem.progressFraction > 0.01f) "继续播放" else "查看详情",
                         icon = Icons.Rounded.PlayArrow,
@@ -576,12 +648,13 @@ private fun HomeHeroCarousel(
         }
 
         if (items.size > 1) {
+            val compactIndicators = maxWidth < 420.dp
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compactIndicators) 4.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                    .padding(horizontal = if (compactIndicators) 14.dp else 24.dp, vertical = 14.dp),
             ) {
                 AurefinExpressiveIconButton(
                     icon = Icons.Rounded.ChevronLeft,
@@ -590,16 +663,18 @@ private fun HomeHeroCarousel(
                         movingForward = false
                         activeIndex = if (safeIndex == 0) items.lastIndex else safeIndex - 1
                     },
-                    size = 34.dp,
-                    iconSize = 20.dp,
+                    size = if (compactIndicators) 30.dp else 34.dp,
+                    iconSize = 18.dp,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 )
 
                 items.forEachIndexed { index, _ ->
                     val active = index == safeIndex
+                    val activeW = if (compactIndicators) 18.dp else 26.dp
+                    val inactiveW = if (compactIndicators) 6.dp else 8.dp
                     val pillWidth = animateDpAsState(
-                        targetValue = if (active) 26.dp else 8.dp,
+                        targetValue = if (active) activeW else inactiveW,
                         animationSpec = AurefinMotion.fastSpatialSpring(),
                         label = "heroIndicatorWidth",
                     )
@@ -615,11 +690,11 @@ private fun HomeHeroCarousel(
                     Box(
                         modifier = Modifier
                             .expressivePointerHand()
-                            .width(26.dp)
+                            .width(activeW)
                             .height(24.dp)
                             .drawBehind {
-                                val w = pillWidth.value.toPx().coerceIn(8.dp.toPx(), size.width)
-                                val h = 8.dp.toPx()
+                                val w = pillWidth.value.toPx().coerceIn(inactiveW.toPx(), size.width)
+                                val h = inactiveW.toPx()
                                 drawRoundRect(
                                     color = pillColor.value,
                                     topLeft = Offset((size.width - w) * 0.5f, (size.height - h) * 0.5f),
@@ -641,8 +716,8 @@ private fun HomeHeroCarousel(
                         movingForward = true
                         activeIndex = (safeIndex + 1) % items.size
                     },
-                    size = 34.dp,
-                    iconSize = 20.dp,
+                    size = if (compactIndicators) 30.dp else 34.dp,
+                    iconSize = 18.dp,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 )

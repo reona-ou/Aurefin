@@ -28,6 +28,7 @@ docs/DESIGN_M3E.md
 native-libs/**/*.dll
 native-libs/**/*.so
 native-libs/**/*.dylib
+native-bridge/
 
 # Local tool state (agent memory, stray PowerShell ModuleAnalysisCache created in cwd)
 .workbuddy-ai/

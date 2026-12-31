@@ -23,7 +23,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -129,9 +132,19 @@ fun AurefinNavigationRail(
     modifier: Modifier = Modifier,
     expandProgress: () -> Float = { if (expanded) 1f else 0f },
     onExpandedGesture: ((Boolean) -> Unit)? = null,
+    ignoreLeftEdgeGesture: Boolean = false,
+    compactVertical: Boolean = false,
     header: @Composable () -> Unit = {},
     footer: @Composable () -> Unit = {},
 ) {
+    val verticalPadding = if (compactVertical) 8.dp else 16.dp
+    val headerGap = if (compactVertical) 6.dp else 16.dp
+    val itemSpacing = if (compactVertical) 4.dp else 6.dp
+    val itemHeight = if (compactVertical) 38.dp else 48.dp
+    val itemIconSize = if (compactVertical) 20.dp else 22.dp
+    val listBottomPadding = if (compactVertical) 0.dp else 8.dp
+    val footerGap = if (compactVertical) 4.dp else 6.dp
+
     Column(
         modifier = modifier
             .layout { measurable, constraints ->
@@ -150,15 +163,23 @@ fun AurefinNavigationRail(
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .then(
                 if (onExpandedGesture != null) {
-                    Modifier.pointerInput(expanded, onExpandedGesture) {
+                    Modifier.pointerInput(expanded, onExpandedGesture, ignoreLeftEdgeGesture) {
+                        var startX = 0f
                         var dragAccum = 0f
+                        val edgeGuardPx = if (ignoreLeftEdgeGesture) 28.dp.toPx() else 0f
                         val thresholdPx = 36.dp.toPx()
                         detectHorizontalDragGestures(
-                            onDragStart = { dragAccum = 0f },
+                            onDragStart = { offset ->
+                                startX = offset.x
+                                dragAccum = 0f
+                            },
                             onHorizontalDrag = { _, dragAmount ->
-                                dragAccum += dragAmount
+                                if (startX >= edgeGuardPx) {
+                                    dragAccum += dragAmount
+                                }
                             },
                             onDragEnd = {
+                                if (startX < edgeGuardPx) return@detectHorizontalDragGestures
                                 if (!expanded && dragAccum > thresholdPx) {
                                     onExpandedGesture(true)
                                 } else if (expanded && dragAccum < -thresholdPx) {
@@ -171,15 +192,19 @@ fun AurefinNavigationRail(
                     Modifier
                 },
             )
-            .padding(horizontal = NavRailHorizontalPadding, vertical = 16.dp),
+            .padding(horizontal = NavRailHorizontalPadding, vertical = verticalPadding),
         horizontalAlignment = Alignment.Start,
     ) {
         header()
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(headerGap))
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(itemSpacing),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = listBottomPadding),
         ) {
             destinations.forEach { dest ->
                 AurefinNavigationRailItem(
@@ -188,11 +213,14 @@ fun AurefinNavigationRail(
                     selected = dest.id == selectedId,
                     expandProgress = expandProgress,
                     onClick = { onSelect(dest.id) },
+                    itemHeight = itemHeight,
+                    iconSize = itemIconSize,
                     key = dest.id,
                 )
             }
         }
 
+        Spacer(Modifier.height(footerGap))
         footer()
     }
 }
@@ -359,7 +387,7 @@ fun AurefinNavigationRailItem(
 val BottomNavBarHeight = 76.dp
 
 /**
- * Compact M3 Expressive Bottom Navigation Bar for narrow / tablet portrait layouts (< 840dp).
+ * Compact M3 Expressive Bottom Navigation Bar for portrait layouts (maxHeight > maxWidth).
  * Renders up to 5 thumb-reachable destinations with spring pill indicators and zero blur.
  */
 @Composable
@@ -368,15 +396,17 @@ fun AurefinBottomNavigationBar(
     selectedId: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    barHeight: Dp = BottomNavBarHeight,
 ) {
+    val isCompactHeight = barHeight < 68.dp
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly,
         modifier = modifier
             .fillMaxWidth()
-            .height(BottomNavBarHeight)
+            .height(barHeight)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = if (isCompactHeight) 4.dp else 8.dp),
     ) {
         destinations.forEach { dest ->
             val selected = dest.id == selectedId
@@ -425,8 +455,9 @@ fun AurefinBottomNavigationBar(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .width(64.dp)
-                        .height(32.dp)
+                        .widthIn(max = 64.dp)
+                        .fillMaxWidth(0.88f)
+                        .height(if (isCompactHeight) 28.dp else 32.dp)
                         .drawWithContent {
                             val ind = indicatorProgress.value
                             if (ind > 0.01f) {

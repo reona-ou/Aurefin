@@ -33,17 +33,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Battery0Bar
+import androidx.compose.material.icons.rounded.Battery2Bar
+import androidx.compose.material.icons.rounded.Battery4Bar
+import androidx.compose.material.icons.rounded.Battery6Bar
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryFull
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.BrightnessMedium
@@ -75,6 +88,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberSliderState
 import dev.aurefin.core.designsystem.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -115,6 +129,7 @@ import dev.aurefin.core.player.PlayerEngineState
 import dev.aurefin.core.player.PlayerPlaybackStatus
 import dev.aurefin.core.player.PlayerStatsState
 import dev.aurefin.core.player.PlayerTimeState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
@@ -135,22 +150,36 @@ fun PlayerOsdContent(
     modifier: Modifier = Modifier,
     supportsFullscreenToggle: Boolean = true,
     touchGestureEngine: PlayerTouchGestureEngine? = null,
+    renderPassiveOverlays: Boolean = true,
+    showBatteryStatus: Boolean = true,
 ) {
     val isTouch = LocalInputMode.current.isTouchLike
     val uiState by controller.uiState.collectAsState()
     val mpvState by controller.mpvState.collectAsState()
     val trackState by controller.trackState.collectAsState()
     val showControls = controller.shouldShowOsdControls(mpvState, uiState)
+    val clockText = rememberOsdClockText(enabled = showControls)
+    val batteryStatus = rememberOsdBatteryStatus(enabled = showControls && showBatteryStatus)
 
     val topScrim = remember {
         Brush.verticalGradient(
-            colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.25f), Color.Transparent),
+            colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.28f), Color.Transparent),
         )
     }
     val bottomScrim = remember {
         Brush.verticalGradient(
-            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.86f)),
+            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.36f), Color.Black.copy(alpha = 0.88f)),
         )
+    }
+
+    // Always clear desktop hover-lock zones when controls hide or the overlay unmounts
+    DisposableEffect(controller, showControls) {
+        if (!showControls) {
+            controller.clearControlHoverZones()
+        }
+        onDispose {
+            controller.clearControlHoverZones()
+        }
     }
 
     val lastMovePokeMs = remember { longArrayOf(0L) }
@@ -209,6 +238,8 @@ fun PlayerOsdContent(
             ),
     ) {
         val isNarrow = maxWidth < 820.dp
+        val isVeryNarrow = maxWidth < 520.dp
+        val isShortHeight = maxHeight < 460.dp
 
         // Smooth black curtain covering the unpainted HWND before the first video frame is ready
         AnimatedVisibility(
@@ -245,19 +276,32 @@ fun PlayerOsdContent(
                                 var lastX = down.position.x
                                 var lastY = down.position.y
                                 var cancelled = false
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    lastX = change.position.x
-                                    lastY = change.position.y
-                                    if (!change.pressed) {
-                                        break
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        if (event.changes.count { it.pressed } > 1) {
+                                            cancelled = true
+                                            break
+                                        }
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                        if (change == null) {
+                                            cancelled = true
+                                            break
+                                        }
+                                        lastX = change.position.x
+                                        lastY = change.position.y
+                                        if (!change.pressed) {
+                                            break
+                                        }
+                                        if (change.isConsumed) {
+                                            cancelled = true
+                                            break
+                                        }
+                                        touchGestureEngine.onPointerMove(lastX, lastY, w, h)
                                     }
-                                    if (change.isConsumed) {
-                                        cancelled = true
-                                        break
-                                    }
-                                    touchGestureEngine.onPointerMove(lastX, lastY, w, h)
+                                } catch (e: CancellationException) {
+                                    touchGestureEngine.onPointerCancel()
+                                    throw e
                                 }
                                 if (cancelled) {
                                     touchGestureEngine.onPointerCancel()
@@ -292,20 +336,24 @@ fun PlayerOsdContent(
                 ),
         )
 
-        // Top Bar with title & live playback summary
+        // Top Bar with title & live playback summary (Fladder-style hover-lock)
         AnimatedVisibility(
             visibleState = rememberVisibilityState(showControls),
             enter = if (AurefinMotionRuntime.reduceMotion) fadeIn(AurefinMotion.slowedTween(160)) else fadeIn(AurefinMotion.slowedTween(130)) + slideInVertically(initialOffsetY = { -it / 4 }, animationSpec = AurefinMotion.slowedTween(150)),
             exit = if (AurefinMotionRuntime.reduceMotion) fadeOut(AurefinMotion.slowedTween(120)) else fadeOut(AurefinMotion.slowedTween(110)) + slideOutVertically(targetOffsetY = { -it / 5 }, animationSpec = AurefinMotion.slowedTween(110)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .aurefinDesktopPointerEvents(
+                    onEnter = { if (!isTouch) controller.setControlZoneHovered("top", true) },
+                    onExit = { if (!isTouch) controller.setControlZoneHovered("top", false) },
+                ),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(topScrim)
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                    .padding(horizontal = 24.dp, vertical = if (isShortHeight) 12.dp else 20.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -357,6 +405,11 @@ fun PlayerOsdContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        OsdSystemStatusPill(
+                            clockText = clockText,
+                            battery = batteryStatus,
+                            compact = isVeryNarrow || isShortHeight,
+                        )
                         if (!isNarrow && !isTouch) {
                             uiState.plan?.let { plan ->
                                 AurefinMediaBadge(text = plan.playMethod.displayLabel, emphasized = true)
@@ -384,8 +437,8 @@ fun PlayerOsdContent(
                         if (isNarrow) {
                             AurefinExpressiveIconButton(
                                 icon = Icons.Rounded.Info,
-                                contentDescription = "播放信息 (I)",
-                                onClick = { controller.toggleStatsOverlay() },
+                                contentDescription = if (isTouch) "播放信息" else "播放信息 (I)",
+                                onClick = { controller.toggleStatsOverlay(isTouch = isTouch) },
                                 selected = uiState.showStatsOverlay,
                                 size = 40.dp,
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
@@ -407,28 +460,33 @@ fun PlayerOsdContent(
             }
         }
 
-        // Live Playback Info ("Stats for Nerds") Floating Card (Shortcut: I)
-        AnimatedVisibility(
-            visibleState = rememberVisibilityState(uiState.showStatsOverlay && mpvState.isNativeAvailable),
-            enter = fadeIn(AurefinMotion.slowedTween(200)),
-            exit = fadeOut(AurefinMotion.slowedTween(150)),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 24.dp, top = if (showControls) 94.dp else 24.dp),
-        ) {
-            PlayerStatsOverlayCard(
-                statsFlow = controller.statsState,
-                timeFlow = controller.timeState,
-                plan = uiState.plan,
-                mpvState = mpvState,
-                onClose = { controller.toggleStatsOverlay() },
-            )
-        }
-
         // Left-center Screen Lock / Unlock button (48dp touch-friendly) for tablet viewing
         val showLockBtn = mpvState.isNativeAvailable &&
             ((isTouch && showControls && uiState.activeDrawer == null) ||
                 (uiState.isScreenLocked && uiState.lockUnlockButtonVisible))
+
+        // Live Playback Info ("Stats for Nerds") Floating Card (Shortcut: I)
+        // Shifts right of the 48dp left-center lock button when visible so they never overlap.
+        val statsStartPadding = if (showLockBtn) 80.dp else 24.dp
+        if (renderPassiveOverlays) {
+            AnimatedVisibility(
+                visibleState = rememberVisibilityState(uiState.showStatsOverlay && mpvState.isNativeAvailable),
+                enter = fadeIn(AurefinMotion.slowedTween(200)),
+                exit = fadeOut(AurefinMotion.slowedTween(150)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = statsStartPadding, top = if (showControls) 94.dp else 24.dp),
+            ) {
+                PlayerStatsOverlayCard(
+                    statsFlow = controller.statsState,
+                    timeFlow = controller.timeState,
+                    plan = uiState.plan,
+                    mpvState = mpvState,
+                    onClose = { controller.toggleStatsOverlay(isTouch = isTouch) },
+                )
+            }
+        }
+
         AnimatedVisibility(
             visibleState = rememberVisibilityState(showLockBtn),
             enter = fadeIn(AurefinMotion.slowedTween(140)),
@@ -450,7 +508,7 @@ fun PlayerOsdContent(
         }
 
         // Animation-free lightweight gesture HUD (zero 60fps AnimatedContent churn on ARM64 layered window)
-        val activeHud = uiState.gestureHud
+        val activeHud = if (renderPassiveOverlays) uiState.gestureHud else null
         if (activeHud is PlayerGestureHud.SpeedBoost) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -483,6 +541,106 @@ fun PlayerOsdContent(
                 hud = activeHud,
                 modifier = Modifier.align(Alignment.Center),
             )
+        }
+
+        // Fladder-style Centered Playback Transport Controls
+        val isCenterStatusBlocking = !mpvState.isNativeAvailable ||
+            uiState.errorMessage != null ||
+            mpvState.errorMessage != null ||
+            uiState.isLoadingPlan ||
+            mpvState.status == PlayerPlaybackStatus.LOADING ||
+            mpvState.isBuffering
+        val showCenterTransport = mpvState.isNativeAvailable &&
+            showControls &&
+            !isCenterStatusBlocking &&
+            uiState.activeDrawer == null &&
+            !uiState.showShortcutsHelp
+
+        AnimatedVisibility(
+            visibleState = rememberVisibilityState(showCenterTransport),
+            enter = if (AurefinMotionRuntime.reduceMotion) {
+                fadeIn(AurefinMotion.slowedTween(140))
+            } else {
+                fadeIn(AurefinMotion.slowedTween(140)) + scaleIn(
+                    initialScale = 0.90f,
+                    animationSpec = AurefinMotion.fastSpatialSpring(),
+                )
+            },
+            exit = if (AurefinMotionRuntime.reduceMotion) {
+                fadeOut(AurefinMotion.slowedTween(110))
+            } else {
+                fadeOut(AurefinMotion.slowedTween(110)) + scaleOut(
+                    targetScale = 0.92f,
+                    animationSpec = AurefinMotion.slowedTween(110),
+                )
+            },
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(y = if (isShortHeight) (-20).dp else 0.dp)
+                .aurefinDesktopPointerEvents(
+                    onEnter = { if (!isTouch) controller.setControlZoneHovered("center", true) },
+                    onExit = { if (!isTouch) controller.setControlZoneHovered("center", false) },
+                ),
+        ) {
+            val compactCenter = isVeryNarrow || isShortHeight
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (compactCenter) 14.dp else 24.dp),
+                modifier = Modifier.padding(horizontal = 24.dp),
+            ) {
+                if (uiState.launch.episodeQueue.size > 1 && !isVeryNarrow) {
+                    AurefinExpressiveIconButton(
+                        icon = Icons.Rounded.SkipPrevious,
+                        contentDescription = "上一集 (P)",
+                        onClick = { controller.playPreviousEpisode() },
+                        enabled = uiState.hasPreviousEpisode,
+                        size = if (isShortHeight) 44.dp else 48.dp,
+                        iconSize = if (isShortHeight) 22.dp else 26.dp,
+                        containerColor = Color.Black.copy(alpha = 0.44f),
+                        contentColor = Color.White,
+                    )
+                }
+
+                AurefinExpressiveIconButton(
+                    icon = Icons.Rounded.Replay10,
+                    contentDescription = "快退 10 秒",
+                    onClick = { controller.seekRelative(-10.0) },
+                    size = if (compactCenter) 46.dp else 54.dp,
+                    iconSize = if (compactCenter) 26.dp else 30.dp,
+                    containerColor = Color.Black.copy(alpha = 0.44f),
+                    contentColor = Color.White,
+                )
+
+                ExpressivePlayPauseButton(
+                    isPlaying = mpvState.isPlaying,
+                    onClick = { controller.togglePlayPause() },
+                    prominent = true,
+                    compact = compactCenter,
+                )
+
+                AurefinExpressiveIconButton(
+                    icon = Icons.Rounded.Forward10,
+                    contentDescription = "快进 10 秒",
+                    onClick = { controller.seekRelative(10.0) },
+                    size = if (compactCenter) 46.dp else 54.dp,
+                    iconSize = if (compactCenter) 26.dp else 30.dp,
+                    containerColor = Color.Black.copy(alpha = 0.44f),
+                    contentColor = Color.White,
+                )
+
+                if (uiState.launch.episodeQueue.size > 1 && !isVeryNarrow) {
+                    AurefinExpressiveIconButton(
+                        icon = Icons.Rounded.SkipNext,
+                        contentDescription = "下一集 (N)",
+                        onClick = { controller.playNextEpisode() },
+                        enabled = uiState.hasNextEpisode,
+                        size = if (isShortHeight) 44.dp else 48.dp,
+                        iconSize = if (isShortHeight) 22.dp else 26.dp,
+                        containerColor = Color.Black.copy(alpha = 0.44f),
+                        contentColor = Color.White,
+                    )
+                }
+            }
         }
 
         // Center Status Overlay (Buffering / Error / Native Missing / Action Toast)
@@ -535,32 +693,34 @@ fun PlayerOsdContent(
             }
 
             // Quick OSD action toast pill (volume / seek / speed / track switch)
-            AnimatedVisibility(
-                visibleState = rememberVisibilityState(uiState.toastMessage != null),
-                enter = fadeIn(AurefinMotion.slowedTween(160)),
-                exit = fadeOut(AurefinMotion.slowedTween(120)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(bottom = 120.dp),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
+            if (renderPassiveOverlays) {
+                AnimatedVisibility(
+                    visibleState = rememberVisibilityState(uiState.toastMessage != null),
+                    enter = fadeIn(AurefinMotion.slowedTween(160)),
+                    exit = fadeOut(AurefinMotion.slowedTween(120)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(bottom = 120.dp),
                 ) {
-                    AnimatedContent(
-                        targetState = uiState.toastMessage,
-                        transitionSpec = {
-                            fadeIn(AurefinMotion.slowedTween(180)) togetherWith fadeOut(AurefinMotion.slowedTween(110))
-                        },
-                        label = "osdToastText",
-                    ) { msg ->
-                        Text(
-                            text = msg.orEmpty(),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-                        )
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
+                    ) {
+                        AnimatedContent(
+                            targetState = uiState.toastMessage,
+                            transitionSpec = {
+                                fadeIn(AurefinMotion.slowedTween(180)) togetherWith fadeOut(AurefinMotion.slowedTween(110))
+                            },
+                            label = "osdToastText",
+                        ) { msg ->
+                            Text(
+                                text = msg.orEmpty(),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -580,14 +740,14 @@ fun PlayerOsdContent(
 
         // Bottom-Right Floating Skip Segment Pill (Intro / Outro / Recap — placement-only offset, zero relayout)
         val activeSegment = uiState.activeSegment
-        val skipPillLiftPx = with(LocalDensity.current) { 132.dp.toPx() }
+        val skipPillLiftPx = with(LocalDensity.current) { (if (isShortHeight) 128.dp else 132.dp).toPx() }
         val skipPillLift = animateFloatAsState(
             targetValue = if (showControls) skipPillLiftPx else 0f,
             animationSpec = AurefinMotion.fastSpatialSpring(),
             label = "skipPillLift",
         )
         val skipPillModifier = Modifier
-            .padding(end = 28.dp, bottom = 32.dp)
+            .padding(end = if (isShortHeight) 20.dp else 28.dp, bottom = if (isShortHeight) 16.dp else 32.dp)
             .offset {
                 val lift = if (AurefinMotionRuntime.reduceMotion) {
                     if (showControls) skipPillLiftPx else 0f
@@ -634,23 +794,30 @@ fun PlayerOsdContent(
             }
         }
 
-        // Bottom M3 Expressive Floating Control Dock
+        // Bottom Fladder-Style Edge-to-Edge Cinema Control Bar (hover-locked on desktop)
         AnimatedVisibility(
             visibleState = rememberVisibilityState(mpvState.isNativeAvailable && showControls),
             enter = if (AurefinMotionRuntime.reduceMotion) fadeIn(AurefinMotion.slowedTween(160)) else fadeIn(AurefinMotion.slowedTween(130)) + slideInVertically(initialOffsetY = { it / 5 }, animationSpec = AurefinMotion.slowedTween(150)),
             exit = if (AurefinMotionRuntime.reduceMotion) fadeOut(AurefinMotion.slowedTween(120)) else fadeOut(AurefinMotion.slowedTween(110)) + slideOutVertically(targetOffsetY = { it / 6 }, animationSpec = AurefinMotion.slowedTween(110)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .aurefinDesktopPointerEvents(
+                    onEnter = { if (!isTouch) controller.setControlZoneHovered("bottom", true) },
+                    onExit = { if (!isTouch) controller.setControlZoneHovered("bottom", false) },
+                ),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(bottomScrim)
-                    .padding(horizontal = 28.dp, vertical = 22.dp),
+                    .padding(
+                        horizontal = if (isVeryNarrow) 14.dp else 28.dp,
+                        vertical = if (isVeryNarrow || isShortHeight) 10.dp else 18.dp,
+                    ),
             ) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isShortHeight) 6.dp else 10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     val currentPlan = uiState.plan
@@ -663,6 +830,12 @@ fun PlayerOsdContent(
                         onScrubbingChanged = { scrubbing -> controller.setScrubbing(scrubbing) },
                         onPointerActivity = { controller.pokeOsd() },
                         isPlaying = mpvState.isPlaying,
+                        playbackSpeed = mpvState.speed,
+                        onChapterClick = if (uiState.chapters.isNotEmpty()) {
+                            { controller.toggleDrawer(PlayerDrawerTab.CHAPTERS) }
+                        } else {
+                            null
+                        },
                         trickplay = currentTrickplay,
                         peekTrickplayTile = if (currentPlan != null && currentTrickplay != null) {
                             { tileIndex ->
@@ -691,123 +864,119 @@ fun PlayerOsdContent(
                         },
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
+                        // Left: compact play/pause + volume cluster over clean bottom scrim
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isVeryNarrow) 4.dp else 8.dp),
                         ) {
-                            // Left transport controls + volume
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (uiState.launch.episodeQueue.size > 1) {
-                                    AurefinExpressiveIconButton(
-                                        icon = Icons.Rounded.SkipPrevious,
-                                        contentDescription = "上一集 (P)",
-                                        onClick = { controller.playPreviousEpisode() },
-                                        enabled = uiState.hasPreviousEpisode,
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
+                            AurefinExpressiveIconButton(
+                                icon = if (mpvState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (mpvState.isPlaying) "暂停 (Space)" else "播放 (Space)",
+                                onClick = { controller.togglePlayPause() },
+                                size = if (isVeryNarrow) 36.dp else 40.dp,
+                                iconSize = 22.dp,
+                                containerColor = Color.White.copy(alpha = 0.12f),
+                                contentColor = Color.White,
+                            )
 
-                                AurefinExpressiveIconButton(
-                                    icon = Icons.Rounded.Replay10,
-                                    contentDescription = "快退 10 秒",
-                                    onClick = { controller.seekRelative(-10.0) },
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                            if (!isNarrow) {
+                                VolumeControlCluster(
+                                    mpvState = mpvState,
+                                    onToggleMute = { controller.toggleMute() },
+                                    onVolumeChange = { controller.setVolume(it) },
                                 )
-
-                                ExpressivePlayPauseButton(
-                                    isPlaying = mpvState.isPlaying,
-                                    onClick = { controller.togglePlayPause() },
-                                )
-
-                                AurefinExpressiveIconButton(
-                                    icon = Icons.Rounded.Forward10,
-                                    contentDescription = "快进 10 秒",
-                                    onClick = { controller.seekRelative(10.0) },
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                )
-
-                                if (uiState.launch.episodeQueue.size > 1) {
-                                    AurefinExpressiveIconButton(
-                                        icon = Icons.Rounded.SkipNext,
-                                        contentDescription = "下一集 (N)",
-                                        onClick = { controller.playNextEpisode() },
-                                        enabled = uiState.hasNextEpisode,
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-
-                                if (!isNarrow) {
-                                    Spacer(Modifier.width(4.dp))
-
-                                    VolumeControlCluster(
-                                        mpvState = mpvState,
-                                        onToggleMute = { controller.toggleMute() },
-                                        onVolumeChange = { controller.setVolume(it) },
-                                    )
-                                }
                             }
+                        }
 
-                            // Right utility pills (collapse text labels to compact icons on narrow screens)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 4.dp else 8.dp),
-                            ) {
-                                if (!isNarrow) {
-                                    OsdActionPill(
-                                        label = "信息",
-                                        icon = Icons.Rounded.Info,
-                                        selected = uiState.showStatsOverlay,
-                                        onClick = { controller.toggleStatsOverlay() },
-                                    )
-                                }
-                                OsdActionPill(
-                                    label = String.format(Locale.US, "%.2gx", mpvState.speed),
-                                    selected = uiState.activeDrawer == PlayerDrawerTab.SETTINGS,
-                                    onClick = { controller.toggleDrawer(PlayerDrawerTab.SETTINGS) },
-                                )
-                                if (isNarrow) {
-                                    AurefinExpressiveIconButton(
-                                        icon = Icons.Rounded.Subtitles,
-                                        contentDescription = "音轨 / 字幕",
-                                        selected = uiState.activeDrawer == PlayerDrawerTab.TRACKS,
-                                        onClick = { controller.toggleDrawer(PlayerDrawerTab.TRACKS) },
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                } else {
-                                    OsdActionPill(
-                                        label = "音轨 / 字幕",
-                                        icon = Icons.Rounded.Subtitles,
-                                        selected = uiState.activeDrawer == PlayerDrawerTab.TRACKS,
-                                        onClick = { controller.toggleDrawer(PlayerDrawerTab.TRACKS) },
-                                    )
-                                }
+                        // Right: Fladder-style direct-access utility controls
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 4.dp else 8.dp),
+                        ) {
+                            if (uiState.launch.episodeQueue.size > 1) {
                                 AurefinExpressiveIconButton(
-                                    icon = Icons.Rounded.Tune,
-                                    contentDescription = "解码与设置",
-                                    selected = uiState.activeDrawer == PlayerDrawerTab.SETTINGS,
-                                    onClick = { controller.toggleDrawer(PlayerDrawerTab.SETTINGS) },
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    contentDescription = "播放队列 (G)",
+                                    selected = uiState.activeDrawer == PlayerDrawerTab.QUEUE,
+                                    onClick = { controller.toggleDrawer(PlayerDrawerTab.QUEUE) },
+                                    size = if (isVeryNarrow) 36.dp else 40.dp,
+                                    containerColor = Color.White.copy(alpha = 0.12f),
+                                    contentColor = Color.White,
                                 )
-                                if (supportsFullscreenToggle) {
-                                    AurefinExpressiveIconButton(
-                                        icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                        contentDescription = if (isFullscreen) "退出全屏" else "全屏",
-                                        onClick = onToggleFullscreen,
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
+                            }
+                            if (uiState.chapters.size > 1) {
+                                AurefinExpressiveIconButton(
+                                    icon = Icons.Rounded.Bookmarks,
+                                    contentDescription = "章节 (B)",
+                                    selected = uiState.activeDrawer == PlayerDrawerTab.CHAPTERS,
+                                    onClick = { controller.toggleDrawer(PlayerDrawerTab.CHAPTERS) },
+                                    size = if (isVeryNarrow) 36.dp else 40.dp,
+                                    containerColor = Color.White.copy(alpha = 0.12f),
+                                    contentColor = Color.White,
+                                )
+                            }
+                            if (!isNarrow) {
+                                AurefinExpressiveIconButton(
+                                    icon = Icons.Rounded.AspectRatio,
+                                    contentDescription = "画面比例：${mpvState.aspectRatioMode.displayLabel} (Z)",
+                                    onClick = { controller.cycleAspectRatioMode() },
+                                    size = 40.dp,
+                                    containerColor = Color.White.copy(alpha = 0.12f),
+                                    contentColor = Color.White,
+                                )
+                                OsdActionPill(
+                                    label = "信息",
+                                    icon = Icons.Rounded.Info,
+                                    selected = uiState.showStatsOverlay,
+                                    onClick = { controller.toggleStatsOverlay(isTouch = isTouch) },
+                                )
+                            }
+                            OsdActionPill(
+                                label = String.format(Locale.US, "%.2gx", mpvState.speed),
+                                selected = uiState.activeDrawer == PlayerDrawerTab.SETTINGS,
+                                onClick = { controller.toggleDrawer(PlayerDrawerTab.SETTINGS) },
+                            )
+                            if (isNarrow) {
+                                AurefinExpressiveIconButton(
+                                    icon = Icons.Rounded.Subtitles,
+                                    contentDescription = "音轨 / 字幕",
+                                    selected = uiState.activeDrawer == PlayerDrawerTab.TRACKS,
+                                    onClick = { controller.toggleDrawer(PlayerDrawerTab.TRACKS) },
+                                    size = if (isVeryNarrow) 36.dp else 40.dp,
+                                    containerColor = Color.White.copy(alpha = 0.12f),
+                                    contentColor = Color.White,
+                                )
+                            } else {
+                                OsdActionPill(
+                                    label = "音轨 / 字幕",
+                                    icon = Icons.Rounded.Subtitles,
+                                    selected = uiState.activeDrawer == PlayerDrawerTab.TRACKS,
+                                    onClick = { controller.toggleDrawer(PlayerDrawerTab.TRACKS) },
+                                )
+                            }
+                            AurefinExpressiveIconButton(
+                                icon = Icons.Rounded.Tune,
+                                contentDescription = "解码与设置",
+                                selected = uiState.activeDrawer == PlayerDrawerTab.SETTINGS,
+                                onClick = { controller.toggleDrawer(PlayerDrawerTab.SETTINGS) },
+                                size = if (isVeryNarrow) 36.dp else 40.dp,
+                                containerColor = Color.White.copy(alpha = 0.12f),
+                                contentColor = Color.White,
+                            )
+                            if (supportsFullscreenToggle) {
+                                AurefinExpressiveIconButton(
+                                    icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                    contentDescription = if (isFullscreen) "退出全屏 (F)" else "全屏 (F)",
+                                    onClick = onToggleFullscreen,
+                                    size = if (isVeryNarrow) 36.dp else 40.dp,
+                                    containerColor = Color.White.copy(alpha = 0.12f),
+                                    contentColor = Color.White,
+                                )
                             }
                         }
                     }
@@ -866,11 +1035,81 @@ fun PlayerOsdContent(
                 onSelectAspectRatio = { mode -> controller.setAspectRatioMode(mode) },
                 onSelectQualityPreset = { preset -> controller.selectQualityPreset(preset) },
                 onSelectHwdec = { mode -> controller.setHardwareDecodeMode(mode) },
+                onSelectRenderQuality = { mode -> controller.setRenderQualityMode(mode) },
+                onToggleHdrComputePeak = { controller.toggleHdrComputePeak() },
                 onToggleLoudnessBoost = { controller.toggleLoudnessBoost() },
                 onToggleAutoSkipIntro = { controller.toggleAutoSkipIntro() },
                 onToggleAutoSkipOutro = { controller.toggleAutoSkipOutro() },
                 onToggleAutoPlayNextEpisode = { controller.toggleAutoPlayNextEpisode() },
                 onClose = { controller.closeDrawer() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun OsdSystemStatusPill(
+    clockText: String,
+    battery: OsdBatteryStatus?,
+    compact: Boolean,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color.Black.copy(alpha = 0.38f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 10.dp else 12.dp,
+                vertical = if (compact) 5.dp else 6.dp,
+            ),
+        ) {
+            if (battery != null) {
+                val batteryIcon = when {
+                    battery.isCharging -> Icons.Rounded.BatteryChargingFull
+                    battery.levelPercent <= 15 -> Icons.Rounded.BatteryAlert
+                    battery.levelPercent >= 90 -> Icons.Rounded.BatteryFull
+                    battery.levelPercent >= 70 -> Icons.Rounded.Battery6Bar
+                    battery.levelPercent >= 45 -> Icons.Rounded.Battery4Bar
+                    battery.levelPercent >= 20 -> Icons.Rounded.Battery2Bar
+                    else -> Icons.Rounded.Battery0Bar
+                }
+                val batteryTint = when {
+                    battery.isCharging -> Color(0xFF81C784)
+                    battery.levelPercent <= 15 -> Color(0xFFFF8A80)
+                    else -> Color.White.copy(alpha = 0.90f)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = batteryIcon,
+                        contentDescription = if (battery.isCharging) "充电中 ${battery.levelPercent}%" else "电量 ${battery.levelPercent}%",
+                        tint = batteryTint,
+                        modifier = Modifier.size(if (compact) 15.dp else 16.dp),
+                    )
+                    Text(
+                        text = "${battery.levelPercent}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = batteryTint,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(12.dp)
+                        .background(Color.White.copy(alpha = 0.24f)),
+                )
+            }
+            Text(
+                text = clockText,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.94f),
             )
         }
     }
@@ -926,16 +1165,23 @@ private fun LowFrequencyBufferingDots() {
 private fun ExpressivePlayPauseButton(
     isPlaying: Boolean,
     onClick: () -> Unit,
+    prominent: Boolean = false,
+    compact: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val (hoveredState, mouseHoverModifier) = rememberMouseOnlyHoverState()
     val hovered = hoveredState.value
     val pressed by interactionSource.collectIsPressedAsState()
+    val buttonSize = when {
+        prominent && compact -> 60.dp
+        prominent -> 70.dp
+        else -> 52.dp
+    }
     val corner by animateDpAsState(
         targetValue = when {
-            pressed -> 11.dp
-            isPlaying -> 16.dp
-            else -> 26.dp
+            pressed -> if (prominent) 18.dp else 11.dp
+            isPlaying -> if (prominent) 24.dp else 16.dp
+            else -> buttonSize / 2
         },
         animationSpec = AurefinMotion.fastSpatialSpring(),
         label = "playPauseMorphCorner",
@@ -944,13 +1190,14 @@ private fun ExpressivePlayPauseButton(
 
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.primary,
+        color = MaterialTheme.colorScheme.primary.copy(alpha = if (prominent) 0.94f else 1f),
         contentColor = MaterialTheme.colorScheme.onPrimary,
+        shadowElevation = if (prominent) 10.dp else 0.dp,
         modifier = Modifier
-            .size(width = 56.dp, height = 48.dp)
+            .size(buttonSize)
             .then(mouseHoverModifier)
             .expressivePointerHand()
-            .expressiveInteractiveScale(hovered = hovered, pressed = pressed, hoverScale = 1.06f, pressScale = 0.92f)
+            .expressiveInteractiveScale(hovered = hovered, pressed = pressed, hoverScale = 1.07f, pressScale = 0.92f)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -965,7 +1212,7 @@ private fun ExpressivePlayPauseButton(
                 Icon(
                     imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (playing) "暂停" else "播放",
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(if (prominent && !compact) 36.dp else 28.dp),
                 )
             }
         }
@@ -989,9 +1236,11 @@ private fun VolumeControlCluster(
             } else {
                 Icons.AutoMirrored.Rounded.VolumeUp
             },
-            contentDescription = if (mpvState.isMuted) "取消静音" else "静音",
+            contentDescription = if (mpvState.isMuted) "取消静音 (M)" else "静音 (M)",
             onClick = onToggleMute,
-            contentColor = MaterialTheme.colorScheme.onSurface,
+            size = 40.dp,
+            containerColor = Color.White.copy(alpha = 0.12f),
+            contentColor = Color.White,
         )
         val sliderState = rememberSliderState(
             value = displayVol.toFloat().coerceIn(0f, 150f),
@@ -1008,17 +1257,17 @@ private fun VolumeControlCluster(
             state = sliderState,
             onValueChange = { v -> onVolumeChange(v.roundToInt()) },
             colors = SliderDefaults.colors(
-                thumbColor = if (displayVol > 100) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                thumbColor = if (displayVol > 100) MaterialTheme.colorScheme.tertiary else Color.White,
                 activeTrackColor = if (displayVol > 100) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
+                inactiveTrackColor = Color.White.copy(alpha = 0.24f),
             ),
-            modifier = Modifier.width(116.dp),
+            modifier = Modifier.width(108.dp),
         )
         Text(
             text = "$displayVol%",
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-            color = if (displayVol > 100) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold,
+            color = if (displayVol > 100) MaterialTheme.colorScheme.tertiary else Color.White.copy(alpha = 0.84f),
             modifier = Modifier.width(36.dp),
         )
     }
@@ -1318,7 +1567,9 @@ private fun PlayerStatsOverlayCard(
 
     val isTouch = LocalInputMode.current.isTouchLike
     // Always use a high-contrast dark scrim surface over video regardless of app light/dark theme.
-    val panelBg = Color(0xDF14171E)
+    // Keep shadowElevation = 0.dp on translucent surfaces to avoid Android RenderNode elevation shadow
+    // bleeding through and creating dark halo/double-edge artifacts around rounded corners.
+    val panelBg = Color(0xE614171E)
     val panelBorder = Color.White.copy(alpha = 0.14f)
     val titleColor = Color.White
     val labelColor = Color.White.copy(alpha = 0.68f)
@@ -1328,12 +1579,16 @@ private fun PlayerStatsOverlayCard(
         shape = RoundedCornerShape(22.dp),
         color = panelBg,
         border = BorderStroke(1.dp, panelBorder),
-        shadowElevation = 8.dp,
-        modifier = Modifier.widthIn(max = 368.dp).fillMaxWidth(0.92f),
+        modifier = Modifier
+            .widthIn(max = 368.dp)
+            .fillMaxWidth(0.92f)
+            .heightIn(max = 260.dp),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1632,11 +1887,15 @@ private fun PlayerShortcutsHelpCard(onClose: () -> Unit) {
         listOf(
             "Space / K" to strings.shortcutPlayPause,
             "← / → (J / L)" to strings.shortcutSeek,
+            ", / ." to "微调进度 -1s / +1s",
+            "0 ~ 9" to "按百分比跳转 (0% ~ 90%)",
             "↑ / ↓ / Wheel" to strings.shortcutVolume,
             "M" to strings.shortcutMute,
             "F / F11 / 2x" to strings.shortcutFullscreen,
             "[ / ] / Backspace" to strings.shortcutSpeed,
+            "Z" to "循环切换画面比例",
             "A / S" to strings.shortcutTracks,
+            "B / G" to "章节 / 剧集播放列表",
             "C / V" to strings.shortcutSubtitles,
             "N / P (PgDn/PgUp)" to strings.shortcutNextPrev,
             "Enter / Tab" to strings.shortcutSkipOrNext,
@@ -1650,11 +1909,16 @@ private fun PlayerShortcutsHelpCard(onClose: () -> Unit) {
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)),
         shadowElevation = 14.dp,
-        modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(0.92f),
+        modifier = Modifier
+            .widthIn(max = 460.dp)
+            .fillMaxWidth(0.92f)
+            .heightIn(max = 460.dp),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(22.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(22.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

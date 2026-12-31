@@ -86,18 +86,7 @@ if ($FullSync) {
     Write-Host "  -> Fast incremental sync of Aurefin project JARs (use -FullSync on first run or after dependency changes)..."
     $projectJars = Get-ChildItem -Path $PortableLib -File | Where-Object {
         $_.Name -like "aurefin-*.jar" -or
-        $_.Name -in @(
-            "designsystem-0.1.0.jar",
-            "database-0.1.0.jar",
-            "image-0.1.0.jar",
-            "jellyfin-0.1.0.jar",
-            "player-mpv-0.1.0.jar",
-            "login-0.1.0.jar",
-            "home-0.1.0.jar",
-            "library-0.1.0.jar",
-            "detail-0.1.0.jar",
-            "player-0.1.0.jar"
-        )
+        $_.Name -match '^(app-shared|designsystem|database|image|jellyfin|player-api|player-mpv|login|home|library|detail|player|settings|favorites|search|person)(-[a-z]+)?-\d+\.\d+\.\d+.*\.jar$'
     }
     if ($projectJars.Count -eq 0) {
         throw "No project JARs matched in $PortableLib"
@@ -108,10 +97,14 @@ if ($FullSync) {
 if ($LASTEXITCODE -ne 0) { throw "SCP upload failed." }
 
 $Arm64NativeDir = Join-Path $PortableDir "native\win-arm64"
-if ($FullSync -and (Test-Path (Join-Path $Arm64NativeDir "libmpv-2.dll"))) {
-    Write-Host "  -> Syncing native ARM64 libmpv-2.dll..." -ForegroundColor Cyan
-    scp (Join-Path $Arm64NativeDir "libmpv-2.dll") "${SshTarget}:${RemoteDir}/native/win-arm64/libmpv-2.dll"
-    if ($LASTEXITCODE -ne 0) { throw "SCP upload of libmpv-2.dll failed." }
+if ($FullSync -and (Test-Path $Arm64NativeDir)) {
+    $arm64Dlls = @(Get-ChildItem -Path $Arm64NativeDir -Filter "*.dll" -File)
+    if ($arm64Dlls.Count -gt 0) {
+        Write-Host "  -> Syncing native ARM64 DLLs ($($arm64Dlls.Name -join ', '))..." -ForegroundColor Cyan
+        $dllPaths = $arm64Dlls | ForEach-Object { $_.FullName }
+        scp @dllPaths "${SshTarget}:${RemoteDir}/native/win-arm64/"
+        if ($LASTEXITCODE -ne 0) { throw "SCP upload of ARM64 native DLLs failed." }
+    }
 }
 
 if ($TrainAot) {

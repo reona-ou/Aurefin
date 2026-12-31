@@ -200,6 +200,37 @@ enum class HardwareDecodeMode(
     }
 }
 
+enum class DesktopRenderQualityMode(
+    val shortCode: String,
+    val displayLabel: String,
+    val description: String,
+) {
+    FAST(
+        shortCode = "fast",
+        displayLabel = "节能流畅（默认）",
+        description = "启用轻量双线性缩放与快速色调映射，显著降低 4K HDR10 GPU 占用与掉帧",
+    ),
+    BALANCED(
+        shortCode = "balanced",
+        displayLabel = "均衡画质",
+        description = "保留 spline36 缩放与 bt.2446a 色调映射，关闭额外重型后处理",
+    ),
+    HIGH_QUALITY(
+        shortCode = "high_quality",
+        displayLabel = "极致画质",
+        description = "启用高质量缩放、色度上采样、抗混叠降采样与高精度抖动（GPU 占用较高）",
+    );
+
+    companion object {
+        fun fromShortCode(raw: String?): DesktopRenderQualityMode =
+            when (raw?.trim()?.lowercase()) {
+                "balanced" -> BALANCED
+                "high_quality", "quality", "high" -> HIGH_QUALITY
+                else -> FAST
+            }
+    }
+}
+
 data class ExternalSubtitleSource(
     val url: String,
     val title: String,
@@ -262,6 +293,8 @@ data class PlayerEngineState(
     val speed: Double = 1.0,
     val hardwareDecoder: String = "auto",
     val configuredHwdec: HardwareDecodeMode = HardwareDecodeMode.HARDWARE_DIRECT,
+    val hdrComputePeakEnabled: Boolean = false,
+    val renderQualityMode: DesktopRenderQualityMode = DesktopRenderQualityMode.FAST,
     val subtitleDelaySeconds: Double = 0.0,
     val subtitleStyle: SubtitleStyle = SubtitleStyle.STANDARD,
     val aspectRatioMode: VideoAspectMode = VideoAspectMode.FIT,

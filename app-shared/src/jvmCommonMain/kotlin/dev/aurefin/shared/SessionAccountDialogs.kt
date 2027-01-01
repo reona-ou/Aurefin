@@ -1,5 +1,7 @@
 package dev.aurefin.shared
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -139,14 +141,14 @@ internal fun AccountSwitcherDialog(
                                 modifier = Modifier.size(26.dp),
                             )
                             Text(
-                                text = "账号与服务器",
+                                text = aurefinStrings().navAccounts,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                         AurefinExpressiveIconButton(
                             icon = Icons.Rounded.Close,
-                            contentDescription = "关闭",
+                            contentDescription = aurefinStrings().close,
                             onClick = onDismiss,
                             size = 36.dp,
                         )
@@ -217,7 +219,7 @@ internal fun AccountSwitcherDialog(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             if (isCurrent) {
-                                                AurefinMediaBadge(text = "当前")
+                                                AurefinMediaBadge(text = aurefinStrings().browse.currentAccountBadge)
                                             }
                                         }
                                         Text(
@@ -230,7 +232,7 @@ internal fun AccountSwitcherDialog(
                                     }
                                     AurefinExpressiveIconButton(
                                         icon = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "移除账号",
+                                        contentDescription = aurefinStrings().browse.removeAccount,
                                         onClick = { onRemoveSession(item) },
                                         size = 34.dp,
                                         contentColor = MaterialTheme.colorScheme.error,
@@ -255,10 +257,10 @@ internal fun AccountSwitcherDialog(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.size(6.dp))
-                            Text(text = "新增账号 / 服务器")
+                            Text(text = aurefinStrings().browse.addAccountOrServer)
                         }
                         OutlinedButton(onClick = onDismiss) {
-                            Text(text = "完成")
+                            Text(text = aurefinStrings().browse.done)
                         }
                     }
                 }

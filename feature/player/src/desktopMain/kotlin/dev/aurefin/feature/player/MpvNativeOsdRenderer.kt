@@ -1,5 +1,7 @@
 package dev.aurefin.feature.player
 
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -122,14 +124,26 @@ internal object MpvNativeOsdRenderer {
                 append("-")
             }
             if (stats.displayFps > 1.0) {
-                append(String.format(Locale.US, " (屏 %.1f Hz)", stats.displayFps))
+                append(String.format(Locale.US, AurefinStringsRuntime.current.player.displayHzFormat, stats.displayFps))
             }
         }
 
-        val videoBitrateText = if (stats.videoBitrateBps > 0L) {
-            String.format(Locale.US, "%.2f Mbps", stats.videoBitrateBps / 1_000_000.0)
-        } else {
-            "-"
+        val fallbackSourceVideoBps = plan?.sourceVideoBitrateBps?.takeIf { it > 0L } ?: 0L
+        val videoBitrateLabel: String
+        val videoBitrateText: String
+        when {
+            stats.videoBitrateBps > 0L -> {
+                videoBitrateLabel = if (stats.videoBitrateIsMuxed) AurefinStringsRuntime.current.player.bitrateMuxedHls else AurefinStringsRuntime.current.player.bitrateLiveVideo
+                videoBitrateText = String.format(Locale.US, "%.2f Mbps", stats.videoBitrateBps / 1_000_000.0)
+            }
+            fallbackSourceVideoBps > 0L -> {
+                videoBitrateLabel = AurefinStringsRuntime.current.player.bitrateSourceVideo
+                videoBitrateText = String.format(Locale.US, "%.2f Mbps", fallbackSourceVideoBps / 1_000_000.0)
+            }
+            else -> {
+                videoBitrateLabel = AurefinStringsRuntime.current.player.bitrateLiveVideo
+                videoBitrateText = "-"
+            }
         }
 
         val audioText = buildList {
@@ -146,21 +160,25 @@ internal object MpvNativeOsdRenderer {
             if (stats.audioSampleRate > 0) {
                 add(String.format(Locale.US, "%.1f kHz", stats.audioSampleRate / 1000.0))
             }
-            if (stats.audioBitrateBps > 0L) {
-                add("${stats.audioBitrateBps / 1000} kbps")
+            val effectiveAudioBps = stats.audioBitrateBps.takeIf { it > 0L }
+            val fallbackAudioBps = plan?.sourceAudioBitrateBps()
+            when {
+                effectiveAudioBps != null -> add("${effectiveAudioBps / 1000} kbps")
+                fallbackAudioBps != null -> add("${fallbackAudioBps / 1000} kbps${AurefinStringsRuntime.current.player.sourceSuffix}")
             }
         }.joinToString(" · ").ifBlank { "-" }
 
+        val ps = AurefinStringsRuntime.current.player
         val rows = listOf(
-            "传输 / 容器" to listOfNotNull(plan?.playMethod?.displayLabel, plan?.container).joinToString(" · ").ifBlank { "-" },
-            "渲染 / 硬解" to "${mpvState.backendName} · ${stats.hwdecCurrent}",
-            "视频规格" to "$resolutionText ($codecText)",
-            "动态范围 / 色域" to colorText,
-            "帧率 / 刷新率" to fpsText,
-            "实时视频码率" to videoBitrateText,
-            "音频流" to audioText,
-            "丢帧 (VO / 解码)" to "${stats.droppedFramesVo} / ${stats.droppedFramesDecoder}",
-            "网络缓冲" to String.format(Locale.US, "%.1f 秒", bufferedTenths / 10.0),
+            ps.statsTransportContainer to (plan?.transportContainerLabel ?: "-"),
+            ps.statsRenderHwdec to "${mpvState.backendName} · ${stats.hwdecCurrent}",
+            ps.statsVideoSpecs to "$resolutionText ($codecText)",
+            ps.statsColorRange to colorText,
+            ps.statsFpsRefresh to fpsText,
+            videoBitrateLabel to videoBitrateText,
+            ps.statsAudioStream to audioText,
+            ps.statsDroppedFrames to "${stats.droppedFramesVo} / ${stats.droppedFramesDecoder}",
+            ps.statsBuffer to String.format(Locale.US, ps.secondsFormat, bufferedTenths / 10.0),
         )
 
         val cardWidth = 520
@@ -178,11 +196,11 @@ internal object MpvNativeOsdRenderer {
         )
         val headerY = topY + padY
         lines.add(
-            "{\\an7\\pos(${startX + padX},$headerY)\\fn$FONT_FAMILY\\fs22\\b1\\bord0\\shad0\\1c&HFFFFFF&\\q2}实时播放信息",
+            "{\\an7\\pos(${startX + padX},$headerY)\\fn$FONT_FAMILY\\fs22\\b1\\bord0\\shad0\\1c&HFFFFFF&\\q2}${ps.statsTitle}",
         )
         if (!isTouch) {
             lines.add(
-                "{\\an9\\pos(${startX + cardWidth - padX},${headerY + 3})\\fn$FONT_FAMILY\\fs17\\b0\\bord0\\shad0\\1c&HFFB48F&\\q2}按 I 关闭",
+                "{\\an9\\pos(${startX + cardWidth - padX},${headerY + 3})\\fn$FONT_FAMILY\\fs17\\b0\\bord0\\shad0\\1c&HFFB48F&\\q2}${ps.statsPressIToClose}",
             )
         }
 
@@ -229,7 +247,7 @@ internal object MpvNativeOsdRenderer {
     ): String {
         return when (hud) {
             is PlayerGestureHud.SpeedBoost -> {
-                val label = String.format(Locale.US, "▶▶ %.1f× 倍速中", hud.speed)
+                val label = String.format(Locale.US, "▶▶ ${AurefinStringsRuntime.current.player.speedHoldFormat}", hud.speed)
                 val pillWidth = (estimateTextWidthPx(label, fontSize = 24) + 56).coerceIn(180, resX - 80)
                 val pillHeight = 48
                 val left = (resX - pillWidth) / 2
@@ -252,11 +270,11 @@ internal object MpvNativeOsdRenderer {
                         "${formatPlaybackTime(hud.targetSeconds)} (${sign}${hud.deltaSeconds}s)"
                     }
                     is PlayerGestureHud.DoubleTapSeek -> {
-                        if (hud.accumulatedSeconds >= 0) "快进 +${hud.accumulatedSeconds} 秒" else "快退 ${hud.accumulatedSeconds} 秒"
+                        if (hud.accumulatedSeconds >= 0) AurefinStringsRuntime.current.player.nativeSeekFwdFormat.format(hud.accumulatedSeconds) else AurefinStringsRuntime.current.player.nativeSeekBackFormat.format(hud.accumulatedSeconds)
                     }
-                    is PlayerGestureHud.Volume -> "音量 ${hud.percent}%"
-                    is PlayerGestureHud.Brightness -> "亮度 ${hud.percent}%"
-                    is PlayerGestureHud.PlayPausePulse -> if (hud.isNowPlaying) "▶ 继续播放" else "❚❚ 已暂停"
+                    is PlayerGestureHud.Volume -> AurefinStringsRuntime.current.player.toastVolumeFormat.format(hud.percent)
+                    is PlayerGestureHud.Brightness -> AurefinStringsRuntime.current.player.brightnessHudFormat.format(hud.percent)
+                    is PlayerGestureHud.PlayPausePulse -> if (hud.isNowPlaying) AurefinStringsRuntime.current.player.nativePlaying else AurefinStringsRuntime.current.player.nativePaused
                     is PlayerGestureHud.SpeedBoost -> ""
                 }
                 val pillWidth = (estimateTextWidthPx(label, fontSize = 28) + 68).coerceIn(180, resX - 80)

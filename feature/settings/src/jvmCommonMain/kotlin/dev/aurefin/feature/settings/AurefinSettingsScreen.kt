@@ -775,8 +775,8 @@ private fun PlaybackSettingsContent(
                             else -> "fast"
                         }
                         SettingsCard(
-                            title = "桌面渲染画质预设（libmpv D3D11 直出）",
-                            subtitle = "节能流畅预设关闭重型着色器与抖动并采用轻量缩放，可大幅降低 4K HDR10 GPU 占用与掉帧；画质档会提升核显负载。",
+                            title = strings.server.desktopRenderPresetTitle,
+                            subtitle = strings.server.desktopRenderPresetSubtitle,
                             icon = Icons.Rounded.PlayArrow,
                         ) {
                             FlowRow(
@@ -789,7 +789,7 @@ private fun PlaybackSettingsContent(
                                     onClick = {
                                         onUpdatePrefs(prefs.copy(renderQualityModeCode = "fast"))
                                     },
-                                    label = { Text("节能流畅（默认）") },
+                                    label = { Text(strings.server.presetFastDefault) },
                                 )
                                 FilterChip(
                                     selected = normalizedQuality == "balanced",
@@ -797,7 +797,7 @@ private fun PlaybackSettingsContent(
                                     onClick = {
                                         onUpdatePrefs(prefs.copy(renderQualityModeCode = "balanced"))
                                     },
-                                    label = { Text("均衡画质") },
+                                    label = { Text(strings.server.presetBalanced) },
                                 )
                                 FilterChip(
                                     selected = normalizedQuality == "high_quality",
@@ -805,7 +805,7 @@ private fun PlaybackSettingsContent(
                                     onClick = {
                                         onUpdatePrefs(prefs.copy(renderQualityModeCode = "high_quality"))
                                     },
-                                    label = { Text("极致画质") },
+                                    label = { Text(strings.server.presetQuality) },
                                 )
                             }
                         }
@@ -815,8 +815,8 @@ private fun PlaybackSettingsContent(
                 item(key = "hdrComputePeak", contentType = "toggle") {
                     Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
                         SettingsToggleRow(
-                            title = "动态 HDR 峰值亮度计算 (hdr-compute-peak)",
-                            subtitle = "开启可提升 SDR 屏观看 HDR 时的动态对比度，但会对每帧 4K HDR10 额外运行 GPU 计算着色器；默认关闭以防核显/ARM64 掉帧。",
+                            title = strings.server.hdrComputePeakTitle,
+                            subtitle = strings.server.hdrComputePeakSubtitle,
                             checked = prefs.hdrComputePeak,
                             enabled = isLoaded,
                             onCheckedChange = { onUpdatePrefs(prefs.copy(hdrComputePeak = it)) },
@@ -846,6 +846,7 @@ private fun ServerSettingsContent(
     isCompact: Boolean = false,
     onTriggerLibraryScan: (suspend () -> Result<Unit>)? = null,
 ) {
+    val strings = aurefinStrings()
     if (manager == null) {
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -855,12 +856,12 @@ private fun ServerSettingsContent(
                     .padding(top = 4.dp),
             ) {
                 SettingsCard(
-                    title = "服务器线路管理",
-                    subtitle = "登录后可管理多线路服务器地址",
+                    title = strings.server.emptyCardTitle,
+                    subtitle = strings.server.emptyCardSubtitle,
                     icon = Icons.Rounded.Dns,
                 ) {
                     Text(
-                        text = "登录 Jellyfin 服务器后，可在此添加局域网、VPN / 组网或公网反代等备用线路，支持自动故障转移、网络变化回切与手动测速择优。",
+                        text = strings.settingsServerEmptyHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -890,7 +891,7 @@ private fun ServerSettingsContent(
                     onProbeAll = {
                         scope.launch {
                             manager.selectBestFromPrimary(
-                                reason = "手动测速择优",
+                                reason = strings.server.manualProbeReason,
                                 probeAll = true,
                             )
                         }
@@ -901,8 +902,8 @@ private fun ServerSettingsContent(
             item(key = "autoFailover", contentType = "toggle") {
                 Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
                     SettingsToggleRow(
-                        title = "自动故障转移与网络变化回切",
-                        subtitle = "当前地址无法连接时自动切换下一条线路；检测到 Wi-Fi / VPN 等网络变化时自动从 #1 首选线路重新尝试",
+                        title = strings.settingsServerAutoSwitchTitle,
+                        subtitle = strings.settingsServerAutoSwitchSubtitle,
                         checked = serverState.autoSwitchEnabled,
                         onCheckedChange = { manager.setAutoSwitchEnabled(it) },
                     )
@@ -916,8 +917,8 @@ private fun ServerSettingsContent(
                     var scanFailed by remember { mutableStateOf(false) }
                     Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
                         SettingsCard(
-                            title = "媒体库管理（管理员）",
-                            subtitle = "在 Jellyfin 服务端触发全库增量扫描",
+                            title = strings.server.adminScanTitle,
+                            subtitle = strings.server.adminScanSubtitle,
                             icon = Icons.Rounded.Refresh,
                         ) {
                             FlowRow(
@@ -935,15 +936,15 @@ private fun ServerSettingsContent(
                                             val result = onTriggerLibraryScan()
                                             scanning = false
                                             if (result.isSuccess) {
-                                                scanFeedback = "已提交全库扫描任务，服务端正在后台处理。"
+                                                scanFeedback = strings.server.adminScanSubmitted
                                             } else {
                                                 scanFailed = true
-                                                scanFeedback = result.exceptionOrNull()?.message ?: "触发扫描失败"
+                                                scanFeedback = result.exceptionOrNull()?.message ?: strings.server.adminScanFailed
                                             }
                                         }
                                     },
                                 ) {
-                                    Text(text = if (scanning) "提交中..." else "扫描全部媒体库")
+                                    Text(text = if (scanning) strings.server.adminScanSubmitting else strings.server.adminScanButton)
                                 }
                                 scanFeedback?.let { msg ->
                                     Text(
@@ -1020,6 +1021,7 @@ private fun ServerStatusCard(
     state: ServerConnectionState,
     onProbeAll: () -> Unit,
 ) {
+    val strings = aurefinStrings()
     val isProbing = state.status == ServerConnectionStatus.PROBING
 
     Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
@@ -1050,7 +1052,7 @@ private fun ServerStatusCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "当前连接",
+                            text = strings.server.currentConnection,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -1072,7 +1074,7 @@ private fun ServerStatusCard(
                             ServerStatusBadge(status)
                         }
                         ServerTonalButton(
-                            text = if (isProbing) "测速中..." else "立即测速择优",
+                            text = if (isProbing) strings.settingsServerProbing else strings.settingsServerProbeBest,
                             onClick = onProbeAll,
                             enabled = !isProbing,
                             icon = Icons.Rounded.Refresh,
@@ -1095,7 +1097,7 @@ private fun ServerStatusCard(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = state.serverName.ifBlank { "Jellyfin 服务器" },
+                                text = state.serverName.ifBlank { strings.server.defaultServerName },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -1123,7 +1125,7 @@ private fun ServerStatusCard(
                             )
                         }
                         Text(
-                            text = state.lastSwitchReason ?: "按列表优先级自动探测，主线路不可达时无缝切换至备用线路",
+                            text = state.lastSwitchReason ?: strings.server.defaultSwitchReason,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.outline,
                             maxLines = 2,
@@ -1150,6 +1152,7 @@ private fun ServerStatusCard(
 
 @Composable
 private fun ServerStatusBadge(status: ServerConnectionStatus) {
+    val strings = aurefinStrings()
     val bg: Color
     val fg: Color
     val label: String
@@ -1157,17 +1160,17 @@ private fun ServerStatusBadge(status: ServerConnectionStatus) {
         ServerConnectionStatus.CONNECTED -> {
             bg = MaterialTheme.colorScheme.primaryContainer
             fg = MaterialTheme.colorScheme.onPrimaryContainer
-            label = "已连接"
+            label = strings.server.statusConnected
         }
         ServerConnectionStatus.PROBING -> {
             bg = MaterialTheme.colorScheme.secondaryContainer
             fg = MaterialTheme.colorScheme.onSecondaryContainer
-            label = "正在探测..."
+            label = strings.server.statusProbing
         }
         ServerConnectionStatus.FAILED -> {
             bg = MaterialTheme.colorScheme.errorContainer
             fg = MaterialTheme.colorScheme.onErrorContainer
-            label = "连接失败"
+            label = strings.server.statusFailed
         }
     }
     Row(
@@ -1194,6 +1197,7 @@ private fun ServerStatusBadge(status: ServerConnectionStatus) {
 
 @Composable
 private fun ServerAddressListHeader(count: Int) {
+    val strings = aurefinStrings()
     Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(
@@ -1207,15 +1211,15 @@ private fun ServerAddressListHeader(count: Int) {
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "线路优先级",
+                    text = strings.server.priorityTitle,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                AurefinMediaBadge(text = "$count 条线路")
+                AurefinMediaBadge(text = strings.server.routeCountFormat.format(count))
             }
             Text(
-                text = "按 #1 → #N 顺序优先连接（建议局域网地址放 #1，VPN 或公网地址放备用）· 点击卡片立即切换",
+                text = strings.settingsServerAddressListHint,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1236,6 +1240,7 @@ private fun ServerAddressRowItem(
     onMoveDown: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val strings = aurefinStrings()
     val interactionSource = remember { MutableInteractionSource() }
     val (hoveredState, mouseHoverModifier) = rememberMouseOnlyHoverState()
     val hovered = hoveredState.value
@@ -1323,7 +1328,7 @@ private fun ServerAddressRowItem(
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                             if (isActive) {
-                                AurefinMediaBadge(text = "当前使用", emphasized = true)
+                                AurefinMediaBadge(text = strings.server.activeBadge, emphasized = true)
                             }
                         }
                         Text(
@@ -1352,7 +1357,7 @@ private fun ServerAddressRowItem(
                     Spacer(Modifier.weight(1f))
                     ServerRowIconButton(
                         icon = Icons.Rounded.ArrowUpward,
-                        contentDescription = "上移优先级",
+                        contentDescription = strings.settingsServerMoveUp,
                         enabled = index > 0,
                         size = actionBtnSize,
                         iconSize = actionIconSize,
@@ -1360,7 +1365,7 @@ private fun ServerAddressRowItem(
                     )
                     ServerRowIconButton(
                         icon = Icons.Rounded.ArrowDownward,
-                        contentDescription = "下移优先级",
+                        contentDescription = strings.settingsServerMoveDown,
                         enabled = index < totalCount - 1,
                         size = actionBtnSize,
                         iconSize = actionIconSize,
@@ -1368,7 +1373,7 @@ private fun ServerAddressRowItem(
                     )
                     ServerRowIconButton(
                         icon = Icons.Rounded.DeleteOutline,
-                        contentDescription = "删除线路",
+                        contentDescription = strings.settingsServerDelete,
                         enabled = totalCount > 1,
                         size = actionBtnSize,
                         iconSize = actionIconSize,
@@ -1414,7 +1419,7 @@ private fun ServerAddressRowItem(
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                             if (isActive) {
-                                AurefinMediaBadge(text = "当前使用", emphasized = true)
+                                AurefinMediaBadge(text = strings.server.activeBadge, emphasized = true)
                             }
                         }
                         Text(
@@ -1443,7 +1448,7 @@ private fun ServerAddressRowItem(
                     Spacer(Modifier.width(4.dp))
                     ServerRowIconButton(
                         icon = Icons.Rounded.ArrowUpward,
-                        contentDescription = "上移优先级",
+                        contentDescription = strings.settingsServerMoveUp,
                         enabled = index > 0,
                         size = actionBtnSize,
                         iconSize = actionIconSize,
@@ -1451,7 +1456,7 @@ private fun ServerAddressRowItem(
                     )
                     ServerRowIconButton(
                         icon = Icons.Rounded.ArrowDownward,
-                        contentDescription = "下移优先级",
+                        contentDescription = strings.settingsServerMoveDown,
                         enabled = index < totalCount - 1,
                         size = actionBtnSize,
                         iconSize = actionIconSize,
@@ -1459,7 +1464,7 @@ private fun ServerAddressRowItem(
                     )
                     ServerRowIconButton(
                         icon = Icons.Rounded.DeleteOutline,
-                        contentDescription = "删除线路",
+                        contentDescription = strings.settingsServerDelete,
                         enabled = totalCount > 1,
                         size = actionBtnSize,
                         iconSize = actionIconSize,
@@ -1544,6 +1549,7 @@ private fun ServerRowIconButton(
 
 @Composable
 private fun ServerLatencyBadge(probe: AddressProbeResult) {
+    val strings = aurefinStrings()
     if (probe.reachable) {
         AurefinMediaBadge(text = "${probe.latencyMs ?: 1} ms")
     } else {
@@ -1552,7 +1558,7 @@ private fun ServerLatencyBadge(probe: AddressProbeResult) {
             color = MaterialTheme.colorScheme.errorContainer,
         ) {
             Text(
-                text = "不可达",
+                text = strings.server.unreachableBadge,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer,
                 maxLines = 1,
@@ -1567,6 +1573,7 @@ private fun ServerAddAddressCard(
     manager: ServerAddressManager,
     isCompact: Boolean = false,
 ) {
+    val strings = aurefinStrings()
     var newLabel by remember { mutableStateOf("") }
     var newUrl by remember { mutableStateOf("") }
     var formError by remember { mutableStateOf<String?>(null) }
@@ -1587,8 +1594,8 @@ private fun ServerAddAddressCard(
 
     Box(modifier = Modifier.widthIn(max = SettingsContentMaxWidth).fillMaxWidth()) {
         SettingsCard(
-            title = "添加备用线路",
-            subtitle = "支持局域网、VPN 组网或公网域名（自动补全 http:// 前缀并去除末尾斜杠）",
+            title = strings.server.addCardTitle,
+            subtitle = strings.settingsServerAddSubtitle,
             icon = Icons.Rounded.Add,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1603,8 +1610,8 @@ private fun ServerAddAddressCard(
                                 newLabel = it
                                 formError = null
                             },
-                            label = { Text("备注（可选）") },
-                            placeholder = { Text("如：VPN / 备用") },
+                            label = { Text(strings.server.labelOptional) },
+                            placeholder = { Text(strings.settingsServerLabelPlaceholder) },
                             singleLine = true,
                             shape = RoundedCornerShape(16.dp),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -1619,8 +1626,8 @@ private fun ServerAddAddressCard(
                                 newUrl = it
                                 formError = null
                             },
-                            label = { Text("服务器地址") },
-                            placeholder = { Text("http://192.168.x.x:8096") },
+                            label = { Text(strings.settingsServerUrlField) },
+                            placeholder = { Text(strings.server.urlPlaceholder) },
                             singleLine = true,
                             shape = RoundedCornerShape(16.dp),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -1642,8 +1649,8 @@ private fun ServerAddAddressCard(
                                 newLabel = it
                                 formError = null
                             },
-                            label = { Text("备注（可选）") },
-                            placeholder = { Text("如：VPN / 备用") },
+                            label = { Text(strings.server.labelOptional) },
+                            placeholder = { Text(strings.settingsServerLabelPlaceholder) },
                             singleLine = true,
                             shape = RoundedCornerShape(16.dp),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -1658,8 +1665,8 @@ private fun ServerAddAddressCard(
                                 newUrl = it
                                 formError = null
                             },
-                            label = { Text("服务器地址") },
-                            placeholder = { Text("http://192.168.x.x:8096") },
+                            label = { Text(strings.settingsServerUrlField) },
+                            placeholder = { Text(strings.server.urlPlaceholder) },
                             singleLine = true,
                             shape = RoundedCornerShape(16.dp),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -1698,14 +1705,14 @@ private fun ServerAddAddressCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "添加后会自动探测该线路连通性并保存到本地",
+                        text = strings.server.addHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(12.dp))
                     AurefinMorphingButton(
-                        text = "添加线路",
+                        text = strings.settingsServerAddButton,
                         icon = Icons.Rounded.Add,
                         onClick = submitAddress,
                     )
@@ -1852,8 +1859,9 @@ private fun SettingsToggleRow(
                     },
                     label = "toggleStatusText_$title",
                 ) { on ->
+                    val s = aurefinStrings()
                     Text(
-                        text = if (on) "已开启" else "已关闭",
+                        text = if (on) s.server.stateEnabled else s.server.stateDisabled,
                         style = MaterialTheme.typography.labelSmall,
                         color = statusColor,
                     )
@@ -1957,6 +1965,7 @@ private fun AurefinSwitch(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FontLicenseNoticeCard() {
+    val strings = aurefinStrings()
     var expanded by remember { mutableStateOf(false) }
     var selectedFamily by remember { mutableStateOf("googleSans") }
     val licenseText by produceState(initialValue = "", selectedFamily, expanded) {
@@ -1988,7 +1997,7 @@ private fun FontLicenseNoticeCard() {
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "开源字体与许可",
+                    text = strings.server.fontLicensesTitle,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -1999,7 +2008,7 @@ private fun FontLicenseNoticeCard() {
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = if (expanded) "收起许可全文" else "查看 OFL 全文",
+                        text = if (expanded) strings.server.fontLicensesHide else strings.server.fontLicensesShow,
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
@@ -2015,7 +2024,7 @@ private fun FontLicenseNoticeCard() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "字体均为未修改原版分发；完整版权与 OFL 1.1 许可证文本已随字体文件一同打包。",
+                text = strings.server.fontLicensesHint,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline,
             )
@@ -2047,7 +2056,7 @@ private fun FontLicenseNoticeCard() {
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = licenseText.ifBlank { "正在读取许可证..." },
+                            text = licenseText.ifBlank { strings.server.fontLicensesLoading },
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
                             lineHeight = 14.sp,
@@ -2366,7 +2375,7 @@ private fun AboutAndUpdateContent(
                                                                             .onFailure { onErrorChange(it.message) }
                                                                     }.onFailure { err ->
                                                                         onDownloadingChange(false)
-                                                                        onErrorChange(err.message ?: "下载失败")
+                                                                        onErrorChange(err.message ?: strings.server.downloadFailed)
                                                                     }
                                                                 }
                                                             },

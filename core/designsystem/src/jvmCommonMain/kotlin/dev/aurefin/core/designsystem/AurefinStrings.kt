@@ -53,6 +53,7 @@ data class AurefinStrings(
     val navCollapseRail: String,
     val navExpandRail: String,
     val signOut: String,
+    val sessionExpiredNotice: String,
     val back: String,
     val close: String,
     val cancel: String,
@@ -211,6 +212,11 @@ data class AurefinStrings(
     val shortcutStats: String,
     val shortcutHelp: String,
     val shortcutEsc: String,
+
+    val server: AurefinServerStrings = ZhCnServerStrings,
+    val detail: AurefinDetailStrings = ZhCnDetailStrings,
+    val browse: AurefinBrowseStrings = ZhCnBrowseStrings,
+    val player: AurefinPlayerStrings = ZhCnPlayerStrings,
 )
 
 val ZhCnStrings = AurefinStrings(
@@ -305,6 +311,7 @@ val ZhCnStrings = AurefinStrings(
     loginPasswordPlaceholder = "留空以无密码登录",
     loginSubmit = "连接并登录",
     loginSubmitting = "正在连接...",
+    sessionExpiredNotice = "登录状态已过期，请重新登录",
 
     homeContinueWatching = "继续观看",
     homeNextUp = "接下来看",
@@ -369,6 +376,10 @@ val ZhCnStrings = AurefinStrings(
     shortcutStats = "实时播放诊断 (Stats for Nerds)",
     shortcutHelp = "显示 / 隐藏快捷键说明",
     shortcutEsc = "关闭面板 → 退出全屏 → 返回",
+    server = ZhCnServerStrings,
+    detail = ZhCnDetailStrings,
+    browse = ZhCnBrowseStrings,
+    player = ZhCnPlayerStrings,
 )
 
 val EnStrings = AurefinStrings(
@@ -463,6 +474,7 @@ val EnStrings = AurefinStrings(
     loginPasswordPlaceholder = "Leave blank if no password",
     loginSubmit = "Connect & Sign In",
     loginSubmitting = "Connecting...",
+    sessionExpiredNotice = "Session expired, please sign in again",
 
     homeContinueWatching = "Continue Watching",
     homeNextUp = "Next Up",
@@ -527,6 +539,10 @@ val EnStrings = AurefinStrings(
     shortcutStats = "Live Playback Stats (Stats for Nerds)",
     shortcutHelp = "Show / Hide Shortcuts Help",
     shortcutEsc = "Close Panel → Exit Fullscreen → Back",
+    server = EnServerStrings,
+    detail = EnDetailStrings,
+    browse = EnBrowseStrings,
+    player = EnPlayerStrings,
 )
 
 val JaStrings = AurefinStrings(
@@ -621,6 +637,7 @@ val JaStrings = AurefinStrings(
     loginPasswordPlaceholder = "パスワードなしの場合は空欄",
     loginSubmit = "接続してサインイン",
     loginSubmitting = "接続中...",
+    sessionExpiredNotice = "ログインの有効期限が切れました。再度サインインしてください",
 
     homeContinueWatching = "視聴を再開",
     homeNextUp = "次のエピソード",
@@ -685,7 +702,16 @@ val JaStrings = AurefinStrings(
     shortcutStats = "再生診断情報 (Stats for Nerds)",
     shortcutHelp = "ショートカット一覧の表示 / 非表示",
     shortcutEsc = "パネルを閉じる → フルスクリーン解除 → 戻る",
+    server = JaServerStrings,
+    detail = JaDetailStrings,
+    browse = JaBrowseStrings,
+    player = JaPlayerStrings,
 )
+
+object AurefinStringsRuntime {
+    @Volatile
+    var current: AurefinStrings = ZhCnStrings
+}
 
 val LocalAurefinStrings = staticCompositionLocalOf<AurefinStrings> { ZhCnStrings }
 

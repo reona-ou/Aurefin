@@ -1,5 +1,7 @@
 package dev.aurefin.feature.detail
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,7 +90,7 @@ fun DetailPreviewScreen(
                     .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)),
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = aurefinStrings().back)
             }
 
             Spacer(Modifier.height(110.dp))
@@ -135,7 +137,7 @@ fun DetailPreviewScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         AurefinMorphingButton(
-                            text = if (item.progressFraction > 0.01f) "继续播放" else "播放",
+                            text = if (item.progressFraction > 0.01f) aurefinStrings().detailResume else aurefinStrings().detailPlay,
                             icon = Icons.Rounded.PlayArrow,
                             onClick = { onPlay(item) },
                         )
@@ -146,7 +148,7 @@ fun DetailPreviewScreen(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Text(
-                            text = "Phase 1 骨架预览 · Phase 2 将接入 HCT 动态沉浸配色、完整剧情简介、季/集列表与多版本/音轨字幕预选。",
+                            text = aurefinStrings().detail.previewHint,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),

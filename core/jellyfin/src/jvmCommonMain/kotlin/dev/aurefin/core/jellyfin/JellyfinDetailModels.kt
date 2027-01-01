@@ -12,6 +12,7 @@ data class JellyfinStreamTrack(
     val isDefault: Boolean,
     val isForced: Boolean,
     val isExternal: Boolean,
+    val bitRateBps: Long? = null,
 )
 
 data class JellyfinMediaSourceOption(

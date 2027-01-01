@@ -1,5 +1,7 @@
 package dev.aurefin.feature.detail
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,13 +87,13 @@ internal fun PlaylistActionPanel(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "播放列表",
+                        text = aurefinStrings().detail.playlistDialogTitle,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     AurefinExpressiveIconButton(
                         icon = Icons.Rounded.Close,
-                        contentDescription = "关闭",
+                        contentDescription = aurefinStrings().close,
                         onClick = onDismiss,
                     )
                 }
@@ -131,7 +133,7 @@ internal fun PlaylistActionPanel(
                     OutlinedTextField(
                         value = newName,
                         onValueChange = { newName = it },
-                        placeholder = { Text("新建播放列表名称") },
+                        placeholder = { Text(aurefinStrings().detail.newPlaylistPlaceholder) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
@@ -148,7 +150,7 @@ internal fun PlaylistActionPanel(
                         },
                         enabled = newName.isNotBlank() && !state.isCreating,
                     ) {
-                        Text(if (state.isCreating) "创建中…" else "新建并添加")
+                        Text(if (state.isCreating) aurefinStrings().detail.creating else aurefinStrings().detail.createAndAdd)
                     }
                 }
 
@@ -173,7 +175,7 @@ internal fun PlaylistActionPanel(
                                 .padding(vertical = 16.dp),
                         ) {
                             Text(
-                                text = state.errorMessage ?: "还没有播放列表，可在上方新建",
+                                text = state.errorMessage ?: aurefinStrings().detail.noPlaylistsHint,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (state.errorMessage != null) {
                                     MaterialTheme.colorScheme.error
@@ -183,7 +185,7 @@ internal fun PlaylistActionPanel(
                             )
                             if (state.errorMessage != null) {
                                 FilledTonalButton(onClick = onRetry) {
-                                    Text("重试")
+                                    Text(aurefinStrings().retry)
                                 }
                             }
                         }
@@ -217,7 +219,7 @@ internal fun PlaylistActionPanel(
                                         )
                                         playlist.itemCount?.let { count ->
                                             Text(
-                                                text = "$count 项",
+                                                text = aurefinStrings().detail.itemCountFormat.format(count),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -226,10 +228,10 @@ internal fun PlaylistActionPanel(
                                     when {
                                         busy -> AurefinMorphingLoadingIndicator(size = 22.dp)
                                         contains -> FilledTonalButton(onClick = { onRemove(playlist.id) }) {
-                                            Text("移除")
+                                            Text(aurefinStrings().detail.remove)
                                         }
                                         else -> FilledTonalButton(onClick = { onAdd(playlist.id) }) {
-                                            Text("添加")
+                                            Text(aurefinStrings().detail.add)
                                         }
                                     }
                                 }

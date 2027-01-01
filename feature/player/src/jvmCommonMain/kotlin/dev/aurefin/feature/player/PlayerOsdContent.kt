@@ -1,5 +1,8 @@
 package dev.aurefin.feature.player
 
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -362,7 +365,7 @@ fun PlayerOsdContent(
                 ) {
                     AurefinExpressiveIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回",
+                        contentDescription = aurefinStrings().back,
                         onClick = onBack,
                         size = 42.dp,
                         iconSize = 22.dp,
@@ -426,7 +429,7 @@ fun PlayerOsdContent(
                             }
                             AurefinExpressiveIconButton(
                                 icon = Icons.Rounded.Keyboard,
-                                contentDescription = "快捷键说明 (H / ?)",
+                                contentDescription = aurefinStrings().player.shortcutsCd,
                                 onClick = { controller.toggleShortcutsHelp() },
                                 selected = uiState.showShortcutsHelp,
                                 size = 40.dp,
@@ -437,7 +440,7 @@ fun PlayerOsdContent(
                         if (isNarrow) {
                             AurefinExpressiveIconButton(
                                 icon = Icons.Rounded.Info,
-                                contentDescription = if (isTouch) "播放信息" else "播放信息 (I)",
+                                contentDescription = if (isTouch) aurefinStrings().player.infoCd else aurefinStrings().player.infoShortcutCd,
                                 onClick = { controller.toggleStatsOverlay(isTouch = isTouch) },
                                 selected = uiState.showStatsOverlay,
                                 size = 40.dp,
@@ -448,7 +451,7 @@ fun PlayerOsdContent(
                         if (supportsFullscreenToggle) {
                             AurefinExpressiveIconButton(
                                 icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                contentDescription = if (isFullscreen) "退出全屏" else "全屏",
+                                contentDescription = if (isFullscreen) aurefinStrings().player.exitFullscreen else aurefinStrings().player.enterFullscreen,
                                 onClick = onToggleFullscreen,
                                 size = 40.dp,
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
@@ -497,7 +500,7 @@ fun PlayerOsdContent(
         ) {
             AurefinExpressiveIconButton(
                 icon = if (uiState.isScreenLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                contentDescription = if (uiState.isScreenLocked) "解锁屏幕" else "锁定屏幕防误触",
+                contentDescription = if (uiState.isScreenLocked) aurefinStrings().player.unlockScreen else aurefinStrings().player.lockScreen,
                 onClick = { controller.toggleScreenLock() },
                 selected = uiState.isScreenLocked,
                 size = 48.dp,
@@ -529,7 +532,7 @@ fun PlayerOsdContent(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = String.format(Locale.US, "%.1f× 倍速中", activeHud.speed),
+                        text = String.format(Locale.US, aurefinStrings().player.speedHoldFormat, activeHud.speed),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -591,7 +594,7 @@ fun PlayerOsdContent(
                 if (uiState.launch.episodeQueue.size > 1 && !isVeryNarrow) {
                     AurefinExpressiveIconButton(
                         icon = Icons.Rounded.SkipPrevious,
-                        contentDescription = "上一集 (P)",
+                        contentDescription = aurefinStrings().player.prevEpisodeCd,
                         onClick = { controller.playPreviousEpisode() },
                         enabled = uiState.hasPreviousEpisode,
                         size = if (isShortHeight) 44.dp else 48.dp,
@@ -603,7 +606,7 @@ fun PlayerOsdContent(
 
                 AurefinExpressiveIconButton(
                     icon = Icons.Rounded.Replay10,
-                    contentDescription = "快退 10 秒",
+                    contentDescription = aurefinStrings().player.rewind10Cd,
                     onClick = { controller.seekRelative(-10.0) },
                     size = if (compactCenter) 46.dp else 54.dp,
                     iconSize = if (compactCenter) 26.dp else 30.dp,
@@ -620,7 +623,7 @@ fun PlayerOsdContent(
 
                 AurefinExpressiveIconButton(
                     icon = Icons.Rounded.Forward10,
-                    contentDescription = "快进 10 秒",
+                    contentDescription = aurefinStrings().player.forward10Cd,
                     onClick = { controller.seekRelative(10.0) },
                     size = if (compactCenter) 46.dp else 54.dp,
                     iconSize = if (compactCenter) 26.dp else 30.dp,
@@ -631,7 +634,7 @@ fun PlayerOsdContent(
                 if (uiState.launch.episodeQueue.size > 1 && !isVeryNarrow) {
                     AurefinExpressiveIconButton(
                         icon = Icons.Rounded.SkipNext,
-                        contentDescription = "下一集 (N)",
+                        contentDescription = aurefinStrings().player.nextEpisodeCd,
                         onClick = { controller.playNextEpisode() },
                         enabled = uiState.hasNextEpisode,
                         size = if (isShortHeight) 44.dp else 48.dp,
@@ -654,7 +657,7 @@ fun PlayerOsdContent(
                 !mpvState.isNativeAvailable -> {
                     MpvUnavailableCard(
                         title = uiState.launch.title,
-                        reason = mpvState.unavailableReason ?: "未检测到 libmpv-2.dll",
+                        reason = mpvState.unavailableReason ?: aurefinStrings().player.libmpvMissing,
                         planUrl = uiState.plan?.streamUrl,
                         onBack = onBack,
                     )
@@ -683,7 +686,7 @@ fun PlayerOsdContent(
                             // readbacks on Windows transparent overlay windows during ARM64 buffering.
                             LowFrequencyBufferingDots()
                             Text(
-                                text = if (uiState.isLoadingPlan) "正在与 Jellyfin 协商 Direct Play..." else "正在缓冲硬件解码流...",
+                                text = if (uiState.isLoadingPlan) aurefinStrings().player.negotiatingDirectPlay else aurefinStrings().player.bufferingHwStream,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -876,7 +879,7 @@ fun PlayerOsdContent(
                         ) {
                             AurefinExpressiveIconButton(
                                 icon = if (mpvState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (mpvState.isPlaying) "暂停 (Space)" else "播放 (Space)",
+                                contentDescription = if (mpvState.isPlaying) aurefinStrings().player.pauseSpace else aurefinStrings().player.playSpace,
                                 onClick = { controller.togglePlayPause() },
                                 size = if (isVeryNarrow) 36.dp else 40.dp,
                                 iconSize = 22.dp,
@@ -901,7 +904,7 @@ fun PlayerOsdContent(
                             if (uiState.launch.episodeQueue.size > 1) {
                                 AurefinExpressiveIconButton(
                                     icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                    contentDescription = "播放队列 (G)",
+                                    contentDescription = aurefinStrings().player.queueCd,
                                     selected = uiState.activeDrawer == PlayerDrawerTab.QUEUE,
                                     onClick = { controller.toggleDrawer(PlayerDrawerTab.QUEUE) },
                                     size = if (isVeryNarrow) 36.dp else 40.dp,
@@ -912,7 +915,7 @@ fun PlayerOsdContent(
                             if (uiState.chapters.size > 1) {
                                 AurefinExpressiveIconButton(
                                     icon = Icons.Rounded.Bookmarks,
-                                    contentDescription = "章节 (B)",
+                                    contentDescription = aurefinStrings().player.chaptersCd,
                                     selected = uiState.activeDrawer == PlayerDrawerTab.CHAPTERS,
                                     onClick = { controller.toggleDrawer(PlayerDrawerTab.CHAPTERS) },
                                     size = if (isVeryNarrow) 36.dp else 40.dp,
@@ -923,14 +926,14 @@ fun PlayerOsdContent(
                             if (!isNarrow) {
                                 AurefinExpressiveIconButton(
                                     icon = Icons.Rounded.AspectRatio,
-                                    contentDescription = "画面比例：${mpvState.aspectRatioMode.displayLabel} (Z)",
+                                    contentDescription = aurefinStrings().player.aspectRatioCdFormat.format(mpvState.aspectRatioMode.displayLabel),
                                     onClick = { controller.cycleAspectRatioMode() },
                                     size = 40.dp,
                                     containerColor = Color.White.copy(alpha = 0.12f),
                                     contentColor = Color.White,
                                 )
                                 OsdActionPill(
-                                    label = "信息",
+                                    label = aurefinStrings().player.infoLabel,
                                     icon = Icons.Rounded.Info,
                                     selected = uiState.showStatsOverlay,
                                     onClick = { controller.toggleStatsOverlay(isTouch = isTouch) },
@@ -944,7 +947,7 @@ fun PlayerOsdContent(
                             if (isNarrow) {
                                 AurefinExpressiveIconButton(
                                     icon = Icons.Rounded.Subtitles,
-                                    contentDescription = "音轨 / 字幕",
+                                    contentDescription = aurefinStrings().player.tracksSubtitlesLabel,
                                     selected = uiState.activeDrawer == PlayerDrawerTab.TRACKS,
                                     onClick = { controller.toggleDrawer(PlayerDrawerTab.TRACKS) },
                                     size = if (isVeryNarrow) 36.dp else 40.dp,
@@ -953,7 +956,7 @@ fun PlayerOsdContent(
                                 )
                             } else {
                                 OsdActionPill(
-                                    label = "音轨 / 字幕",
+                                    label = aurefinStrings().player.tracksSubtitlesLabel,
                                     icon = Icons.Rounded.Subtitles,
                                     selected = uiState.activeDrawer == PlayerDrawerTab.TRACKS,
                                     onClick = { controller.toggleDrawer(PlayerDrawerTab.TRACKS) },
@@ -961,7 +964,7 @@ fun PlayerOsdContent(
                             }
                             AurefinExpressiveIconButton(
                                 icon = Icons.Rounded.Tune,
-                                contentDescription = "解码与设置",
+                                contentDescription = aurefinStrings().player.decodeSettingsCd,
                                 selected = uiState.activeDrawer == PlayerDrawerTab.SETTINGS,
                                 onClick = { controller.toggleDrawer(PlayerDrawerTab.SETTINGS) },
                                 size = if (isVeryNarrow) 36.dp else 40.dp,
@@ -971,7 +974,7 @@ fun PlayerOsdContent(
                             if (supportsFullscreenToggle) {
                                 AurefinExpressiveIconButton(
                                     icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                    contentDescription = if (isFullscreen) "退出全屏 (F)" else "全屏 (F)",
+                                    contentDescription = if (isFullscreen) aurefinStrings().player.exitFullscreenShortcut else aurefinStrings().player.enterFullscreenShortcut,
                                     onClick = onToggleFullscreen,
                                     size = if (isVeryNarrow) 36.dp else 40.dp,
                                     containerColor = Color.White.copy(alpha = 0.12f),
@@ -1015,6 +1018,9 @@ fun PlayerOsdContent(
                 episodeQueue = uiState.launch.episodeQueue,
                 currentQueueIndex = uiState.launch.currentQueueIndex,
                 qualityPreset = uiState.qualityPreset,
+                codecPreference = uiState.codecPreference,
+                bitrateLimit = uiState.bitrateLimit,
+                hardwareCapabilities = uiState.hardwareCapabilities,
                 hardwareCapabilitiesSummary = uiState.hardwareCapabilitiesSummary,
                 autoSkipIntro = uiState.autoSkipIntro,
                 autoSkipOutro = uiState.autoSkipOutro,
@@ -1034,6 +1040,9 @@ fun PlayerOsdContent(
                 onSelectSpeed = { spd -> controller.setSpeed(spd) },
                 onSelectAspectRatio = { mode -> controller.setAspectRatioMode(mode) },
                 onSelectQualityPreset = { preset -> controller.selectQualityPreset(preset) },
+                onSelectCodecPreference = { codec -> controller.selectCodecPreference(codec) },
+                onSelectBitrateLimit = { limit -> controller.selectBitrateLimit(limit) },
+                onResetTranscodeAuto = { controller.resetTranscodeToAuto() },
                 onSelectHwdec = { mode -> controller.setHardwareDecodeMode(mode) },
                 onSelectRenderQuality = { mode -> controller.setRenderQualityMode(mode) },
                 onToggleHdrComputePeak = { controller.toggleHdrComputePeak() },
@@ -1087,7 +1096,7 @@ private fun OsdSystemStatusPill(
                 ) {
                     Icon(
                         imageVector = batteryIcon,
-                        contentDescription = if (battery.isCharging) "充电中 ${battery.levelPercent}%" else "电量 ${battery.levelPercent}%",
+                        contentDescription = if (battery.isCharging) aurefinStrings().player.chargingPercentFormat.format(battery.levelPercent) else aurefinStrings().player.batteryPercentFormat.format(battery.levelPercent),
                         tint = batteryTint,
                         modifier = Modifier.size(if (compact) 15.dp else 16.dp),
                     )
@@ -1211,7 +1220,7 @@ private fun ExpressivePlayPauseButton(
             ) { playing ->
                 Icon(
                     imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (playing) "暂停" else "播放",
+                    contentDescription = if (playing) aurefinStrings().player.pause else aurefinStrings().player.play,
                     modifier = Modifier.size(if (prominent && !compact) 36.dp else 28.dp),
                 )
             }
@@ -1236,7 +1245,7 @@ private fun VolumeControlCluster(
             } else {
                 Icons.AutoMirrored.Rounded.VolumeUp
             },
-            contentDescription = if (mpvState.isMuted) "取消静音 (M)" else "静音 (M)",
+            contentDescription = if (mpvState.isMuted) aurefinStrings().player.unmuteCd else aurefinStrings().player.muteCd,
             onClick = onToggleMute,
             size = 40.dp,
             containerColor = Color.White.copy(alpha = 0.12f),
@@ -1360,7 +1369,7 @@ private fun PlaybackErrorCard(
             modifier = Modifier.padding(24.dp),
         ) {
             Text(
-                text = "播放出现异常",
+                text = aurefinStrings().player.playbackErrorTitle,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.error,
@@ -1374,10 +1383,10 @@ private fun PlaybackErrorCard(
                 Button(onClick = onRetry) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("重试")
+                    Text(aurefinStrings().retry)
                 }
                 FilledTonalButton(onClick = onBack) {
-                    Text("返回详情页")
+                    Text(aurefinStrings().player.backToDetails)
                 }
             }
         }
@@ -1402,7 +1411,7 @@ fun MpvUnavailableCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.padding(28.dp),
         ) {
-            AurefinMediaBadge(text = "libmpv 原生库待部署", emphasized = true)
+            AurefinMediaBadge(text = aurefinStrings().player.stubBadge, emphasized = true)
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
@@ -1424,7 +1433,7 @@ fun MpvUnavailableCard(
                     modifier = Modifier.padding(12.dp),
                 ) {
                     Text(
-                        text = "部署方式：将 shinchiro mpv-winbuild-cmake 的 libmpv-2.dll 放入以下目录后重启：",
+                        text = aurefinStrings().player.stubDeployHint,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -1437,14 +1446,14 @@ fun MpvUnavailableCard(
             }
             if (!planUrl.isNullOrBlank()) {
                 Text(
-                    text = "Jellyfin Direct Play 协商已就绪，放好 DLL 后即可零拷贝 4K HDR 硬解直出。",
+                    text = aurefinStrings().player.stubReadyHint,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.tertiary,
                 )
             }
             Spacer(Modifier.height(4.dp))
             Button(onClick = onBack) {
-                Text("返回")
+                Text(aurefinStrings().back)
             }
         }
     }
@@ -1484,9 +1493,9 @@ internal fun buildLiveHeaderSummary(
             if (compact) {
                 val hw = mpvState.hardwareDecoder.trim().lowercase()
                 val isSw = hw.isBlank() || hw == "no" || hw == "none" || hw == "sw" || hw == "software"
-                add(if (isSw) "软解" else "硬解")
+                add(if (isSw) AurefinStringsRuntime.current.player.decodeSw else AurefinStringsRuntime.current.player.decodeHw)
             } else {
-                add("解码 ${mpvState.hardwareDecoder}")
+                add(AurefinStringsRuntime.current.player.decodePrefixFormat.format(mpvState.hardwareDecoder))
             }
         }
     }
@@ -1536,14 +1545,26 @@ private fun PlayerStatsOverlayCard(
             append("-")
         }
         if (stats.displayFps > 1.0) {
-            append(String.format(Locale.US, " (屏 %.1f Hz)", stats.displayFps))
+            append(String.format(Locale.US, aurefinStrings().player.displayHzFormat, stats.displayFps))
         }
     }
 
-    val videoBitrateText = if (stats.videoBitrateBps > 0L) {
-        String.format(Locale.US, "%.2f Mbps", stats.videoBitrateBps / 1_000_000.0)
-    } else {
-        "-"
+    val fallbackSourceVideoBps = plan?.sourceVideoBitrateBps?.takeIf { it > 0L } ?: 0L
+    val videoBitrateLabel: String
+    val videoBitrateText: String
+    when {
+        stats.videoBitrateBps > 0L -> {
+            videoBitrateLabel = if (stats.videoBitrateIsMuxed) aurefinStrings().player.bitrateMuxedHls else aurefinStrings().player.bitrateLiveVideo
+            videoBitrateText = String.format(Locale.US, "%.2f Mbps", stats.videoBitrateBps / 1_000_000.0)
+        }
+        fallbackSourceVideoBps > 0L -> {
+            videoBitrateLabel = aurefinStrings().player.bitrateSourceVideo
+            videoBitrateText = String.format(Locale.US, "%.2f Mbps", fallbackSourceVideoBps / 1_000_000.0)
+        }
+        else -> {
+            videoBitrateLabel = aurefinStrings().player.bitrateLiveVideo
+            videoBitrateText = "-"
+        }
     }
 
     val audioText = buildList {
@@ -1560,8 +1581,11 @@ private fun PlayerStatsOverlayCard(
         if (stats.audioSampleRate > 0) {
             add(String.format(Locale.US, "%.1f kHz", stats.audioSampleRate / 1000.0))
         }
-        if (stats.audioBitrateBps > 0L) {
-            add("${stats.audioBitrateBps / 1000} kbps")
+        val effectiveAudioBps = stats.audioBitrateBps.takeIf { it > 0L }
+        val fallbackAudioBps = plan?.sourceAudioBitrateBps()
+        when {
+            effectiveAudioBps != null -> add("${effectiveAudioBps / 1000} kbps")
+            fallbackAudioBps != null -> add("${fallbackAudioBps / 1000} kbps${aurefinStrings().player.sourceSuffix}")
         }
     }.joinToString(" · ").ifBlank { "-" }
 
@@ -1606,14 +1630,14 @@ private fun PlayerStatsOverlayCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "实时播放信息",
+                        text = aurefinStrings().player.statsTitle,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = titleColor,
                     )
                 }
                 Text(
-                    text = if (isTouch) "关闭" else "按 I 关闭",
+                    text = if (isTouch) aurefinStrings().close else aurefinStrings().player.statsPressIToClose,
                     style = MaterialTheme.typography.labelSmall,
                     color = accentColor,
                     modifier = Modifier
@@ -1623,15 +1647,15 @@ private fun PlayerStatsOverlayCard(
                 )
             }
 
-            StatsMetricRow("传输 / 容器", listOfNotNull(plan?.playMethod?.displayLabel, plan?.container).joinToString(" · ").ifBlank { "-" }, labelColor, valueColor)
-            StatsMetricRow("渲染 / 硬解", "${mpvState.backendName} · ${stats.hwdecCurrent}", labelColor, valueColor)
-            StatsMetricRow("视频规格", "$resolutionText ($codecText)", labelColor, valueColor)
-            StatsMetricRow("动态范围 / 色域", colorText, labelColor, valueColor)
-            StatsMetricRow("帧率 / 刷新率", fpsText, labelColor, valueColor)
-            StatsMetricRow("实时视频码率", videoBitrateText, labelColor, valueColor)
-            StatsMetricRow("音频流", audioText, labelColor, valueColor)
-            StatsMetricRow("丢帧 (VO / 解码)", "${stats.droppedFramesVo} / ${stats.droppedFramesDecoder}", labelColor, valueColor)
-            StatsMetricRow("网络缓冲", String.format(Locale.US, "%.1f 秒", bufferedTenths / 10.0), labelColor, valueColor)
+            StatsMetricRow(aurefinStrings().player.statsTransportContainer, plan?.transportContainerLabel ?: "-", labelColor, valueColor)
+            StatsMetricRow(aurefinStrings().player.statsRenderHwdec, "${mpvState.backendName} · ${stats.hwdecCurrent}", labelColor, valueColor)
+            StatsMetricRow(aurefinStrings().player.statsVideoSpecs, "$resolutionText ($codecText)", labelColor, valueColor)
+            StatsMetricRow(aurefinStrings().player.statsColorRange, colorText, labelColor, valueColor)
+            StatsMetricRow(aurefinStrings().player.statsFpsRefresh, fpsText, labelColor, valueColor)
+            StatsMetricRow(videoBitrateLabel, videoBitrateText, labelColor, valueColor)
+            StatsMetricRow(aurefinStrings().player.statsAudioStream, audioText, labelColor, valueColor)
+            StatsMetricRow(aurefinStrings().player.statsDroppedFrames, "${stats.droppedFramesVo} / ${stats.droppedFramesDecoder}", labelColor, valueColor)
+            StatsMetricRow(aurefinStrings().player.statsBuffer, String.format(Locale.US, aurefinStrings().player.secondsFormat, bufferedTenths / 10.0), labelColor, valueColor)
         }
     }
 }
@@ -1674,7 +1698,7 @@ private fun SkipSegmentFloatingPill(
 ) {
     val isTouch = LocalInputMode.current.isTouchLike
     val label = if (segment.type == JellyfinMediaSegmentType.OUTRO && hasNextEpisode) {
-        "跳过片尾 · 下一集"
+        aurefinStrings().player.skipOutroNextEpisode
     } else {
         segment.type.skipActionLabel
     }
@@ -1725,7 +1749,7 @@ private fun SkipSegmentFloatingPill(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "忽略跳过提示",
+                    contentDescription = aurefinStrings().player.dismissSkipHint,
                     modifier = Modifier.size(if (isTouch) 20.dp else 16.dp),
                 )
             }
@@ -1758,7 +1782,7 @@ private fun NextEpisodeCountdownCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "${countdownSeconds} 秒后播放下一集",
+                    text = aurefinStrings().player.nextEpisodeCountdownFormat.format(countdownSeconds),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
@@ -1785,10 +1809,10 @@ private fun NextEpisodeCountdownCard(
                 ) {
                     Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("立即播放")
+                    Text(aurefinStrings().player.playImmediately)
                 }
                 FilledTonalButton(onClick = onCancel) {
-                    Text("取消")
+                    Text(aurefinStrings().cancel)
                 }
             }
         }
@@ -1843,7 +1867,7 @@ private fun PlayerGestureHudCenterPill(
                     }
                     Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(22.dp))
                     Text(
-                        text = "音量 ${hud.percent}%",
+                        text = aurefinStrings().player.volumeHudFormat.format(hud.percent),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = contentColor,
@@ -1858,7 +1882,7 @@ private fun PlayerGestureHudCenterPill(
                     }
                     Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(22.dp))
                     Text(
-                        text = "亮度 ${hud.percent}%",
+                        text = aurefinStrings().player.brightnessHudFormat.format(hud.percent),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = contentColor,
@@ -1887,15 +1911,15 @@ private fun PlayerShortcutsHelpCard(onClose: () -> Unit) {
         listOf(
             "Space / K" to strings.shortcutPlayPause,
             "← / → (J / L)" to strings.shortcutSeek,
-            ", / ." to "微调进度 -1s / +1s",
-            "0 ~ 9" to "按百分比跳转 (0% ~ 90%)",
+            ", / ." to strings.player.shortcutFineSeek,
+            "0 ~ 9" to strings.player.shortcutPercentSeek,
             "↑ / ↓ / Wheel" to strings.shortcutVolume,
             "M" to strings.shortcutMute,
             "F / F11 / 2x" to strings.shortcutFullscreen,
             "[ / ] / Backspace" to strings.shortcutSpeed,
-            "Z" to "循环切换画面比例",
+            "Z" to strings.player.shortcutAspectCycle,
             "A / S" to strings.shortcutTracks,
-            "B / G" to "章节 / 剧集播放列表",
+            "B / G" to strings.player.shortcutChaptersQueue,
             "C / V" to strings.shortcutSubtitles,
             "N / P (PgDn/PgUp)" to strings.shortcutNextPrev,
             "Enter / Tab" to strings.shortcutSkipOrNext,

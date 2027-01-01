@@ -81,4 +81,6 @@ data class PlayerPreferences(
     val aspectRatioModeCode: String = "fit",
     val hdrComputePeak: Boolean = false,
     val renderQualityModeCode: String = "fast",
+    val transcodeCodecModeCode: String = "auto",
+    val transcodeBitrateCode: String = "auto",
 )

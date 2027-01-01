@@ -2,9 +2,12 @@ package dev.aurefin.feature.player
 
 import androidx.compose.runtime.Immutable
 import dev.aurefin.core.designsystem.InputMode
+import dev.aurefin.core.jellyfin.ClientHardwareDecodeCapabilities
 import dev.aurefin.core.jellyfin.JellyfinChapterMarker
 import dev.aurefin.core.jellyfin.JellyfinMediaSegment
 import dev.aurefin.core.jellyfin.JellyfinPlaybackPlan
+import dev.aurefin.core.jellyfin.PlaybackBitrateLimit
+import dev.aurefin.core.jellyfin.PlaybackCodecPreference
 import dev.aurefin.core.jellyfin.PlaybackQualityPreset
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -92,6 +95,9 @@ data class PlayerUiState(
     val gestureHud: PlayerGestureHud? = null,
     val toastMessage: String? = null,
     val qualityPreset: PlaybackQualityPreset = PlaybackQualityPreset.AUTO_HARDWARE,
+    val codecPreference: PlaybackCodecPreference = PlaybackCodecPreference.AUTO,
+    val bitrateLimit: PlaybackBitrateLimit = PlaybackBitrateLimit.AUTO,
+    val hardwareCapabilities: ClientHardwareDecodeCapabilities = ClientHardwareDecodeCapabilities(),
     val hardwareCapabilitiesSummary: String = "",
 ) {
     val hasPreviousEpisode: Boolean

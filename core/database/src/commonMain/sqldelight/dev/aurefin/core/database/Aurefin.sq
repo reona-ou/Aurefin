@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS server_session (
     PRIMARY KEY (server_id, user_id)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_server_session_single_active
+    ON server_session(is_active) WHERE is_active = 1;
+
 CREATE TABLE IF NOT EXISTS library_view (
     id TEXT NOT NULL,
     server_id TEXT NOT NULL,
@@ -53,6 +56,9 @@ CREATE INDEX IF NOT EXISTS idx_media_item_parent_nocase
 
 CREATE INDEX IF NOT EXISTS idx_media_item_parent_year
     ON media_item(server_id, parent_id, production_year DESC, name COLLATE NOCASE);
+
+CREATE INDEX IF NOT EXISTS idx_media_item_parent_year_asc
+    ON media_item(server_id, parent_id, production_year ASC, name COLLATE NOCASE ASC);
 
 CREATE INDEX IF NOT EXISTS idx_media_item_parent_rating
     ON media_item(server_id, parent_id, community_rating DESC, name COLLATE NOCASE);
@@ -99,6 +105,11 @@ LIMIT 1;
 selectAllSessions:
 SELECT * FROM server_session
 ORDER BY is_active DESC, updated_at DESC;
+
+selectSessionByKey:
+SELECT * FROM server_session
+WHERE server_id = ? AND user_id = ?
+LIMIT 1;
 
 deactivateAllSessions:
 UPDATE server_session SET is_active = 0;

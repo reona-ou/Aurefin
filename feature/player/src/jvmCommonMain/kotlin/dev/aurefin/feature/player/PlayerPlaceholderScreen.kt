@@ -1,5 +1,7 @@
 package dev.aurefin.feature.player
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,7 +41,7 @@ fun PlayerPlaceholderScreen(
             onClick = onBack,
             modifier = Modifier.align(Alignment.TopStart),
         ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = aurefinStrings().back)
         }
 
         Surface(
@@ -59,7 +61,7 @@ fun PlayerPlaceholderScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "原生 libmpv 硬件零拷贝直出与透明 M3E OSD 覆盖窗将在 Phase 3 接入。",
+                    text = aurefinStrings().player.placeholderHint,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

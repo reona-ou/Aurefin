@@ -63,7 +63,7 @@ import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import java.util.UUID
 
 class AurefinJellyfinClient(
-    private val clientVersion: String = "0.4.0",
+    private val clientVersion: String = "0.4.1",
     private val hostName: String = defaultHostName(),
     private val clientName: String = "Aurefin",
     configureJellyfin: JellyfinOptions.Builder.() -> Unit = {},
@@ -108,6 +108,9 @@ class AurefinJellyfinClient(
         failoverHandler = handler
     }
 
+    private fun buildDeviceInfo(deviceId: String): DeviceInfo =
+        DeviceInfo(id = deviceId, name = "$clientName on $hostName")
+
     /**
      * Atomically switches the active Jellyfin SDK base URL while keeping the authenticated
      * access token and device identity intact (zero re-login, immediate failover/recovery).
@@ -116,7 +119,7 @@ class AurefinJellyfinClient(
         val normalized = ServerAddressCodec.normalizeUrl(newUrl)
         if (normalized.isBlank()) return
         val token = activeAccessToken
-        val deviceInfo = DeviceInfo(id = activeDeviceId, name = "Aurefin on $hostName")
+        val deviceInfo = buildDeviceInfo(activeDeviceId)
         if (token != null) {
             activeApi = sdk.createApi(
                 baseUrl = normalized,
@@ -251,7 +254,7 @@ class AurefinJellyfinClient(
         deviceId: String = UUID.randomUUID().toString(),
     ): Result<JellyfinAuthSession> = withContext(Dispatchers.IO) {
         runSuspendCatching {
-            val deviceInfo = DeviceInfo(id = deviceId, name = "Aurefin on $hostName")
+            val deviceInfo = buildDeviceInfo(deviceId)
             val api = sdk.createApi(baseUrl = server.url, deviceInfo = deviceInfo)
             val auth = api.authenticationApi.authenticateUserByName(
                 AuthenticateUserByName(username = username.trim(), pw = password),
@@ -286,7 +289,7 @@ class AurefinJellyfinClient(
         runSuspendCatching {
             val api = sdk.createApi(
                 baseUrl = serverUrl.trimEnd('/'),
-                deviceInfo = DeviceInfo(id = deviceId, name = "Aurefin on $hostName"),
+                deviceInfo = buildDeviceInfo(deviceId),
             )
             activeDeviceId = deviceId
             val state = api.authenticationApi.initiateQuickConnect().content
@@ -303,7 +306,7 @@ class AurefinJellyfinClient(
         secret: String,
     ): Result<JellyfinAuthSession?> = withContext(Dispatchers.IO) {
         runSuspendCatching {
-            val deviceInfo = DeviceInfo(id = activeDeviceId, name = "Aurefin on $hostName")
+            val deviceInfo = buildDeviceInfo(activeDeviceId)
             val api = sdk.createApi(baseUrl = server.url, deviceInfo = deviceInfo)
             val state = api.authenticationApi.getQuickConnectState(secret = secret).content
             if (!state.authenticated) {
@@ -334,7 +337,7 @@ class AurefinJellyfinClient(
     private val adminGateCache = JellyfinAdminGateCache()
 
     fun restoreSession(session: JellyfinAuthSession) {
-        val deviceInfo = DeviceInfo(id = session.deviceId, name = "Aurefin on $hostName")
+        val deviceInfo = buildDeviceInfo(session.deviceId)
         val normalized = session.serverUrl.trimEnd('/')
         if (activeUserId?.toString() != session.userId || _activeServerUrl.value != normalized) {
             adminGateCache.clear()
@@ -1031,16 +1034,23 @@ class AurefinJellyfinClient(
         subtitleStreamIndex: Int? = null,
         startPositionTicks: Long = 0L,
         qualityPreset: PlaybackQualityPreset = PlaybackQualityPreset.AUTO_HARDWARE,
+        codecPreference: PlaybackCodecPreference = PlaybackCodecPreference.fromPreset(qualityPreset),
+        bitrateLimit: PlaybackBitrateLimit = PlaybackBitrateLimit.fromPreset(qualityPreset),
     ): Result<JellyfinPlaybackPlan> = executeWithFailover { api ->
         val userId = requireUserId()
         val uuid = UUID.fromString(itemId)
         val serverBase = requireNotNull(api.baseUrl) { "Jellyfin baseUrl is missing" }.trimEnd('/')
         val token = api.accessToken
         val hwCaps = currentHardwareCapabilities()
+        val effectiveMaxBitrateBps = if (codecPreference == PlaybackCodecPreference.FORCE_DIRECT) {
+            PlaybackBitrateLimit.AUTO.maxBitrateBps
+        } else {
+            bitrateLimit.maxBitrateBps
+        }
 
             val dto = PlaybackInfoDto(
                 userId = userId,
-                maxStreamingBitrate = qualityPreset.maxBitrateBps,
+                maxStreamingBitrate = effectiveMaxBitrateBps,
                 startTimeTicks = startPositionTicks.takeIf { it > 0L },
                 audioStreamIndex = audioStreamIndex,
                 subtitleStreamIndex = subtitleStreamIndex,
@@ -1048,7 +1058,10 @@ class AurefinJellyfinClient(
                 deviceProfile = AurefinDeviceProfileFactory.createForLibMpv(
                     capabilities = hwCaps,
                     qualityPreset = qualityPreset,
+                    maxBitrateBps = effectiveMaxBitrateBps,
                     preferMpegTsHls = preferMpegTsHls,
+                    codecPreference = codecPreference,
+                    bitrateLimit = bitrateLimit,
                 ),
                 enableDirectPlay = true,
                 enableDirectStream = true,
@@ -1177,6 +1190,17 @@ class AurefinJellyfinClient(
                 JellyfinTrickplayResolver.resolve(itemDto.trickplay, resolvedSourceId)
             }.getOrNull()
 
+            val sourceVideoBitrateBps = chosen.mediaStreams.orEmpty()
+                .firstOrNull { it.type == MediaStreamType.VIDEO }
+                ?.bitRate
+                ?.takeIf { it > 0 }
+                ?.toLong()
+            val streamContainer = JellyfinPlaybackUrlBuilder.resolveStreamContainer(
+                playMethod = playMethod,
+                sourceContainer = option.container,
+                streamUrl = streamUrl,
+            )
+
             JellyfinPlaybackPlan(
                 itemId = itemId,
                 playSessionId = playSessionId,
@@ -1185,10 +1209,12 @@ class AurefinJellyfinClient(
                 authHeader = authHeader,
                 playMethod = playMethod,
                 container = option.container,
+                streamContainer = streamContainer,
                 videoResolution = option.videoResolution,
                 videoRange = option.videoRange,
                 videoCodec = option.videoCodec,
                 runtimeTicks = chosen.runTimeTicks ?: 0L,
+                sourceVideoBitrateBps = sourceVideoBitrateBps,
                 audioTracks = option.audioTracks,
                 subtitleTracks = option.subtitleTracks,
                 externalSubtitles = externalSubtitles,
@@ -1197,6 +1223,8 @@ class AurefinJellyfinClient(
                 selectedSubtitleStreamIndex = subtitleStreamIndex ?: option.defaultSubtitleIndex,
             transcodeReasons = transcodeReasons,
             qualityPreset = qualityPreset,
+            codecPreference = codecPreference,
+            bitrateLimit = bitrateLimit,
             trickplay = trickplayInfo,
             serverBaseUrl = serverBase,
         )
@@ -1445,6 +1473,7 @@ class AurefinJellyfinClient(
                     isDefault = s.isDefault,
                     isForced = s.isForced,
                     isExternal = s.isExternal,
+                    bitRateBps = s.bitRate?.takeIf { it > 0 }?.toLong(),
                 )
             }
             .toImmutableList()

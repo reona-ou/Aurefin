@@ -254,6 +254,10 @@ class LibMpvPlayerController(
 
         _timeState.value = PlayerTimeState(positionSeconds = options.startSeconds.coerceAtLeast(0.0))
         _trackState.value = PlayerTrackState()
+        if (!isAutoRetry) {
+            resetThrottleState()
+            _statsState.value = PlayerStatsState(hwdecCurrent = desiredHwdec.toMpvHwdecValue())
+        }
         _state.update {
             it.copy(
                 status = PlayerPlaybackStatus.LOADING,

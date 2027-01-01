@@ -1,5 +1,7 @@
 package dev.aurefin.feature.detail
 
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
+
 import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.database.CachedMediaItem
 import dev.aurefin.core.database.CachedSession
@@ -205,7 +207,7 @@ class DetailController(
                                 errorMessage = if (JellyfinErrorMapper.isUnauthorizedError(err)) {
                                     null
                                 } else {
-                                    "加载详情失败：${JellyfinErrorMapper.toUserMessage(err)}"
+                                    "${AurefinStringsRuntime.current.detail.loadDetailFailedPrefix}${JellyfinErrorMapper.toUserMessage(err)}"
                                 },
                             )
                         }

@@ -129,6 +129,8 @@ class AurefinLocalStoreTest {
         assertEquals("fit", defaults.aspectRatioModeCode)
         assertEquals(false, defaults.hdrComputePeak)
         assertEquals("fast", defaults.renderQualityModeCode)
+        assertEquals("auto", defaults.transcodeCodecModeCode)
+        assertEquals("auto", defaults.transcodeBitrateCode)
 
         store.savePlayerPreferences(
             PlayerPreferences(
@@ -142,6 +144,8 @@ class AurefinLocalStoreTest {
                 aspectRatioModeCode = "fill",
                 hdrComputePeak = true,
                 renderQualityModeCode = "high_quality",
+                transcodeCodecModeCode = "hevc",
+                transcodeBitrateCode = "12m",
             ),
         )
         val reloaded = store.loadPlayerPreferences()
@@ -155,6 +159,8 @@ class AurefinLocalStoreTest {
         assertEquals("fill", reloaded.aspectRatioModeCode)
         assertEquals(true, reloaded.hdrComputePeak)
         assertEquals("high_quality", reloaded.renderQualityModeCode)
+        assertEquals("hevc", reloaded.transcodeCodecModeCode)
+        assertEquals("12m", reloaded.transcodeBitrateCode)
 
         store.setPreference(AurefinLocalStore.PREF_APPEARANCE_MODE, "system")
         assertEquals("system", store.getPreference(AurefinLocalStore.PREF_APPEARANCE_MODE))

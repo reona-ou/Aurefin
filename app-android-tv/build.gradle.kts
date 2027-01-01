@@ -1,8 +1,31 @@
+import java.util.Properties
+
 plugins {
     // AGP 9 ships built-in Kotlin support; only the Compose compiler plugin is added on top.
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
 }
+
+val aurefinLocalProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+fun releaseSigningProp(envName: String, propName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: aurefinLocalProps.getProperty(propName)?.takeIf { it.isNotBlank() }
+val releaseKeystorePath = releaseSigningProp("AUREFIN_KEYSTORE_PATH", "aurefin.keystore.path")
+val releaseKeystorePassword = releaseSigningProp("AUREFIN_KEYSTORE_PASSWORD", "aurefin.keystore.password")
+val releaseKeyAlias = releaseSigningProp("AUREFIN_KEY_ALIAS", "aurefin.key.alias")
+val releaseKeyPassword = releaseSigningProp("AUREFIN_KEY_PASSWORD", "aurefin.key.password")
+val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
+    !releaseKeystorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank() &&
+    rootProject.file(releaseKeystorePath).isFile
+val allowDebugSigning = providers.gradleProperty("aurefinAllowDebugSigning")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(false)
+    .get()
 
 android {
     namespace = "dev.aurefin.tv"
@@ -16,8 +39,8 @@ android {
         applicationId = "dev.aurefin.tv"
         minSdk = 33
         targetSdk = 36
-        versionCode = providers.gradleProperty("aurefinVersionCode").map(String::toInt).orElse(6).get()
-        versionName = providers.gradleProperty("aurefinVersion").orElse("0.4.0").get()
+        versionCode = providers.gradleProperty("aurefinVersionCode").map(String::toInt).orElse(7).get()
+        versionName = providers.gradleProperty("aurefinVersion").orElse("0.4.1").get()
     }
 
     splits {
@@ -26,6 +49,17 @@ android {
             reset()
             include("armeabi-v7a", "arm64-v8a")
             isUniversalApk = true
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
@@ -38,8 +72,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Use debug keystore for local sideload/benchmarking until release keystore env vars are wired.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = when {
+                hasReleaseSigning -> signingConfigs.getByName("release")
+                allowDebugSigning -> signingConfigs.getByName("debug")
+                else -> null
+            }
         }
     }
 

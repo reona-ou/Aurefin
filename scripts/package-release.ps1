@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.4.0",
+    [string]$Version = "0.4.1",
 
     [int]$VersionCode = 0,
 
@@ -12,9 +12,13 @@ param(
 
     [switch]$EnableAotCache,
 
+    [switch]$IncludeAndroid,
+
     [switch]$IncludeAndroidTv,
 
     [switch]$AndroidTvOnly,
+
+    [switch]$AllowDebugSigning,
 
     [string]$InnoSetupPath = "",
 
@@ -25,6 +29,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
 $BuildDesktop = -not $AndroidTvOnly
+$BuildAndroid = $IncludeAndroid -and (-not $AndroidTvOnly)
 $BuildAndroidTv = $IncludeAndroidTv -or $AndroidTvOnly
 
 $HostArch = if ($env:PROCESSOR_ARCHITECTURE -match "ARM64") { "arm64" } else { "x64" }
@@ -46,6 +51,148 @@ function Get-PeMachineHex {
     } finally {
         $fs.Dispose()
     }
+}
+
+function Get-PeSubsystem {
+    param([string]$FilePath)
+    $fs = [System.IO.File]::OpenRead($FilePath)
+    try {
+        $br = New-Object System.IO.BinaryReader($fs)
+        $fs.Seek(0x3C, [System.IO.SeekOrigin]::Begin) | Out-Null
+        $peOffset = $br.ReadInt32()
+        $fs.Seek($peOffset + 24 + 68, [System.IO.SeekOrigin]::Begin) | Out-Null
+        return $br.ReadUInt16()
+    } finally {
+        $fs.Dispose()
+    }
+}
+
+function Get-PeResourceTypeIds {
+    param([string]$FilePath)
+    $bytes = [System.IO.File]::ReadAllBytes($FilePath)
+    $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+    $numSec = [BitConverter]::ToUInt16($bytes, $pe + 6)
+    $optSize = [BitConverter]::ToUInt16($bytes, $pe + 20)
+    $magic = [BitConverter]::ToUInt16($bytes, $pe + 24)
+    $ddOff = $pe + 24 + $(if ($magic -eq 0x20B) { 112 } else { 96 })
+    $resRva = [BitConverter]::ToUInt32($bytes, $ddOff + 16)
+    if ($resRva -eq 0) { return @() }
+    $secOff = $pe + 24 + $optSize
+    $resOff = -1
+    for ($i = 0; $i -lt $numSec; $i++) {
+        $s = $secOff + $i * 40
+        $va = [BitConverter]::ToUInt32($bytes, $s + 12)
+        $vsz = [BitConverter]::ToUInt32($bytes, $s + 8)
+        $rsz = [BitConverter]::ToUInt32($bytes, $s + 16)
+        $rptr = [BitConverter]::ToUInt32($bytes, $s + 20)
+        if ($resRva -ge $va -and $resRva -lt ($va + [Math]::Max($vsz, $rsz))) {
+            $resOff = $resRva - $va + $rptr
+            break
+        }
+    }
+    if ($resOff -lt 0) { return @() }
+    $nNamed = [BitConverter]::ToUInt16($bytes, $resOff + 12)
+    $nId = [BitConverter]::ToUInt16($bytes, $resOff + 14)
+    $ids = @()
+    for ($i = 0; $i -lt ($nNamed + $nId); $i++) {
+        $entryOff = $resOff + 16 + $i * 8
+        $id = [BitConverter]::ToUInt32($bytes, $entryOff)
+        if (($id -band 0x80000000) -eq 0) { $ids += [int]$id }
+    }
+    return $ids
+}
+
+function Set-PeLauncherIcon {
+    param(
+        [string]$ExePath,
+        [string]$IconPath
+    )
+    # Strip any existing Authenticode signature directory & trailing signature bytes before
+    # mutating PE resources so Windows never treats the rebranded launcher as a tampered binary.
+    $bytes = [System.IO.File]::ReadAllBytes($ExePath)
+    $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+    $magic = [BitConverter]::ToUInt16($bytes, $pe + 24)
+    $ddOff = $pe + 24 + $(if ($magic -eq 0x20B) { 112 } else { 96 })
+    $certOffset = [BitConverter]::ToUInt32($bytes, $ddOff + 32)
+    $certSize = [BitConverter]::ToUInt32($bytes, $ddOff + 36)
+    if ($certOffset -ne 0 -or $certSize -ne 0) {
+        [Array]::Clear($bytes, $ddOff + 32, 8)
+        $newLen = if ($certOffset -gt 0 -and ($certOffset + $certSize) -eq $bytes.Length) {
+            [int]$certOffset
+        } else {
+            $bytes.Length
+        }
+        $fs = [System.IO.File]::Open($ExePath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write)
+        try { $fs.Write($bytes, 0, $newLen) } finally { $fs.Dispose() }
+    }
+
+    if (-not ("AurefinPeIconUpdater" -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class AurefinPeIconUpdater {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr BeginUpdateResourceW(string pFileName, bool bDeleteExistingResources);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool UpdateResourceW(IntPtr hUpdate, IntPtr lpType, IntPtr lpName, ushort wLanguage, byte[] lpData, uint cbData);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool EndUpdateResourceW(IntPtr hUpdate, bool fDiscard);
+
+    private const int RT_ICON = 3;
+    private const int RT_GROUP_ICON = 14;
+    private const ushort LANG_NEUTRAL = 0;
+    private const ushort LANG_EN_US = 1033;
+
+    public static void ApplyIcon(string exePath, string icoPath) {
+        byte[] ico = File.ReadAllBytes(icoPath);
+        if (ico.Length < 6) throw new InvalidDataException("Invalid ICO file (too short)");
+        ushort reserved = BitConverter.ToUInt16(ico, 0);
+        ushort type = BitConverter.ToUInt16(ico, 2);
+        ushort count = BitConverter.ToUInt16(ico, 4);
+        if (reserved != 0 || type != 1 || count == 0) throw new InvalidDataException("Invalid ICO header");
+
+        IntPtr hUpdate = BeginUpdateResourceW(exePath, false);
+        if (hUpdate == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "BeginUpdateResourceW failed");
+
+        bool success = false;
+        try {
+            byte[] grpDir = new byte[6 + count * 14];
+            Buffer.BlockCopy(ico, 0, grpDir, 0, 6);
+            for (int i = 0; i < count; i++) {
+                int srcOff = 6 + i * 16;
+                int dstOff = 6 + i * 14;
+                uint bytesInRes = BitConverter.ToUInt32(ico, srcOff + 8);
+                uint imgOffset = BitConverter.ToUInt32(ico, srcOff + 12);
+                byte[] img = new byte[bytesInRes];
+                Buffer.BlockCopy(ico, (int)imgOffset, img, 0, (int)bytesInRes);
+
+                ushort iconId = (ushort)(i + 1);
+                if (!UpdateResourceW(hUpdate, new IntPtr(RT_ICON), new IntPtr(iconId), LANG_EN_US, img, bytesInRes)) {
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "UpdateResourceW(RT_ICON) failed for index " + i);
+                }
+                Buffer.BlockCopy(ico, srcOff, grpDir, dstOff, 12);
+                byte[] idBytes = BitConverter.GetBytes(iconId);
+                grpDir[dstOff + 12] = idBytes[0];
+                grpDir[dstOff + 13] = idBytes[1];
+            }
+            if (!UpdateResourceW(hUpdate, new IntPtr(RT_GROUP_ICON), new IntPtr(1), LANG_EN_US, grpDir, (uint)grpDir.Length)) {
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "UpdateResourceW(RT_GROUP_ICON) failed");
+            }
+            success = true;
+        } finally {
+            if (!EndUpdateResourceW(hUpdate, !success)) {
+                if (success) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "EndUpdateResourceW failed");
+            }
+        }
+    }
+}
+"@
+    }
+    [AurefinPeIconUpdater]::ApplyIcon($ExePath, $IconPath)
 }
 
 function Resolve-InnoSetupCompiler {
@@ -194,20 +341,21 @@ function Extract-JpackageLauncherFromJmod {
 
         $zip = [System.IO.Compression.ZipFile]::OpenRead($tempZip)
         try {
-            # JDK stores the app-image launcher stub under classes/jdk/jpackage/internal/resources/
-            # (older/alternative layouts may place it in lib/ or bin/), so match by file name.
+            # JDK stores GUI launcher stub `jpackageapplauncherw.exe` (PE subsystem=2) and console
+            # stub `jpackageapplauncher.exe` (PE subsystem=3). Desktop GUI apps must use `...w.exe`
+            # so launching Aurefin.exe never spawns a stray console window.
             $entry = $zip.Entries | Where-Object {
-                $_.FullName -match '(^|/)jpackageapplauncher\.exe$'
+                $_.FullName -match '(^|/)jpackageapplauncherw\.exe$'
             } | Select-Object -First 1
             if ($null -eq $entry) {
-                throw "Could not find jpackageapplauncher.exe inside $JmodPath"
+                throw "Could not find GUI launcher jpackageapplauncherw.exe inside $JmodPath"
             }
             [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $DestExePath, $true)
         } finally {
             $zip.Dispose()
         }
     } finally {
-        if (Test-Path $tempZip) { Remove-Item -Path $tempZip -Force }
+        if (Test-Path -LiteralPath $tempZip) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $tempZip -Force }
     }
 }
 
@@ -250,6 +398,9 @@ if ($VersionCode -gt 0) {
 if (-not [string]::IsNullOrWhiteSpace($UpdateUrl)) {
     $GradleArgs += "-PaurefinUpdateUrl=$UpdateUrl"
 }
+if ($AllowDebugSigning) {
+    $GradleArgs += "-PaurefinAllowDebugSigning=true"
+}
 
 Push-Location $RepoRoot
 try {
@@ -258,6 +409,9 @@ try {
     if (-not $SkipTests) { $TotalSteps++ }
     if ($BuildDesktop) {
         $TotalSteps += if ($ShouldRecordAot) { 4 } else { 3 }
+    }
+    if ($BuildAndroid) {
+        $TotalSteps += 2
     }
     if ($BuildAndroidTv) {
         $TotalSteps += 2
@@ -285,8 +439,8 @@ try {
         } else {
             Join-Path $RepoRoot "app-desktop\build\compose\binaries\main-release\app\Aurefin"
         }
-        if (Test-Path $JpackageResDir) { Remove-Item -Path $JpackageResDir -Recurse -Force }
-        if (Test-Path $AppImageDir) { Remove-Item -Path $AppImageDir -Recurse -Force }
+        if (Test-Path -LiteralPath $JpackageResDir) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $JpackageResDir -Recurse -Force }
+        if (Test-Path -LiteralPath $AppImageDir) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $AppImageDir -Recurse -Force }
 
         if ($IsCrossArchArm64) {
             Write-Host "[$Step/$TotalSteps] Preparing cross-arch ARM64 app-image (v$Version)..." -ForegroundColor Cyan
@@ -319,16 +473,18 @@ try {
                 --output $RuntimeDir
             if ($LASTEXITCODE -ne 0) { throw "jlink cross-arch runtime generation failed with exit code $LASTEXITCODE" }
 
-            # 2) Copy JARs and pre-extracted ARM64 native DLLs
+            # 2) Copy JARs and pre-extracted ARM64 native runtime files (*.dll + icudtl.dat)
             $JarFiles = Get-ChildItem -Path $CrossLibs -Filter "*.jar" | Sort-Object Name
             foreach ($jar in $JarFiles) {
                 Copy-Item -Path $jar.FullName -Destination (Join-Path $AppDir $jar.Name) -Force
             }
-            Get-ChildItem -Path $StagedNativeDir -Filter "*.dll" | ForEach-Object {
+            Get-ChildItem -Path $StagedNativeDir -File | Where-Object {
+                $_.Extension -ieq ".dll" -or $_.Name -ieq "icudtl.dat"
+            } | ForEach-Object {
                 Copy-Item -Path $_.FullName -Destination (Join-Path $AppNativeDir $_.Name) -Force
             }
 
-            # 3) Extract native ARM64 jpackageapplauncher.exe -> Aurefin.exe (+ optional rcedit icon/version)
+            # 3) Extract native ARM64 jpackageapplauncherw.exe -> Aurefin.exe (+ icon/version metadata)
             $AppExePath = Join-Path $AppImageDir "Aurefin.exe"
             Extract-JpackageLauncherFromJmod `
                 -JmodPath (Join-Path $ResolvedArm64Jdk "jmods\jdk.jpackage.jmod") `
@@ -344,8 +500,12 @@ try {
                     --set-version-string "ProductName" "Aurefin" `
                     --set-version-string "FileDescription" "Aurefin" `
                     --set-version-string "CompanyName" "Aurefin"
-            } elseif (-not $RceditCmd) {
-                Write-Warning "rcedit.exe not found in PATH; Aurefin.exe will use default jpackage launcher icon/metadata."
+            } elseif (Test-Path $IconFileForLauncher) {
+                Write-Host "  Embedding aurefin.ico into Aurefin.exe via Win32 UpdateResourceW (rcedit.exe not in PATH)..." -ForegroundColor DarkGray
+                Set-PeLauncherIcon -ExePath $AppExePath -IconPath $IconFileForLauncher
+                Write-Warning "rcedit.exe not found in PATH; icon was embedded, but VersionInfo strings remain default OpenJDK metadata."
+            } else {
+                Write-Warning "aurefin.ico not found at $IconFileForLauncher; Aurefin.exe will have no custom icon."
             }
 
             # 4) Write standard jpackage app\Aurefin.cfg
@@ -359,6 +519,8 @@ try {
             $CfgLines.Add("")
             $CfgLines.Add("[JavaOptions]")
             $CfgLines.Add("java-options=-Djpackage.app-version=$Version")
+            $CfgLines.Add('java-options=-Dcompose.application.resources.dir=$APPDIR\resources')
+            $CfgLines.Add("java-options=-Dcompose.application.configure.swing.globals=true")
             foreach ($opt in $JvmArgsLines) {
                 $CfgLines.Add("java-options=$opt")
             }
@@ -375,12 +537,30 @@ try {
             Write-Host "[$Step/$TotalSteps] Building :app-desktop:createReleaseDistributable for $Subdir (v$Version)..." -ForegroundColor Cyan
             & .\gradlew.bat :app-desktop:createReleaseDistributable @GradleArgs
             if ($LASTEXITCODE -ne 0) { throw "Gradle packaging failed with exit code $LASTEXITCODE" }
+            $CfgPath = Join-Path $AppImageDir "app\Aurefin.cfg"
+            if (Test-Path $CfgPath) {
+                $RawLines = Get-Content -Path $CfgPath
+                $HasNativeSkiko = $RawLines | Where-Object { $_ -match "^java-options=-Dskiko\.library\.path=.*resources/native/" }
+                if ($HasNativeSkiko) {
+                    $DedupLines = @($RawLines | Where-Object { $_.Trim() -ne 'java-options=-Dskiko.library.path=$APPDIR' })
+                    [System.IO.File]::WriteAllText($CfgPath, ($DedupLines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
+                }
+            }
             $Step++
+        }
+
+        # Assert single -Dskiko.library.path pointing to resources/native/$Subdir
+        $VerifyCfgPath = Join-Path $AppImageDir "app\Aurefin.cfg"
+        if (Test-Path $VerifyCfgPath) {
+            $SkikoPathLines = @(Get-Content -Path $VerifyCfgPath | Where-Object { $_ -like "java-options=-Dskiko.library.path=*" })
+            if ($SkikoPathLines.Count -ne 1 -or ($SkikoPathLines[0] -notmatch "resources/native/$Subdir")) {
+                throw "Expected exactly 1 -Dskiko.library.path pointing to resources/native/$Subdir in Aurefin.cfg, found ($($SkikoPathLines.Count)): $($SkikoPathLines -join '; ')"
+            }
         }
 
         $OutDir = Join-Path $RepoRoot "build\release\$Version\$Subdir"
         if (Test-Path $OutDir) {
-            Get-ChildItem -Path $OutDir -File | Remove-Item -Force
+            Get-ChildItem -LiteralPath $OutDir -File | Microsoft.PowerShell.Management\Remove-Item -Force
         }
         New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
@@ -395,6 +575,14 @@ try {
         $AppMachine = Get-PeMachineHex -FilePath $AppExePath
         if ($AppMachine -ne $ExpectedMachine) {
             throw "Architecture mismatch in Aurefin.exe: expected $ExpectedMachine ($TargetArch), got $AppMachine"
+        }
+        $AppSubsystem = Get-PeSubsystem -FilePath $AppExePath
+        if ($AppSubsystem -ne 2) {
+            throw "PE subsystem mismatch in Aurefin.exe: expected 2 (Windows GUI), got $AppSubsystem"
+        }
+        $ResTypeIds = @(Get-PeResourceTypeIds -FilePath $AppExePath)
+        if ($ResTypeIds -notcontains 3 -or $ResTypeIds -notcontains 14) {
+            throw "Aurefin.exe is missing embedded icon resources (RT_ICON=3 / RT_GROUP_ICON=14); found types: $($ResTypeIds -join ', ')"
         }
         $JvmDllPath = Join-Path $AppImageDir "runtime\bin\server\jvm.dll"
         if (Test-Path $JvmDllPath) {
@@ -434,6 +622,10 @@ try {
                     throw "Architecture mismatch in $($_.Name): expected $ExpectedMachine ($TargetArch), got $DllMachine"
                 }
             }
+            $BundledIcu = Join-Path $BundledNativeArchDir "icudtl.dat"
+            if (-not (Test-Path $BundledIcu) -or (Get-Item $BundledIcu).Length -le 0) {
+                throw "Missing or empty Skiko ICU data file next to skiko-windows-$TargetArch.dll: $BundledIcu"
+            }
         }
 
         if ($ShouldRecordAot) {
@@ -441,7 +633,7 @@ try {
             $AppDir = Join-Path $AppImageDir "app"
             $AotCacheFile = Join-Path $AppDir "aurefin.aot"
             $NativeDir = Join-Path $AppDir "resources\native\$Subdir"
-            if (Test-Path $AotCacheFile) { Remove-Item -Path $AotCacheFile -Force }
+            if (Test-Path -LiteralPath $AotCacheFile) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $AotCacheFile -Force }
 
             Write-Host "[$Step/$TotalSteps] Recording JDK 25 AOT Cache ($AotCacheFile)..." -ForegroundColor Cyan
             $AotArgs = @(
@@ -472,7 +664,7 @@ try {
                 Write-Host "[Aurefin Release] Recorded aurefin.aot (${aotSizeMb} MB)" -ForegroundColor Green
             } else {
                 Write-Warning "AOT Cache training exited with code $LASTEXITCODE (headless or unsupported JDK); continuing without aurefin.aot."
-                if (Test-Path $AotCacheFile) { Remove-Item -Path $AotCacheFile -Force }
+                if (Test-Path -LiteralPath $AotCacheFile) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $AotCacheFile -Force }
             }
             $Step++
         }
@@ -511,6 +703,33 @@ try {
         $DesktopChecksums | ForEach-Object { Write-Host "  $_" }
     }
 
+    if ($BuildAndroid) {
+        Write-Host "[$Step/$TotalSteps] Building :app-android:assembleRelease (v$Version)..." -ForegroundColor Cyan
+        & .\gradlew.bat --no-daemon --no-parallel :app-android:assembleRelease @GradleArgs
+        if ($LASTEXITCODE -ne 0) { throw "Android release build failed with exit code $LASTEXITCODE" }
+        $Step++
+
+        $AndroidApkSrc = Join-Path $RepoRoot "app-android\build\outputs\apk\release\app-android-release.apk"
+        if (-not (Test-Path $AndroidApkSrc)) {
+            throw "Expected Android APK not found: $AndroidApkSrc (if no release keystore is configured, pass -AllowDebugSigning)"
+        }
+        $AndroidOutDir = Join-Path $RepoRoot "build\release\$Version\android"
+        if (Test-Path $AndroidOutDir) {
+            Get-ChildItem -LiteralPath $AndroidOutDir -File | Microsoft.PowerShell.Management\Remove-Item -Force
+        }
+        New-Item -ItemType Directory -Force -Path $AndroidOutDir | Out-Null
+        $AndroidApkDest = Join-Path $AndroidOutDir "Aurefin-$Version-android.apk"
+        Copy-Item $AndroidApkSrc $AndroidApkDest -Force
+
+        Write-Host "[$Step/$TotalSteps] Writing Android SHA256SUMS.txt..." -ForegroundColor Cyan
+        $AndroidChecksums = Write-Sha256Sums -OutDir $AndroidOutDir -Files @($AndroidApkDest)
+        $Step++
+
+        Write-Host ""
+        Write-Host "Android release artifacts ready in $AndroidOutDir :" -ForegroundColor Green
+        $AndroidChecksums | ForEach-Object { Write-Host "  $_" }
+    }
+
     if ($BuildAndroidTv) {
         Write-Host "[$Step/$TotalSteps] Building :app-android-tv:assembleRelease (v$Version)..." -ForegroundColor Cyan
         # Run non-parallel without daemon to avoid R8 + Kotlin compiler heap contention on 2 GiB Gradle JVMs.
@@ -521,7 +740,7 @@ try {
         $TvApkDir = Join-Path $RepoRoot "app-android-tv\build\outputs\apk\release"
         $TvOutDir = Join-Path $RepoRoot "build\release\$Version\android-tv"
         if (Test-Path $TvOutDir) {
-            Get-ChildItem -Path $TvOutDir -File | Remove-Item -Force
+            Get-ChildItem -LiteralPath $TvOutDir -File | Microsoft.PowerShell.Management\Remove-Item -Force
         }
         New-Item -ItemType Directory -Force -Path $TvOutDir | Out-Null
 

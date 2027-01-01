@@ -35,25 +35,16 @@
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 
-# SQLDelight
--keep class app.cash.sqldelight.** { *; }
+# SQLDelight / Coil 3 / Media3 ship their own consumer ProGuard rules; keep only warnings suppressed
+# here so R8 can tree-shake and inline unused code paths.
 -dontwarn app.cash.sqldelight.**
-
-# Coil 3
--keep class coil3.** { *; }
 -dontwarn coil3.**
-
-# Media3 / ExoPlayer
--keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
 
 # libass-android (ass-media uses reflection on MatroskaExtractor)
 -keep class io.github.peerless2012.ass.** { *; }
 -dontwarn io.github.peerless2012.ass.**
 
-# Keep Android entrypoints & models
+# Keep Android entrypoints
 -keep class dev.aurefin.android.AurefinAndroidApplication { *; }
 -keep class dev.aurefin.android.MainActivity { *; }
--keep class dev.aurefin.core.database.** { *; }
--keep class dev.aurefin.core.jellyfin.** { *; }
--keep class dev.aurefin.core.player.** { *; }

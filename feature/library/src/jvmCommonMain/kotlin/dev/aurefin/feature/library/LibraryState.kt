@@ -3,6 +3,7 @@ package dev.aurefin.feature.library
 import androidx.compose.runtime.Immutable
 import dev.aurefin.core.database.CachedLibraryView
 import dev.aurefin.core.database.CachedMediaItem
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
 import dev.aurefin.core.database.LibrarySortOrder
 import dev.aurefin.core.jellyfin.JellyfinLibraryFilters
 import kotlinx.collections.immutable.ImmutableList
@@ -75,15 +76,18 @@ val LibrarySortOrder.isLocalSortable: Boolean
         -> false
     }
 
-fun librarySortLabel(order: LibrarySortOrder): String = when (order) {
-    LibrarySortOrder.NAME_ASC -> "名称 A→Z"
-    LibrarySortOrder.NAME_DESC -> "名称 Z→A"
-    LibrarySortOrder.YEAR_DESC -> "年份 新→旧"
-    LibrarySortOrder.YEAR_ASC -> "年份 旧→新"
-    LibrarySortOrder.RATING_DESC -> "评分 高→低"
-    LibrarySortOrder.DATE_ADDED_DESC -> "最新添加"
-    LibrarySortOrder.RECENTLY_PLAYED_DESC -> "最近播放"
-    LibrarySortOrder.RANDOM -> "随机"
+fun librarySortLabel(order: LibrarySortOrder): String {
+    val s = AurefinStringsRuntime.current.browse
+    return when (order) {
+        LibrarySortOrder.NAME_ASC -> s.sortNameAsc
+        LibrarySortOrder.NAME_DESC -> s.sortNameDesc
+        LibrarySortOrder.YEAR_DESC -> s.sortYearDesc
+        LibrarySortOrder.YEAR_ASC -> s.sortYearAsc
+        LibrarySortOrder.RATING_DESC -> s.sortRatingDesc
+        LibrarySortOrder.DATE_ADDED_DESC -> s.sortDateAddedDesc
+        LibrarySortOrder.RECENTLY_PLAYED_DESC -> s.sortRecentlyPlayedDesc
+        LibrarySortOrder.RANDOM -> s.sortRandom
+    }
 }
 
 /**

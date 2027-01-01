@@ -97,9 +97,10 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [InstallDelete]
-; Clean stale versioned JARs and cross-arch native DLLs from prior installations on upgrade
+; Clean stale versioned JARs and cross-arch native binaries/ICU data from prior installations on upgrade
 Type: files; Name: "{app}\app\*.jar"
 Type: files; Name: "{app}\app\resources\native\*\*.dll"
+Type: files; Name: "{app}\app\resources\native\*\icudtl.dat"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -111,5 +112,26 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 [Run]
 ; Interactive install: offer launch checkbox on finish page
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
-; Silent in-app update (/SILENT): relaunch Aurefin automatically after upgrade
-Filename: "{app}\{#AppExeName}"; Flags: nowait postinstall skipifnotsilent
+; Silent in-app update (/SILENT only; never /VERYSILENT): relaunch Aurefin automatically after upgrade
+Filename: "{app}\{#AppExeName}"; Flags: nowait postinstall skipifnotsilent; Check: ShouldRelaunchAfterSilentInstall
+
+[Code]
+function IsVerySilent: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), '/VERYSILENT') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function ShouldRelaunchAfterSilentInstall: Boolean;
+begin
+  Result := WizardSilent and (not IsVerySilent);
+end;

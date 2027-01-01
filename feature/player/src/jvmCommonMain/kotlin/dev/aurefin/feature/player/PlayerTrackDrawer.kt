@@ -1,5 +1,8 @@
 package dev.aurefin.feature.player
 
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -13,14 +16,17 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,11 +42,14 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,12 +58,16 @@ import androidx.compose.material3.Surface
 import dev.aurefin.core.designsystem.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,8 +82,11 @@ import dev.aurefin.core.designsystem.drawRoundedFill
 import dev.aurefin.core.designsystem.expressiveInteractiveScale
 import dev.aurefin.core.designsystem.expressivePointerHand
 import dev.aurefin.core.designsystem.smoothDesktopVerticalScroll
+import dev.aurefin.core.jellyfin.ClientHardwareDecodeCapabilities
 import dev.aurefin.core.jellyfin.JellyfinChapterMarker
 import dev.aurefin.core.jellyfin.JellyfinPlaybackPlan
+import dev.aurefin.core.jellyfin.PlaybackBitrateLimit
+import dev.aurefin.core.jellyfin.PlaybackCodecPreference
 import dev.aurefin.core.jellyfin.PlaybackQualityPreset
 import dev.aurefin.core.player.DesktopRenderQualityMode
 import dev.aurefin.core.player.HardwareDecodeMode
@@ -100,6 +116,9 @@ fun PlayerTrackDrawer(
     episodeQueue: ImmutableList<PlayerQueueEntry> = persistentListOf(),
     currentQueueIndex: Int = -1,
     qualityPreset: PlaybackQualityPreset = PlaybackQualityPreset.AUTO_HARDWARE,
+    codecPreference: PlaybackCodecPreference = PlaybackCodecPreference.AUTO,
+    bitrateLimit: PlaybackBitrateLimit = PlaybackBitrateLimit.AUTO,
+    hardwareCapabilities: ClientHardwareDecodeCapabilities = ClientHardwareDecodeCapabilities(),
     hardwareCapabilitiesSummary: String = "",
     autoSkipIntro: Boolean = false,
     autoSkipOutro: Boolean = false,
@@ -116,6 +135,9 @@ fun PlayerTrackDrawer(
     onSelectSpeed: (Double) -> Unit,
     onSelectAspectRatio: (VideoAspectMode) -> Unit = {},
     onSelectQualityPreset: (PlaybackQualityPreset) -> Unit = {},
+    onSelectCodecPreference: (PlaybackCodecPreference) -> Unit = {},
+    onSelectBitrateLimit: (PlaybackBitrateLimit) -> Unit = {},
+    onResetTranscodeAuto: () -> Unit = {},
     onSelectHwdec: (HardwareDecodeMode) -> Unit,
     onSelectRenderQuality: (DesktopRenderQualityMode) -> Unit = {},
     onToggleHdrComputePeak: () -> Unit = {},
@@ -167,25 +189,25 @@ fun PlayerTrackDrawer(
                     modifier = Modifier.weight(1f),
                 ) {
                     AurefinExpressiveChip(
-                        label = "音轨",
+                        label = aurefinStrings().player.tabTracks,
                         selected = activeTab == PlayerDrawerTab.TRACKS,
                         icon = Icons.Rounded.Subtitles,
                         onClick = { onSelectTab(PlayerDrawerTab.TRACKS) },
                     )
                     AurefinExpressiveChip(
-                        label = "章节",
+                        label = aurefinStrings().player.tabChapters,
                         selected = activeTab == PlayerDrawerTab.CHAPTERS,
                         icon = Icons.Rounded.Bookmarks,
                         onClick = { onSelectTab(PlayerDrawerTab.CHAPTERS) },
                     )
                     AurefinExpressiveChip(
-                        label = "队列",
+                        label = aurefinStrings().player.tabQueue,
                         selected = activeTab == PlayerDrawerTab.QUEUE,
                         icon = Icons.AutoMirrored.Rounded.QueueMusic,
                         onClick = { onSelectTab(PlayerDrawerTab.QUEUE) },
                     )
                     AurefinExpressiveChip(
-                        label = "设置",
+                        label = aurefinStrings().player.tabSettings,
                         selected = activeTab == PlayerDrawerTab.SETTINGS,
                         icon = Icons.Rounded.Tune,
                         onClick = { onSelectTab(PlayerDrawerTab.SETTINGS) },
@@ -194,7 +216,7 @@ fun PlayerTrackDrawer(
                 Spacer(Modifier.width(6.dp))
                 AurefinExpressiveIconButton(
                     icon = Icons.Rounded.Close,
-                    contentDescription = "关闭面板",
+                    contentDescription = aurefinStrings().player.closePanel,
                     onClick = onClose,
                     size = 36.dp,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -226,11 +248,11 @@ fun PlayerTrackDrawer(
                     PlayerDrawerTab.TRACKS -> {
                         DrawerSectionHeader(
                             icon = Icons.Rounded.Audiotrack,
-                            title = "音轨 (${trackState.audioTracks.size})",
+                            title = aurefinStrings().player.audioCountFormat.format(trackState.audioTracks.size),
                         )
                         if (trackState.audioTracks.isEmpty()) {
                             Text(
-                                text = "播放就绪后自动载入实时音轨列表",
+                                text = aurefinStrings().player.audioEmptyHint,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -250,11 +272,11 @@ fun PlayerTrackDrawer(
 
                         DrawerSectionHeader(
                             icon = Icons.Rounded.Subtitles,
-                            title = "字幕 (${trackState.subtitleTracks.size})",
+                            title = aurefinStrings().player.subtitleCountFormat.format(trackState.subtitleTracks.size),
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SimpleTrackOptionRow(
-                                title = "关闭字幕",
+                                title = aurefinStrings().player.subtitlesOff,
                                 badge = null,
                                 selected = trackState.activeSubtitleId == null,
                                 onClick = { onSelectSubtitle(null) },
@@ -269,7 +291,7 @@ fun PlayerTrackDrawer(
                         }
 
                         AurefinExpressiveChip(
-                            label = "加载本地字幕 (.ass / .srt / .vtt)",
+                            label = aurefinStrings().player.loadLocalSubtitle,
                             selected = false,
                             icon = Icons.Rounded.FolderOpen,
                             onClick = onLoadLocalSubtitle,
@@ -284,7 +306,7 @@ fun PlayerTrackDrawer(
                         }
                         DrawerSectionHeader(
                             icon = Icons.Rounded.Subtitles,
-                            title = "字幕微调 ($delayLabel)",
+                            title = aurefinStrings().player.subtitleDelayFormat.format(delayLabel),
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -296,7 +318,7 @@ fun PlayerTrackDrawer(
                                 onClick = { onAdjustSubtitleDelay(-0.1) },
                             )
                             AurefinExpressiveChip(
-                                label = "重置 0.0s",
+                                label = aurefinStrings().player.resetDelay,
                                 selected = abs(mpvState.subtitleDelaySeconds) < 0.01,
                                 onClick = onResetSubtitleDelay,
                             )
@@ -312,21 +334,21 @@ fun PlayerTrackDrawer(
                         ) {
                             val currentStyle = mpvState.subtitleStyle
                             AurefinExpressiveChip(
-                                label = "标准",
+                                label = aurefinStrings().player.styleStandard,
                                 selected = abs(currentStyle.scale - SubtitleStyle.STANDARD.scale) < 0.02f &&
                                     currentStyle.backgroundAlpha < 0.05f,
-                                onClick = { onApplySubtitleStyle(SubtitleStyle.STANDARD, "标准") },
+                                onClick = { onApplySubtitleStyle(SubtitleStyle.STANDARD, AurefinStringsRuntime.current.player.styleStandard) },
                             )
                             AurefinExpressiveChip(
-                                label = "大字",
+                                label = aurefinStrings().player.styleLarge,
                                 selected = abs(currentStyle.scale - SubtitleStyle.LARGE.scale) < 0.02f &&
                                     currentStyle.backgroundAlpha < 0.05f,
-                                onClick = { onApplySubtitleStyle(SubtitleStyle.LARGE, "大字") },
+                                onClick = { onApplySubtitleStyle(SubtitleStyle.LARGE, AurefinStringsRuntime.current.player.styleLarge) },
                             )
                             AurefinExpressiveChip(
-                                label = "黑底高对比",
+                                label = aurefinStrings().player.styleBoxed,
                                 selected = currentStyle.backgroundAlpha >= 0.3f,
-                                onClick = { onApplySubtitleStyle(SubtitleStyle.BOXED, "黑底高对比") },
+                                onClick = { onApplySubtitleStyle(SubtitleStyle.BOXED, AurefinStringsRuntime.current.player.styleBoxed) },
                             )
                         }
                     }
@@ -334,11 +356,11 @@ fun PlayerTrackDrawer(
                     PlayerDrawerTab.CHAPTERS -> {
                         DrawerSectionHeader(
                             icon = Icons.Rounded.Bookmarks,
-                            title = "章节 (${chapters.size})",
+                            title = aurefinStrings().player.chaptersCountFormat.format(chapters.size),
                         )
                         if (chapters.isEmpty()) {
                             Text(
-                                text = "当前影片暂无章节标记",
+                                text = aurefinStrings().player.chaptersEmpty,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -346,7 +368,7 @@ fun PlayerTrackDrawer(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 chapters.forEachIndexed { idx, chapter ->
                                     SimpleTrackOptionRow(
-                                        title = chapter.name.ifBlank { "章节 ${idx + 1}" },
+                                        title = chapter.name.ifBlank { aurefinStrings().player.chapterFallbackFormat.format(idx + 1) },
                                         subtitle = null,
                                         badge = formatPlaybackTime(chapter.startSeconds),
                                         selected = false,
@@ -360,11 +382,11 @@ fun PlayerTrackDrawer(
                     PlayerDrawerTab.QUEUE -> {
                         DrawerSectionHeader(
                             icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                            title = "待播队列 (${episodeQueue.size})",
+                            title = aurefinStrings().player.queueCountFormat.format(episodeQueue.size),
                         )
                         if (episodeQueue.isEmpty()) {
                             Text(
-                                text = "当前为单视频播放，暂无待播队列",
+                                text = aurefinStrings().player.queueEmpty,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -374,7 +396,7 @@ fun PlayerTrackDrawer(
                                     SimpleTrackOptionRow(
                                         title = entry.title,
                                         subtitle = entry.subtitle,
-                                        badge = if (idx == currentQueueIndex) "正在播放" else "#${idx + 1}",
+                                        badge = if (idx == currentQueueIndex) aurefinStrings().player.nowPlayingBadge else "#${idx + 1}",
                                         selected = idx == currentQueueIndex,
                                         onClick = { onJumpToQueueIndex(idx) },
                                     )
@@ -386,7 +408,7 @@ fun PlayerTrackDrawer(
                     PlayerDrawerTab.SETTINGS -> {
                         DrawerSectionHeader(
                             icon = Icons.Rounded.AspectRatio,
-                            title = "画面比例",
+                            title = aurefinStrings().player.aspectRatioTitle,
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -405,7 +427,7 @@ fun PlayerTrackDrawer(
 
                         DrawerSectionHeader(
                             icon = Icons.Rounded.Speed,
-                            title = "播放倍速",
+                            title = aurefinStrings().player.playbackSpeedTitle,
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -425,45 +447,95 @@ fun PlayerTrackDrawer(
 
                         DrawerSectionHeader(
                             icon = Icons.Rounded.Tune,
-                            title = "画质与服务端转码",
+                            title = aurefinStrings().player.qualityTranscodeTitle,
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (preset in PlaybackQualityPreset.entries) {
-                                SimpleTrackOptionRow(
-                                    title = preset.displayLabel,
-                                    subtitle = preset.description,
-                                    badge = preset.badge,
-                                    selected = qualityPreset == preset,
-                                    onClick = { onSelectQualityPreset(preset) },
-                                )
-                            }
+                        val isAutoTranscode = codecPreference == PlaybackCodecPreference.AUTO &&
+                            bitrateLimit == PlaybackBitrateLimit.AUTO
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SimpleTrackOptionRow(
+                                title = aurefinStrings().player.autoTitle,
+                                subtitle = aurefinStrings().player.autoSubtitle,
+                                badge = aurefinStrings().player.recommendedBadge,
+                                selected = isAutoTranscode,
+                                onClick = onResetTranscodeAuto,
+                            )
+
+                            TranscodeDropdownField(
+                                label = aurefinStrings().player.codecLabel,
+                                selectedTitle = codecPreference.displayLabel,
+                                selectedBadge = codecPreference.badge,
+                                items = PlaybackCodecPreference.entries,
+                                itemTitle = { it.displayLabel },
+                                itemSubtitle = { pref ->
+                                    when (pref) {
+                                        PlaybackCodecPreference.AV1 -> if (hardwareCapabilities.av1) {
+                                            AurefinStringsRuntime.current.player.av1HwDesc
+                                        } else {
+                                            AurefinStringsRuntime.current.player.av1SwDesc
+                                        }
+                                        PlaybackCodecPreference.HEVC -> if (hardwareCapabilities.hevc) {
+                                            AurefinStringsRuntime.current.player.hevcHwDesc
+                                        } else {
+                                            AurefinStringsRuntime.current.player.hevcSwDesc
+                                        }
+                                        else -> pref.description
+                                    }
+                                },
+                                itemSelected = { it == codecPreference },
+                                onSelectItem = { pref -> onSelectCodecPreference(pref) },
+                            )
+
+                            TranscodeDropdownField(
+                                label = aurefinStrings().player.bitrateLimitLabel,
+                                selectedTitle = if (codecPreference == PlaybackCodecPreference.FORCE_DIRECT) {
+                                    aurefinStrings().player.bitrateAutoIgnored
+                                } else {
+                                    bitrateLimit.displayLabel
+                                },
+                                selectedBadge = if (codecPreference == PlaybackCodecPreference.FORCE_DIRECT) {
+                                    aurefinStrings().player.originalBadge
+                                } else {
+                                    bitrateLimit.badge
+                                },
+                                items = PlaybackBitrateLimit.entries,
+                                itemTitle = { it.displayLabel },
+                                itemSubtitle = { it.description },
+                                itemSelected = { it == bitrateLimit },
+                                enabled = codecPreference != PlaybackCodecPreference.FORCE_DIRECT,
+                                helperText = if (codecPreference == PlaybackCodecPreference.FORCE_DIRECT) {
+                                    aurefinStrings().player.directPlayIgnoresBitrate
+                                } else {
+                                    null
+                                },
+                                onSelectItem = { limit -> onSelectBitrateLimit(limit) },
+                            )
                         }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
 
                         DrawerSectionHeader(
                             icon = Icons.Rounded.FastForward,
-                            title = "片头片尾与连播",
+                            title = aurefinStrings().player.skipAndAutoplayTitle,
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SimpleTrackOptionRow(
-                                title = "自动跳过片头 (MediaSegments)",
-                                subtitle = "检测到 Jellyfin 片头标记时自动跳转，关闭则显示跳过按钮",
-                                badge = if (autoSkipIntro) "已开启" else "手动提示",
+                                title = aurefinStrings().player.autoSkipIntroTitle,
+                                subtitle = aurefinStrings().player.autoSkipIntroSubtitle,
+                                badge = if (autoSkipIntro) aurefinStrings().server.stateEnabled else aurefinStrings().player.manualPromptBadge,
                                 selected = autoSkipIntro,
                                 onClick = onToggleAutoSkipIntro,
                             )
                             SimpleTrackOptionRow(
-                                title = "自动跳过片尾 / 切集",
-                                subtitle = "进入片尾标记时自动切下一集或跳至结尾",
-                                badge = if (autoSkipOutro) "已开启" else "手动提示",
+                                title = aurefinStrings().player.autoSkipOutroTitle,
+                                subtitle = aurefinStrings().player.autoSkipOutroSubtitle,
+                                badge = if (autoSkipOutro) aurefinStrings().server.stateEnabled else aurefinStrings().player.manualPromptBadge,
                                 selected = autoSkipOutro,
                                 onClick = onToggleAutoSkipOutro,
                             )
                             SimpleTrackOptionRow(
-                                title = "播完自动连播下一集",
-                                subtitle = "剧集播放结束时 5 秒倒计时自动衔接下一集",
-                                badge = if (autoPlayNextEpisode) "已开启" else "已关闭",
+                                title = aurefinStrings().player.autoPlayNextTitle,
+                                subtitle = aurefinStrings().player.autoPlayNextSubtitle,
+                                badge = if (autoPlayNextEpisode) aurefinStrings().server.stateEnabled else aurefinStrings().server.stateDisabled,
                                 selected = autoPlayNextEpisode,
                                 onClick = onToggleAutoPlayNextEpisode,
                             )
@@ -473,12 +545,12 @@ fun PlayerTrackDrawer(
 
                         DrawerSectionHeader(
                             icon = Icons.Rounded.Audiotrack,
-                            title = "音频响度增强",
+                            title = aurefinStrings().player.loudnessTitle,
                         )
                         SimpleTrackOptionRow(
-                            title = "多声道人声响度增强",
-                            subtitle = "针对平板/笔记本双扬声器优化 5.1/7.1 电影人声音量，外接功放可关闭",
-                            badge = if (mpvState.loudnessBoostEnabled) "已开启" else "原声直通",
+                            title = aurefinStrings().player.loudnessItemTitle,
+                            subtitle = aurefinStrings().player.loudnessItemSubtitle,
+                            badge = if (mpvState.loudnessBoostEnabled) aurefinStrings().server.stateEnabled else aurefinStrings().player.passthroughBadge,
                             selected = mpvState.loudnessBoostEnabled,
                             onClick = onToggleLoudnessBoost,
                         )
@@ -487,7 +559,7 @@ fun PlayerTrackDrawer(
 
                         DrawerSectionHeader(
                             icon = Icons.Rounded.Memory,
-                            title = "硬件解码模式",
+                            title = aurefinStrings().player.hwdecModeTitle,
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             for (mode in HardwareDecodeMode.entries) {
@@ -506,7 +578,7 @@ fun PlayerTrackDrawer(
 
                             DrawerSectionHeader(
                                 icon = Icons.Rounded.Tune,
-                                title = "桌面渲染画质预设",
+                                title = aurefinStrings().player.desktopRenderPresetTitle,
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 for (mode in DesktopRenderQualityMode.entries) {
@@ -519,9 +591,9 @@ fun PlayerTrackDrawer(
                                     )
                                 }
                                 SimpleTrackOptionRow(
-                                    title = "动态 HDR 峰值亮度计算 (hdr-compute-peak)",
-                                    subtitle = "开启可提升 SDR 屏映射 HDR 对比度，但会增加每帧 4K HDR10 GPU 3D 计算负载（默认关闭）",
-                                    badge = if (mpvState.hdrComputePeakEnabled) "已开启" else "已关闭",
+                                    title = aurefinStrings().player.hdrComputePeakTitle,
+                                    subtitle = aurefinStrings().player.hdrComputePeakSubtitle,
+                                    badge = if (mpvState.hdrComputePeakEnabled) aurefinStrings().server.stateEnabled else aurefinStrings().server.stateDisabled,
                                     selected = mpvState.hdrComputePeakEnabled,
                                     onClick = onToggleHdrComputePeak,
                                 )
@@ -532,7 +604,7 @@ fun PlayerTrackDrawer(
 
                         DrawerSectionHeader(
                             icon = Icons.Rounded.Tune,
-                            title = "实时渲染诊断",
+                            title = aurefinStrings().player.diagTitle,
                         )
                         DiagnosticsCard(
                             mpvState = mpvState,
@@ -578,10 +650,10 @@ private fun TrackSelectionRow(
     onClick: () -> Unit,
 ) {
     val badge = when {
-        track.isAssOrSsa -> "ASS 特效"
-        track.isExternal -> "外挂"
-        track.isForced -> "强制"
-        track.isDefault -> "默认"
+        track.isAssOrSsa -> AurefinStringsRuntime.current.player.badgeAss
+        track.isExternal -> AurefinStringsRuntime.current.player.badgeExternal
+        track.isForced -> AurefinStringsRuntime.current.player.badgeForced
+        track.isDefault -> AurefinStringsRuntime.current.player.badgeDefault
         else -> null
     }
     SimpleTrackOptionRow(
@@ -681,14 +753,169 @@ private fun SimpleTrackOptionRow(
             }
         }
         if (!badge.isNullOrBlank()) {
-            AurefinMediaBadge(text = badge, emphasized = badge == "ASS 特效")
+            AurefinMediaBadge(text = badge, emphasized = badge == aurefinStrings().player.badgeAss)
         }
         if (selected) {
             Icon(
                 imageVector = Icons.Rounded.Check,
-                contentDescription = "已选中",
+                contentDescription = aurefinStrings().player.selectedCd,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun <T> TranscodeDropdownField(
+    label: String,
+    selectedTitle: String,
+    selectedBadge: String,
+    items: List<T>,
+    itemTitle: (T) -> String,
+    itemSubtitle: (T) -> String,
+    itemSelected: (T) -> Boolean,
+    enabled: Boolean = true,
+    helperText: String? = null,
+    onSelectItem: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var anchorWidthPx by remember { mutableStateOf(0) }
+    val density = LocalDensity.current
+    val anchorWidthDp = with(density) { anchorWidthPx.toDp() }
+    val dropdownWidthModifier = if (anchorWidthDp > 0.dp) {
+        Modifier.width(anchorWidthDp.coerceAtMost(380.dp))
+    } else {
+        Modifier.widthIn(min = 320.dp, max = 380.dp)
+    }
+    val shape = RoundedCornerShape(16.dp)
+    val bgColor = if (enabled) {
+        MaterialTheme.colorScheme.surfaceContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+    }
+    val borderColor = if (expanded) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { anchorWidthPx = it.size.width },
+        ) {
+            Surface(
+                shape = shape,
+                color = bgColor,
+                border = BorderStroke(1.dp, borderColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .clickable(enabled = enabled) { expanded = true },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = selectedTitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = if (enabled) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    AurefinMediaBadge(text = selectedBadge, emphasized = enabled && selectedBadge == "AV1")
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = aurefinStrings().player.expandPrefixFormat.format(label),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = dropdownWidthModifier
+                    .heightIn(max = 360.dp),
+            ) {
+                for (item in items) {
+                    val selected = itemSelected(item)
+                    val subtitle = itemSubtitle(item)
+                    DropdownMenuItem(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = itemTitle(item),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (subtitle.isNotBlank()) {
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        },
+                        trailingIcon = if (selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = aurefinStrings().player.selectedCd,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelectItem(item)
+                        },
+                    )
+                }
+            }
+        }
+        if (!helperText.isNullOrBlank()) {
+            Text(
+                text = helperText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 6.dp),
             )
         }
     }
@@ -710,25 +937,25 @@ private fun DiagnosticsCard(
             modifier = Modifier.padding(12.dp),
         ) {
             if (hardwareCapabilitiesSummary.isNotBlank()) {
-                DiagLine("本机硬解", hardwareCapabilitiesSummary)
+                DiagLine(aurefinStrings().player.diagLocalHwdec, hardwareCapabilitiesSummary)
             }
-            DiagLine("渲染管线", mpvState.backendName)
-            DiagLine("活跃硬解", mpvState.hardwareDecoder)
-            DiagLine("传输方式", plan?.playMethod?.displayLabel ?: "-")
+            DiagLine(aurefinStrings().player.diagPipeline, mpvState.backendName)
+            DiagLine(aurefinStrings().player.diagActiveHwdec, mpvState.hardwareDecoder)
+            DiagLine(aurefinStrings().player.diagTransport, plan?.transportContainerLabel ?: "-")
             if (plan != null && plan.transcodeReasons.isNotEmpty()) {
-                DiagLine("转码原因", plan.transcodeReasons.joinToString(", "))
+                DiagLine(aurefinStrings().player.diagTranscodeReasons, plan.transcodeReasons.joinToString(", "))
             }
             val res = if (mpvState.videoWidth > 0 && mpvState.videoHeight > 0) {
                 "${mpvState.videoWidth}×${mpvState.videoHeight}"
             } else {
                 plan?.videoResolution ?: "-"
             }
-            DiagLine("视频规格", listOfNotNull(res, mpvState.videoCodec ?: plan?.videoCodec, plan?.videoRange).joinToString(" · "))
+            DiagLine(aurefinStrings().player.diagVideoSpecs, listOfNotNull(res, mpvState.videoCodec ?: plan?.videoCodec, plan?.videoRange).joinToString(" · "))
             if (mpvState.fps > 0.1) {
-                DiagLine("实时帧率", String.format(Locale.US, "%.2f fps", mpvState.fps))
+                DiagLine(aurefinStrings().player.diagLiveFps, String.format(Locale.US, "%.2f fps", mpvState.fps))
             }
             mpvState.libraryPath?.let { path ->
-                DiagLine("原生库", path)
+                DiagLine(aurefinStrings().player.diagNativeLib, path)
             }
         }
     }

@@ -330,32 +330,7 @@ fun AurefinApp(
         ) {
             runCatching { container.localStore.clearServerContentCache(previousSession.serverId) }
         }
-        container.jellyfinClient.restoreSession(
-            JellyfinAuthSession(
-                serverId = target.serverId,
-                serverName = target.serverName,
-                serverUrl = target.serverUrl,
-                userId = target.userId,
-                username = target.username,
-                accessToken = target.accessToken,
-                deviceId = target.deviceId,
-            ),
-        )
-        val savedAddresses = ServerAddressCodec.decode(
-            runCatching {
-                container.localStore.getPreference(AurefinLocalStore.serverAddressesKey(target.serverId))
-            }.getOrNull(),
-        )
-        val autoSwitch = runCatching {
-            container.localStore.getPreference(AurefinLocalStore.PREF_SERVER_AUTO_SWITCH)?.toBooleanStrictOrNull()
-        }.getOrNull() ?: true
-        container.serverAddressManager.configureSession(
-            serverId = target.serverId,
-            serverName = target.serverName,
-            currentUrl = target.serverUrl,
-            savedAddresses = savedAddresses,
-            autoSwitchEnabled = autoSwitch,
-        )
+        container.activateSession(target)
         activeSession = target
     }
 
@@ -372,29 +347,7 @@ fun AurefinApp(
             val saved = snapshot.activeSession
             if (saved != null) {
                 withContext(Dispatchers.IO) {
-                    val savedAddresses = ServerAddressCodec.decode(
-                        snapshot.preferences[AurefinLocalStore.serverAddressesKey(saved.serverId)],
-                    )
-                    val autoSwitch = snapshot.preferences[AurefinLocalStore.PREF_SERVER_AUTO_SWITCH]
-                        ?.toBooleanStrictOrNull() ?: true
-                    container.jellyfinClient.restoreSession(
-                        JellyfinAuthSession(
-                            serverId = saved.serverId,
-                            serverName = saved.serverName,
-                            serverUrl = saved.serverUrl,
-                            userId = saved.userId,
-                            username = saved.username,
-                            accessToken = saved.accessToken,
-                            deviceId = saved.deviceId,
-                        ),
-                    )
-                    container.serverAddressManager.configureSession(
-                        serverId = saved.serverId,
-                        serverName = saved.serverName,
-                        currentUrl = saved.serverUrl,
-                        savedAddresses = savedAddresses,
-                        autoSwitchEnabled = autoSwitch,
-                    )
+                    container.activateSession(session = saved, preferences = snapshot.preferences)
                 }
             }
         }
@@ -423,7 +376,7 @@ fun AurefinApp(
             container.serverAddressManager.clearSession()
             container.jellyfinClient.clearSession()
             showAccountSwitcher = false
-            sessionExpiredNotice = "登录状态已过期，请重新登录"
+            sessionExpiredNotice = appLanguage.strings.sessionExpiredNotice
             activeSession = null
             isAddingAccount = false
         }
@@ -1957,7 +1910,7 @@ private fun ShellNavigationRail(
             ) {
                 AurefinExpressiveIconButton(
                     icon = Icons.Rounded.Menu,
-                    contentDescription = "切换导航栏",
+                    contentDescription = aurefinStrings().browse.toggleNavRail,
                     onClick = onToggleExpanded,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 )

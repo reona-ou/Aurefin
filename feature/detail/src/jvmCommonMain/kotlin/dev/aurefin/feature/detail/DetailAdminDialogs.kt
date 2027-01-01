@@ -1,5 +1,7 @@
 package dev.aurefin.feature.detail
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,12 +48,12 @@ internal fun RefreshMetadataDialog(
 ) {
     AdminDialogShell(onDismiss = onDismiss) {
         Text(
-            text = "刷新元数据 · $itemTitle",
+            text = aurefinStrings().detail.refreshMetadataTitleFormat.format(itemTitle),
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = "选择刷新策略，任务将在 Jellyfin 服务端后台执行。",
+            text = aurefinStrings().detail.refreshMetadataSubtitle,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -96,7 +98,7 @@ internal fun RefreshMetadataDialog(
             modifier = Modifier.fillMaxWidth(),
         ) {
             TextButton(onClick = onDismiss, enabled = !isBusy) {
-                Text(text = "取消")
+                Text(text = aurefinStrings().cancel)
             }
         }
     }
@@ -124,12 +126,12 @@ internal fun EditMetadataDialog(
 
     AdminDialogShell(onDismiss = onDismiss) {
         Text(
-            text = "编辑元数据",
+            text = aurefinStrings().detail.editMetadataTitle,
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = "仅提交发生修改的字段，其余服务器字段保持原样。",
+            text = aurefinStrings().detail.editMetadataSubtitle,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -143,7 +145,7 @@ internal fun EditMetadataDialog(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text(text = "标题") },
+                label = { Text(text = aurefinStrings().detail.fieldTitle) },
                 singleLine = true,
                 enabled = !isBusy,
                 modifier = Modifier.fillMaxWidth(),
@@ -151,7 +153,7 @@ internal fun EditMetadataDialog(
             OutlinedTextField(
                 value = originalTitle,
                 onValueChange = { originalTitle = it },
-                label = { Text(text = "原名") },
+                label = { Text(text = aurefinStrings().detail.fieldOriginalTitle) },
                 singleLine = true,
                 enabled = !isBusy,
                 modifier = Modifier.fillMaxWidth(),
@@ -159,7 +161,7 @@ internal fun EditMetadataDialog(
             OutlinedTextField(
                 value = overview,
                 onValueChange = { overview = it },
-                label = { Text(text = "简介") },
+                label = { Text(text = aurefinStrings().detail.fieldOverview) },
                 minLines = 3,
                 maxLines = 5,
                 enabled = !isBusy,
@@ -171,7 +173,7 @@ internal fun EditMetadataDialog(
                     onValueChange = { raw ->
                         if (raw.length <= 4 && raw.all { it.isDigit() }) yearText = raw
                     },
-                    label = { Text(text = "年份") },
+                    label = { Text(text = aurefinStrings().detail.fieldYear) },
                     singleLine = true,
                     enabled = !isBusy,
                     modifier = Modifier.weight(1f),
@@ -179,7 +181,7 @@ internal fun EditMetadataDialog(
                 OutlinedTextField(
                     value = officialRating,
                     onValueChange = { officialRating = it },
-                    label = { Text(text = "分级") },
+                    label = { Text(text = aurefinStrings().detail.fieldOfficialRating) },
                     singleLine = true,
                     enabled = !isBusy,
                     modifier = Modifier.weight(1f),
@@ -188,7 +190,7 @@ internal fun EditMetadataDialog(
             OutlinedTextField(
                 value = tagsText,
                 onValueChange = { tagsText = it },
-                label = { Text(text = "标签（逗号分隔）") },
+                label = { Text(text = aurefinStrings().detail.fieldTagsComma) },
                 singleLine = true,
                 enabled = !isBusy,
                 modifier = Modifier.fillMaxWidth(),
@@ -206,7 +208,7 @@ internal fun EditMetadataDialog(
             modifier = Modifier.fillMaxWidth(),
         ) {
             TextButton(onClick = onDismiss, enabled = !isBusy) {
-                Text(text = "取消")
+                Text(text = aurefinStrings().cancel)
             }
             Spacer(Modifier.padding(horizontal = 4.dp))
             Button(
@@ -227,7 +229,7 @@ internal fun EditMetadataDialog(
                     onSave(patch)
                 },
             ) {
-                Text(text = if (isBusy) "保存中..." else "保存")
+                Text(text = if (isBusy) aurefinStrings().detail.saving else aurefinStrings().detail.save)
             }
         }
     }
@@ -243,12 +245,12 @@ internal fun DeleteItemConfirmDialog(
 ) {
     AdminDialogShell(onDismiss = onDismiss) {
         Text(
-            text = "确认删除条目？",
+            text = aurefinStrings().detail.deleteConfirmTitle,
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.error,
         )
         Text(
-            text = "即将从 Jellyfin 媒体库永久删除「$itemTitle」。此操作不可撤销，请再次确认。",
+            text = aurefinStrings().detail.deleteConfirmBodyFormat.format(itemTitle),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -265,7 +267,7 @@ internal fun DeleteItemConfirmDialog(
         ) {
             Spacer(Modifier.weight(1f))
             OutlinedButton(onClick = onDismiss, enabled = !isBusy) {
-                Text(text = "取消")
+                Text(text = aurefinStrings().cancel)
             }
             Button(
                 enabled = !isBusy,
@@ -275,7 +277,7 @@ internal fun DeleteItemConfirmDialog(
                 ),
                 onClick = onConfirmDelete,
             ) {
-                Text(text = if (isBusy) "删除中..." else "确认删除")
+                Text(text = if (isBusy) aurefinStrings().detail.deleting else aurefinStrings().detail.deleteConfirmButton)
             }
         }
     }

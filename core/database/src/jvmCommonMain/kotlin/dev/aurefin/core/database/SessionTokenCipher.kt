@@ -8,5 +8,13 @@ package dev.aurefin.core.database
  */
 internal expect object SessionTokenCipher {
     fun encrypt(plainToken: String): String
-    fun decrypt(storedToken: String): String
+
+    /**
+     * Decrypts a stored token.
+     *
+     * Returns `null` when [storedToken] carries an encrypted prefix (`enc:dpapi:` / `enc:ks:`)
+     * but cannot be decrypted (e.g. rotated key, different machine, or corrupted payload), so
+     * callers clear the invalid session instead of sending ciphertext as an AccessToken.
+     */
+    fun decrypt(storedToken: String): String?
 }

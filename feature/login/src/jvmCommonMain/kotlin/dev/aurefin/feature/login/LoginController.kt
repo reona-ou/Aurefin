@@ -1,5 +1,7 @@
 package dev.aurefin.feature.login
 
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
+
 import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.database.CachedSession
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
@@ -78,7 +80,7 @@ class LoginController(
 
     fun connectServer(rawUrl: String = _state.value.serverUrlInput) {
         if (rawUrl.isBlank()) {
-            _state.update { it.copy(errorMessage = "请输入 Jellyfin 服务器地址，例如 http://192.168.1.10:8096") }
+            _state.update { it.copy(errorMessage = AurefinStringsRuntime.current.browse.loginEnterUrl) }
             return
         }
         cancelBackgroundJobs()
@@ -104,7 +106,7 @@ class LoginController(
                     _state.update {
                         it.copy(
                             isBusy = false,
-                            errorMessage = "无法连接到服务器：$reason",
+                            errorMessage = "${AurefinStringsRuntime.current.browse.loginConnectFailedPrefix}$reason",
                         )
                     }
                 }
@@ -138,7 +140,7 @@ class LoginController(
         val current = _state.value
         val server = current.connectedServer ?: return
         if (current.usernameInput.isBlank()) {
-            _state.update { it.copy(errorMessage = "请输入用户名") }
+            _state.update { it.copy(errorMessage = AurefinStringsRuntime.current.browse.loginEnterUsername) }
             return
         }
         _state.update { it.copy(isBusy = true, errorMessage = null) }
@@ -154,7 +156,7 @@ class LoginController(
                 _state.update {
                     it.copy(
                         isBusy = false,
-                        errorMessage = "登录失败：$reason",
+                        errorMessage = "${AurefinStringsRuntime.current.browse.loginSignInFailedPrefix}$reason",
                     )
                 }
             }
@@ -171,7 +173,7 @@ class LoginController(
                 _state.update {
                     it.copy(
                         isBusy = false,
-                        errorMessage = "Quick Connect 启动失败：$reason",
+                        errorMessage = "${AurefinStringsRuntime.current.browse.loginQcFailedPrefix}$reason",
                     )
                 }
                 return@launch

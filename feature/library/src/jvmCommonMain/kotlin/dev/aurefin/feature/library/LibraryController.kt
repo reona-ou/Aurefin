@@ -1,5 +1,7 @@
 package dev.aurefin.feature.library
 
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
+
 import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.database.CachedLibraryView
 import dev.aurefin.core.database.CachedMediaItem
@@ -248,7 +250,7 @@ class LibraryController(
                 )
                 val page = result.getOrElse { err ->
                     if (err is CancellationException) throw err
-                    failedMessage = err.message ?: "请检查网络"
+                    failedMessage = err.message ?: AurefinStringsRuntime.current.detail.checkNetwork
                     break
                 }
                 lastTotal = page.totalRecordCount
@@ -301,7 +303,7 @@ class LibraryController(
                         isSyncing = false,
                         isLoadingMore = false,
                         initialLoaded = true,
-                        errorMessage = failedMessage?.let { "加载媒体库失败：$it" },
+                        errorMessage = failedMessage?.let { "${AurefinStringsRuntime.current.browse.libraryLoadFailedPrefix}$it" },
                     )
                 } else {
                     current.copy(
@@ -315,7 +317,7 @@ class LibraryController(
                         isSyncing = false,
                         isLoadingMore = false,
                         initialLoaded = true,
-                        errorMessage = failedMessage?.let { "加载媒体库失败：$it" },
+                        errorMessage = failedMessage?.let { "${AurefinStringsRuntime.current.browse.libraryLoadFailedPrefix}$it" },
                     )
                 }
             }

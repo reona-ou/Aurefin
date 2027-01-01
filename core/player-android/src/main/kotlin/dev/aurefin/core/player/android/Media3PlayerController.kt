@@ -36,7 +36,10 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.extractor.DefaultExtractorsFactory
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.kt.withAssMkvSupport
@@ -85,6 +88,26 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+/**
+ * Computes actual media bitrate (bps) for a completed HLS/DASH segment using its media timeline
+ * duration rather than network download time, so burst LAN throughput does not skew the reading.
+ * Ignores tiny trailing fragments (< 500 ms) and implausible outliers.
+ */
+internal fun computeSegmentBitrateBps(
+    bytesLoaded: Long,
+    mediaStartTimeMs: Long,
+    mediaEndTimeMs: Long,
+    minDurationMs: Long = 500L,
+): Long {
+    if (bytesLoaded <= 0L) return 0L
+    if (mediaStartTimeMs == C.TIME_UNSET || mediaEndTimeMs == C.TIME_UNSET) return 0L
+    val durationMs = mediaEndTimeMs - mediaStartTimeMs
+    if (durationMs < minDurationMs) return 0L
+    val bps = (bytesLoaded.toDouble() * 8.0 * 1000.0) / durationMs.toDouble()
+    val rounded = bps.toLong()
+    return rounded.takeIf { it in 1_000L..500_000_000L } ?: 0L
+}
 
 /**
  * Lightweight style span extracted from Android [Spanned] subtitle text so bilingual / styled
@@ -371,6 +394,12 @@ class Media3PlayerController(
     private var lastRenderedSampleTimeMs: Long = 0L
     private var estimatedRenderFps: Double = 0.0
     @Volatile
+    private var measuredVideoBitrateBps: Long = 0L
+    @Volatile
+    private var measuredAudioBitrateBps: Long = 0L
+    @Volatile
+    private var measuredMuxedBitrateBps: Long = 0L
+    @Volatile
     private var pendingMediaMetadata: MediaMetadata = MediaMetadata.EMPTY
 
     fun setPendingMediaMetadata(metadata: MediaMetadata) {
@@ -509,6 +538,9 @@ class Media3PlayerController(
             lastRenderedBufferCount = 0
             lastRenderedSampleTimeMs = 0L
             estimatedRenderFps = 0.0
+            measuredVideoBitrateBps = 0L
+            measuredAudioBitrateBps = 0L
+            measuredMuxedBitrateBps = 0L
             _subtitleCues.value = emptyList()
 
             val player = ensurePlayer()
@@ -929,6 +961,32 @@ class Media3PlayerController(
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
         handler.init(player)
+        player.addAnalyticsListener(
+            object : AnalyticsListener {
+                override fun onLoadCompleted(
+                    eventTime: AnalyticsListener.EventTime,
+                    loadEventInfo: LoadEventInfo,
+                    mediaLoadData: MediaLoadData,
+                ) {
+                    if (mediaLoadData.dataType != C.DATA_TYPE_MEDIA) return
+                    val bps = computeSegmentBitrateBps(
+                        bytesLoaded = loadEventInfo.bytesLoaded,
+                        mediaStartTimeMs = mediaLoadData.mediaStartTimeMs,
+                        mediaEndTimeMs = mediaLoadData.mediaEndTimeMs,
+                    )
+                    if (bps <= 0L) return
+                    when (mediaLoadData.trackType) {
+                        C.TRACK_TYPE_VIDEO -> measuredVideoBitrateBps = bps
+                        C.TRACK_TYPE_AUDIO -> measuredAudioBitrateBps = bps
+                        C.TRACK_TYPE_DEFAULT -> measuredMuxedBitrateBps = bps
+                        else -> return
+                    }
+                    if (statsObservingEnabled && exoPlayer === player) {
+                        refreshStats(player)
+                    }
+                }
+            },
+        )
         player.addListener(
             object : Player.Listener {
                 override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -1223,13 +1281,39 @@ class Media3PlayerController(
             attachedSurfaceView?.display?.refreshRate?.toDouble() ?: 0.0
         }.getOrDefault(0.0)
 
-        val videoBitrate = when {
+        val formatVideoBitrate = when {
             vFmt != null && vFmt.bitrate > 0 -> vFmt.bitrate.toLong()
             vFmt != null && vFmt.averageBitrate > 0 -> vFmt.averageBitrate.toLong()
             vFmt != null && vFmt.peakBitrate > 0 -> vFmt.peakBitrate.toLong()
             else -> 0L
         }
+        val videoBitrate: Long
+        val videoBitrateIsMuxed: Boolean
+        val videoBitrateMeasured: Boolean
+        when {
+            measuredVideoBitrateBps > 0L -> {
+                videoBitrate = measuredVideoBitrateBps
+                videoBitrateIsMuxed = false
+                videoBitrateMeasured = true
+            }
+            measuredMuxedBitrateBps > 0L -> {
+                videoBitrate = measuredMuxedBitrateBps
+                videoBitrateIsMuxed = true
+                videoBitrateMeasured = true
+            }
+            formatVideoBitrate > 0L -> {
+                videoBitrate = formatVideoBitrate
+                videoBitrateIsMuxed = false
+                videoBitrateMeasured = false
+            }
+            else -> {
+                videoBitrate = 0L
+                videoBitrateIsMuxed = false
+                videoBitrateMeasured = false
+            }
+        }
         val audioBitrate = when {
+            measuredAudioBitrateBps > 0L -> measuredAudioBitrateBps
             aFmt != null && aFmt.bitrate > 0 -> aFmt.bitrate.toLong()
             aFmt != null && aFmt.averageBitrate > 0 -> aFmt.averageBitrate.toLong()
             aFmt != null && aFmt.peakBitrate > 0 -> aFmt.peakBitrate.toLong()
@@ -1273,6 +1357,8 @@ class Media3PlayerController(
                 estimatedFps = if (estimatedRenderFps > 0.5) estimatedRenderFps else it.estimatedFps,
                 displayFps = if (displayFps > 1.0) displayFps else it.displayFps,
                 videoBitrateBps = if (videoBitrate > 0L) videoBitrate else it.videoBitrateBps,
+                videoBitrateIsMuxed = if (videoBitrate > 0L) videoBitrateIsMuxed else it.videoBitrateIsMuxed,
+                videoBitrateMeasured = if (videoBitrate > 0L) videoBitrateMeasured else it.videoBitrateMeasured,
                 audioCodec = prettyAudioCodec ?: it.audioCodec,
                 audioChannels = aFmt?.channelCount?.takeIf { c -> c > 0 } ?: it.audioChannels,
                 audioSampleRate = aFmt?.sampleRate?.takeIf { s -> s > 0 } ?: it.audioSampleRate,

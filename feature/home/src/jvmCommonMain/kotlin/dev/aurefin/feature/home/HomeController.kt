@@ -1,5 +1,7 @@
 package dev.aurefin.feature.home
 
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
+
 import dev.aurefin.core.database.AurefinLocalStore
 import dev.aurefin.core.database.CachedLibraryView
 import dev.aurefin.core.database.CachedMediaItem
@@ -216,7 +218,7 @@ class HomeController(
                 it.copy(
                     isSyncing = false,
                     errorMessage = syncError?.takeUnless { err -> JellyfinErrorMapper.isUnauthorizedError(err) }?.let { err ->
-                        "后台刷新失败：${JellyfinErrorMapper.toUserMessage(err)}"
+                        "${AurefinStringsRuntime.current.browse.homeBgRefreshFailedPrefix}${JellyfinErrorMapper.toUserMessage(err)}"
                     },
                 )
             }

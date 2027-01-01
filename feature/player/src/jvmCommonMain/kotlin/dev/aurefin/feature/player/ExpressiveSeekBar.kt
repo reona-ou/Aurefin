@@ -1,5 +1,7 @@
 package dev.aurefin.feature.player
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -577,7 +579,7 @@ fun ExpressiveSeekBar(
             ) {
                 if (etaLabel != null) {
                     Text(
-                        text = "结束于 $etaLabel",
+                        text = aurefinStrings().player.endsAtFormat.format(etaLabel),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
                         color = Color.White.copy(alpha = 0.68f),

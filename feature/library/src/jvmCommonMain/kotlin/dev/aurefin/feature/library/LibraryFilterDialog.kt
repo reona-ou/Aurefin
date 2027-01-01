@@ -1,5 +1,7 @@
 package dev.aurefin.feature.library
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,19 +91,20 @@ internal fun LibraryFilterPanel(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.padding(20.dp),
             ) {
+                val s = aurefinStrings()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "筛选",
+                        text = s.browse.filterTitle,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     AurefinExpressiveIconButton(
                         icon = Icons.Rounded.Close,
-                        contentDescription = "关闭",
+                        contentDescription = s.close,
                         onClick = onDismiss,
                     )
                 }
@@ -113,21 +116,21 @@ internal fun LibraryFilterPanel(
                         .heightIn(max = 460.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    FilterSection(title = "观看状态") {
+                    FilterSection(title = s.browse.filterWatchStatus) {
                         AurefinExpressiveChip(
-                            label = "仅看未播",
+                            label = s.browse.libraryUnplayedOnly,
                             selected = filters.unplayedOnly,
                             onClick = onToggleUnplayed,
                         )
                         AurefinExpressiveChip(
-                            label = "仅看收藏",
+                            label = s.browse.libraryFavoritesOnly,
                             selected = filters.favoritesOnly,
                             onClick = onToggleFavorites,
                         )
                     }
                     if (available != null) {
                         if (available.officialRatings.isNotEmpty()) {
-                            FilterSection(title = "内容分级") {
+                            FilterSection(title = s.browse.filterOfficialRating) {
                                 available.officialRatings.forEach { rating ->
                                     AurefinExpressiveChip(
                                         label = rating,
@@ -138,7 +141,7 @@ internal fun LibraryFilterPanel(
                             }
                         }
                         if (available.genres.isNotEmpty()) {
-                            FilterSection(title = "类型") {
+                            FilterSection(title = s.browse.filterGenres) {
                                 available.genres.forEach { genre ->
                                     AurefinExpressiveChip(
                                         label = genre,
@@ -149,7 +152,7 @@ internal fun LibraryFilterPanel(
                             }
                         }
                         if (available.years.isNotEmpty()) {
-                            FilterSection(title = "年份") {
+                            FilterSection(title = s.browse.filterYears) {
                                 available.years.forEach { year ->
                                     AurefinExpressiveChip(
                                         label = year.toString(),
@@ -160,7 +163,7 @@ internal fun LibraryFilterPanel(
                             }
                         }
                         if (available.tags.isNotEmpty()) {
-                            FilterSection(title = "标签") {
+                            FilterSection(title = s.browse.filterTags) {
                                 available.tags.forEach { tag ->
                                     AurefinExpressiveChip(
                                         label = tag,
@@ -172,7 +175,7 @@ internal fun LibraryFilterPanel(
                         }
                         if (available.isEmpty) {
                             Text(
-                                text = "该媒体库暂无可用的筛选项",
+                                text = s.browse.filterNoneAvailable,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -188,7 +191,7 @@ internal fun LibraryFilterPanel(
                         }
                     } else {
                         Text(
-                            text = "筛选项暂不可用，可先使用观看状态筛选",
+                            text = s.browse.filterUnavailableHint,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -204,13 +207,13 @@ internal fun LibraryFilterPanel(
                         enabled = filters.isActive,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("清空筛选")
+                        Text(s.browse.libraryClearFilters)
                     }
                     FilledTonalButton(
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("完成")
+                        Text(s.browse.done)
                     }
                 }
             }

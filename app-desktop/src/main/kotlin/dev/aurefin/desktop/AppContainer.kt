@@ -27,6 +27,8 @@ import dev.aurefin.desktop.update.AurefinBuildInfo
 import dev.aurefin.desktop.update.AurefinUpdateChecker
 import dev.aurefin.feature.settings.AppUpdateController
 import dev.aurefin.shared.AurefinAppContainer
+import dev.aurefin.shared.activateSession
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +46,11 @@ class AppContainer : AurefinAppContainer {
     private val _memoryTrimEvents = MutableSharedFlow<MemoryTrimLevel>(extraBufferCapacity = 4)
     override val memoryTrimEvents: SharedFlow<MemoryTrimLevel> = _memoryTrimEvents.asSharedFlow()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val firstFrameRendered = CompletableDeferred<Unit>()
+
+    fun onFirstFrameRendered() {
+        firstFrameRendered.complete(Unit)
+    }
 
     override fun dispatchMemoryTrim(level: MemoryTrimLevel) {
         _memoryTrimEvents.tryEmit(level)
@@ -139,59 +146,44 @@ class AppContainer : AurefinAppContainer {
     }
 
     /**
-     * Staged startup warmup tuned for ARM64:
-     * - Stage 1 (immediate, zero SQLite contention): Typography discovery, OkHttp pool, default ColorScheme.
-     * - Stage 2 (deferred +650ms after session + Home SQLite read settles): hydrate color_cache LRU
-     *   and probe D3D11 GPU hardware video decode capabilities for Jellyfin transcode negotiation.
-     * - Stage 3 (deferred +2.8s): libmpv DLL symbol table so first playback is instant without stealing
-     *   HotSpot JIT CPU during initial paint.
+     * Staged startup warmup tuned to keep Frame 0 uncontended:
+     * - Stage 1 (immediate, parallel with AWT/Skiko init): SQLite snapshot + session restore,
+     *   plus Typography discovery on IO.
+     * - Stage 2 (after Frame 0 presented + 150ms): Coil ImageLoader pool & ColorScheme cache warmup.
+     * - Stage 3 (after Frame 0 presented + 1200ms): probe D3D11 GPU hardware video decode capabilities
+     *   so the 80-profile driver probe never competes with window creation or first paint.
      */
-    fun warmUpAsync() {
+    fun warmUpAsync(startupT0Ns: Long = System.nanoTime()) {
+        val logStartup = System.getProperty("aurefin.debug.startup") == "true"
         // Start SQLite snapshot preload immediately in parallel with AWT/Skiko window creation
         // so Frame 0 can skip the splash screen and paint Home directly.
         _preloadedStartup = appScope.async(Dispatchers.IO) {
             val snapshot = localStore.loadStartupSnapshot()
             val saved = snapshot.activeSession
             if (saved != null) {
-                val savedAddresses = ServerAddressCodec.decode(
-                    snapshot.preferences[AurefinLocalStore.serverAddressesKey(saved.serverId)],
-                )
-                val autoSwitch = snapshot.preferences[AurefinLocalStore.PREF_SERVER_AUTO_SWITCH]
-                    ?.toBooleanStrictOrNull() ?: true
-                jellyfinClient.restoreSession(
-                    JellyfinAuthSession(
-                        serverId = saved.serverId,
-                        serverName = saved.serverName,
-                        serverUrl = saved.serverUrl,
-                        userId = saved.userId,
-                        username = saved.username,
-                        accessToken = saved.accessToken,
-                        deviceId = saved.deviceId,
-                    ),
-                )
-                serverAddressManager.configureSession(
-                    serverId = saved.serverId,
-                    serverName = saved.serverName,
-                    currentUrl = saved.serverUrl,
-                    savedAddresses = savedAddresses,
-                    autoSwitchEnabled = autoSwitch,
-                )
+                activateSession(session = saved, preferences = snapshot.preferences)
+            }
+            if (logStartup) {
+                val elapsedMs = (System.nanoTime() - startupT0Ns) / 1_000_000L
+                println("[Aurefin][STARTUP] +${elapsedMs}ms db_snapshot_ready hasSession=${saved != null}")
             }
             snapshot
         }
         appScope.launch(Dispatchers.IO) {
             runCatching { warmUpAurefinTypography() }
         }
-        // Defer non-critical CPU/allocation warmup until after Frame 0 settles so HotSpot JIT
-        // and first-frame Compose layout get full CPU priority during launch.
+        // Wait until Frame 0 is actually presented before running secondary warmups so HotSpot JIT,
+        // Skiko D3D12 init, and first-frame Compose layout get full CPU/driver priority.
         appScope.launch(Dispatchers.IO) {
-            delay(350L)
+            firstFrameRendered.await()
+            delay(150L)
             if (closed.get()) return@launch
             runCatching { AurefinImageLoaderFactory.warmUp() }
             runCatching { AurefinColorSchemeCache.warmUp() }
         }
         appScope.launch(Dispatchers.IO) {
-            delay(1800L)
+            firstFrameRendered.await()
+            delay(1200L)
             if (closed.get()) return@launch
             runCatching { jellyfinClient.currentHardwareCapabilities() }
             // Keep libmpv-2.dll strictly on-demand (loaded on first playback behind the 140ms fade-in)

@@ -41,9 +41,84 @@ import java.awt.EventQueue
 import java.awt.Frame
 import java.awt.GraphicsEnvironment
 import java.awt.event.WindowStateListener
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+
+private object DesktopRenderApiGuard {
+    private val VALID_APIS = setOf("DIRECT3D", "OPENGL", "SOFTWARE")
+    private val appDataDir: Path by lazy {
+        val localAppData = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
+        if (localAppData != null) {
+            Paths.get(localAppData, "Aurefin")
+        } else {
+            Paths.get(System.getProperty("user.home"), ".aurefin")
+        }
+    }
+    private val lockFile: Path by lazy { appDataDir.resolve("render-session.lock") }
+    private val fallbackFile: Path by lazy { appDataDir.resolve("render-api.override") }
+
+    fun resolveAndArm(): String {
+        val explicit = System.getProperty("aurefin.renderApi")
+            ?.trim()?.uppercase(Locale.US)?.takeIf { it in VALID_APIS }
+            ?: System.getenv("SKIKO_RENDER_API")
+                ?.trim()?.uppercase(Locale.US)?.takeIf { it in VALID_APIS }
+            ?: System.getProperty("skiko.renderApi")
+                ?.trim()?.uppercase(Locale.US)?.takeIf { it in VALID_APIS }
+
+        val savedOverride = runCatching {
+            if (Files.isRegularFile(fallbackFile)) {
+                Files.readString(fallbackFile).trim().uppercase(Locale.US).takeIf { it in VALID_APIS }
+            } else {
+                null
+            }
+        }.getOrNull()
+
+        var chosen = explicit ?: savedOverride ?: "DIRECT3D"
+
+        // If the previous process exited abnormally (e.g., native Intel D3D12 driver crash
+        // bypassing shutdown hooks), step down automatically to a safer Skiko backend.
+        val previousUncleanApi = runCatching {
+            if (Files.isRegularFile(lockFile)) {
+                Files.readString(lockFile).trim().uppercase(Locale.US).takeIf { it in VALID_APIS }
+            } else {
+                null
+            }
+        }.getOrNull()
+
+        if (previousUncleanApi != null && explicit == null) {
+            val nextFallback = when (previousUncleanApi) {
+                "DIRECT3D" -> "OPENGL"
+                "OPENGL" -> "SOFTWARE"
+                else -> "SOFTWARE"
+            }
+            System.err.println(
+                "[Aurefin][render-guard] Detected unclean shutdown under $previousUncleanApi; " +
+                    "falling back to $nextFallback. Pass -Daurefin.renderApi=DIRECT3D to retry hardware D3D12.",
+            )
+            chosen = nextFallback
+            runCatching {
+                Files.createDirectories(appDataDir)
+                Files.writeString(fallbackFile, chosen)
+            }
+        }
+
+        System.setProperty("skiko.renderApi", chosen)
+        runCatching {
+            Files.createDirectories(appDataDir)
+            Files.writeString(lockFile, chosen)
+        }
+        return chosen
+    }
+
+    fun markCleanExit() {
+        runCatching { Files.deleteIfExists(lockFile) }
+    }
+}
 
 private fun startEdtStallWatchdog() {
     thread(isDaemon = true, name = "Aurefin-EDT-Watchdog") {
@@ -80,28 +155,31 @@ fun main() {
         }
     }
 
-    // Enforce Direct3D 12 Skiko pipeline on Windows unless explicitly overridden
-    if (System.getProperty("skiko.renderApi").isNullOrBlank()) {
-        System.setProperty("skiko.renderApi", "DIRECT3D")
-    }
+    // Resolve Skiko render backend (supports -Daurefin.renderApi=DIRECT3D|OPENGL|SOFTWARE and
+    // automatic fallback after a native driver crash) before touching SkikoProperties.
+    val resolvedRenderApi = DesktopRenderApiGuard.resolveAndArm()
+    Runtime.getRuntime().addShutdownHook(
+        Thread { DesktopRenderApiGuard.markCleanExit() },
+    )
     if (System.getProperty("aurefin.debug.perf") == "true") {
         startEdtStallWatchdog()
     }
     markStartup("main_enter")
-    println(
-        "[Aurefin] startup version=${AurefinBuildInfo.version} target=${AurefinBuildInfo.platformArch} " +
-            "os=${System.getProperty("os.name")} arch=${System.getProperty("os.arch")} " +
-            "java=${System.getProperty("java.version")} skiko.renderApi=${SkikoProperties.renderApi} " +
-            "vsync=${SkikoProperties.vsyncEnabled}",
-    )
+
+    // Dispatch SQLite snapshot + typography warmup immediately before touching SkikoProperties or AWT.
+    val container = AppContainer()
+    container.warmUpAsync(startupT0Ns = startupT0Ns)
+    markStartup("container_warmup_dispatched")
 
     SingletonImageLoader.setSafe { context ->
         AurefinImageLoaderFactory.create(context = context)
     }
-
-    val container = AppContainer()
-    container.warmUpAsync()
-    markStartup("container_warmup_dispatched")
+    println(
+        "[Aurefin] startup version=${AurefinBuildInfo.version} target=${AurefinBuildInfo.platformArch} " +
+            "os=${System.getProperty("os.name")} arch=${System.getProperty("os.arch")} " +
+            "java=${System.getProperty("java.version")} skiko.renderApi=$resolvedRenderApi " +
+            "vsync=${SkikoProperties.vsyncEnabled}",
+    )
     val defaultWindowSize = runCatching {
         val workArea = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
         val w = minOf(1360, (workArea.width * 0.90).toInt()).coerceAtLeast(540)
@@ -131,6 +209,7 @@ fun main() {
                     WindowsHwndHelper.hideOwnedOverlayForOwner(win)
                     WindowsHwndHelper.hideOverlayNative(win)
                 }
+                DesktopRenderApiGuard.markCleanExit()
                 container.close()
                 exitApplication()
             },
@@ -174,15 +253,6 @@ fun main() {
                 }
             },
         ) {
-            window.minimumSize = Dimension(540, 600)
-            // Paint the native AWT frame & content pane dark so Windows WM_ERASEBKGND never
-            // flashes a white box during maximize/restore before Skiko & MpvRenderCanvas catch up.
-            val darkWindowBg = java.awt.Color(0x0E, 0x10, 0x15)
-            window.background = darkWindowBg
-            window.rootPane.background = darkWindowBg
-            window.layeredPane.background = darkWindowBg
-            window.contentPane.background = darkWindowBg
-            mainWindowRef.value = window
             val windowScope = rememberCoroutineScope()
             var isMaximized by remember(window) {
                 mutableStateOf((window.extendedState and Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH)
@@ -222,6 +292,15 @@ fun main() {
                 }
             }
             LaunchedEffect(window) {
+                mainWindowRef.value = window
+                window.minimumSize = Dimension(540, 600)
+                // Paint the native AWT frame & content pane dark once so Windows WM_ERASEBKGND never
+                // flashes a white box during maximize/restore before Skiko & MpvRenderCanvas catch up.
+                val darkWindowBg = java.awt.Color(0x0E, 0x10, 0x15)
+                window.background = darkWindowBg
+                window.rootPane.background = darkWindowBg
+                window.layeredPane.background = darkWindowBg
+                window.contentPane.background = darkWindowBg
                 WindowsTabletModeObserver.startMonitoring()
                 WindowsHwndHelper.disableWindowsPressAndHold(window)
                 WindowsHwndHelper.applyAntiFlickerFrameFix(window)
@@ -267,6 +346,8 @@ fun main() {
                 // reflects the real opened window dimensions rather than minimumSize (540x600).
                 kotlinx.coroutines.yield()
                 androidx.compose.runtime.withFrameNanos { }
+                markStartup("frame0_presented")
+                container.onFirstFrameRendered()
                 val scaleX = window.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0
                 val physW = (window.width * scaleX).toInt()
                 val physH = (window.height * scaleX).toInt()
@@ -295,6 +376,7 @@ fun main() {
                 onRegisterKeyEventHandler = { handler -> activeKeyHandler.value = handler },
                 onRegisterGlobalSearchShortcut = { handler -> globalSearchShortcut.value = handler },
                 onExitApplication = {
+                    DesktopRenderApiGuard.markCleanExit()
                     container.close()
                     exitApplication()
                 },
@@ -312,6 +394,7 @@ fun main() {
                             onClose = {
                                 WindowsHwndHelper.hideOwnedOverlayForOwner(window)
                                 WindowsHwndHelper.hideOverlayNative(window)
+                                DesktopRenderApiGuard.markCleanExit()
                                 container.close()
                                 exitApplication()
                             },

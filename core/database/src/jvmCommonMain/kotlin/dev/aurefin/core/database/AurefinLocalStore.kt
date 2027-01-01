@@ -28,15 +28,15 @@ class AurefinLocalStore(
         queries.selectAllSessions()
             .asFlow()
             .mapToList(ioDispatcher)
-            .map { rows -> rows.map { it.toModel() }.toImmutableList() }
+            .map { rows -> rows.mapNotNull { it.toModel() }.toImmutableList() }
             .distinctUntilChanged()
 
     suspend fun getAllSessions(): ImmutableList<CachedSession> = withContext(ioDispatcher) {
-        queries.selectAllSessions().executeAsList().map { it.toModel() }.toImmutableList()
+        queries.selectAllSessions().executeAsList().mapNotNull { it.toModel() }.toImmutableList()
     }
 
     suspend fun getActiveSession(): CachedSession? = withContext(ioDispatcher) {
-        queries.selectActiveSession().executeAsOneOrNull()?.toModel()
+        decryptActiveSessionRow(queries.selectActiveSession().executeAsOneOrNull())
     }
 
     suspend fun saveActiveSession(session: CachedSession) = withContext(ioDispatcher) {
@@ -60,12 +60,17 @@ class AurefinLocalStore(
     suspend fun switchActiveSession(serverId: String, userId: String): CachedSession? = withContext(ioDispatcher) {
         val now = System.currentTimeMillis()
         queries.transactionWithResult {
-            val target = queries.selectAllSessions().executeAsList()
-                .firstOrNull { it.server_id == serverId && it.user_id == userId }
+            val target = queries.selectSessionByKey(server_id = serverId, user_id = userId)
+                .executeAsOneOrNull()
                 ?: return@transactionWithResult null
+            val decrypted = target.copy(is_active = 1L, updated_at = now).toModel()
+            if (decrypted == null) {
+                queries.deleteSessionByKey(server_id = serverId, user_id = userId)
+                return@transactionWithResult null
+            }
             queries.deactivateAllSessions()
             queries.activateSessionByKey(updated_at = now, server_id = serverId, user_id = userId)
-            target.copy(is_active = 1L, updated_at = now).toModel()
+            decrypted
         }
     }
 
@@ -318,7 +323,7 @@ class AurefinLocalStore(
 
     suspend fun loadStartupSnapshot(): StartupSnapshot = withContext(ioDispatcher) {
         val prefs = queries.selectAllPreferences().executeAsList().associate { it.pref_key to it.pref_value }
-        val active = queries.selectActiveSession().executeAsOneOrNull()?.toModel()
+        val active = decryptActiveSessionRow(queries.selectActiveSession().executeAsOneOrNull())
         StartupSnapshot(preferences = prefs, activeSession = active)
     }
 
@@ -349,6 +354,8 @@ class AurefinLocalStore(
             aspectRatioModeCode = all[PREF_ASPECT_RATIO_MODE] ?: "fit",
             hdrComputePeak = all[PREF_HDR_COMPUTE_PEAK]?.toBooleanStrictOrNull() ?: false,
             renderQualityModeCode = all[PREF_RENDER_QUALITY_MODE] ?: "fast",
+            transcodeCodecModeCode = all[PREF_TRANSCODE_CODEC_MODE] ?: "auto",
+            transcodeBitrateCode = all[PREF_TRANSCODE_BITRATE_MODE] ?: "auto",
         )
     }
 
@@ -366,6 +373,8 @@ class AurefinLocalStore(
                 queries.upsertPreference(PREF_ASPECT_RATIO_MODE, prefs.aspectRatioModeCode, now)
                 queries.upsertPreference(PREF_HDR_COMPUTE_PEAK, prefs.hdrComputePeak.toString(), now)
                 queries.upsertPreference(PREF_RENDER_QUALITY_MODE, prefs.renderQualityModeCode, now)
+                queries.upsertPreference(PREF_TRANSCODE_CODEC_MODE, prefs.transcodeCodecModeCode, now)
+                queries.upsertPreference(PREF_TRANSCODE_BITRATE_MODE, prefs.transcodeBitrateCode, now)
             }
         }
     }
@@ -384,6 +393,8 @@ class AurefinLocalStore(
         const val PREF_ASPECT_RATIO_MODE = "player.aspect_ratio_mode"
         const val PREF_HDR_COMPUTE_PEAK = "player.hdr_compute_peak"
         const val PREF_RENDER_QUALITY_MODE = "player.render_quality_mode"
+        const val PREF_TRANSCODE_CODEC_MODE = "player.transcode_codec_mode"
+        const val PREF_TRANSCODE_BITRATE_MODE = "player.transcode_bitrate_mode"
         const val PREF_APPEARANCE_MODE = "ui.appearance_mode"
         const val PREF_APP_LANGUAGE = "ui.app_language"
         const val PREF_NAV_RAIL_EXPANDED = "ui.nav_rail_expanded"
@@ -421,17 +432,33 @@ class AurefinLocalStore(
         )
     }
 
-    private fun Server_session.toModel() = CachedSession(
-        serverId = server_id,
-        serverName = server_name,
-        serverUrl = server_url,
-        userId = user_id,
-        username = username,
-        accessToken = SessionTokenCipher.decrypt(access_token),
-        deviceId = device_id,
-        isActive = is_active != 0L,
-        updatedAt = updated_at,
-    )
+    private fun decryptActiveSessionRow(row: Server_session?): CachedSession? {
+        if (row == null) return null
+        val model = row.toModel()
+        if (model == null) {
+            System.err.println(
+                "[Aurefin][security] Active session token could not be decrypted for " +
+                    "server=${row.server_id} user=${row.user_id}; removing invalid session.",
+            )
+            queries.deleteSessionByKey(server_id = row.server_id, user_id = row.user_id)
+        }
+        return model
+    }
+
+    private fun Server_session.toModel(): CachedSession? {
+        val decryptedToken = SessionTokenCipher.decrypt(access_token) ?: return null
+        return CachedSession(
+            serverId = server_id,
+            serverName = server_name,
+            serverUrl = server_url,
+            userId = user_id,
+            username = username,
+            accessToken = decryptedToken,
+            deviceId = device_id,
+            isActive = is_active != 0L,
+            updatedAt = updated_at,
+        )
+    }
 
     private fun Library_view.toModel() = CachedLibraryView(
         id = id,

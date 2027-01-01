@@ -1,4 +1,5 @@
 import java.net.URI
+import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 plugins {
@@ -116,9 +117,10 @@ val aurefinPackagedJvmArgs = buildList {
             add("-XX:AOTCache=\$APPDIR/aurefin.aot")
         }
     }
-    add("-Dskiko.renderApi=DIRECT3D")
     add("-Dskiko.vsync.enabled=true")
     add("-Dsun.awt.noerasebackground=true")
+    // Note: Do not force -Dskiko.renderApi=DIRECT3D here so DesktopRenderApiGuard in Main.kt can
+    // honor -Daurefin.renderApi and auto-fall back to OPENGL/SOFTWARE after a D3D12 driver crash.
     // Load pre-extracted native DLLs directly from the install dir to avoid per-launch
     // JAR -> %TEMP% extraction and Windows Defender re-scanning.
     // Use forward slashes so Compose Desktop's jpackage arg passing does not interpret `\r`/`\n` as escapes.
@@ -167,6 +169,7 @@ val prepareJpackageNativeResources = tasks.register<Sync>("prepareJpackageNative
         }
         val wantedEntries = mapOf(
             skikoEntry to skikoEntry,
+            "icudtl.dat" to "icudtl.dat",
             sqliteEntry to "sqlitejdbc.dll",
             jnaEntry to "jnidispatch.dll",
         )
@@ -203,10 +206,10 @@ val prepareJpackageNativeResources = tasks.register<Sync>("prepareJpackageNative
         }
         val missing = wantedEntries.values.filterNot { it in extracted }
         require(missing.isEmpty()) {
-            "Missing pre-extracted native DLLs for $targetNativeSubdir: ${missing.joinToString(", ")}"
+            "Missing pre-extracted native runtime files for $targetNativeSubdir: ${missing.joinToString(", ")}"
         }
         val allStaged = nativeOutDir.listFiles()?.map { it.name }?.sorted().orEmpty()
-        logger.lifecycle("Staged native DLLs for $targetNativeSubdir (${allStaged.size}): ${allStaged.joinToString(", ")}")
+        logger.lifecycle("Staged native runtime files for $targetNativeSubdir (${allStaged.size}): ${allStaged.joinToString(", ")}")
     }
 }
 
@@ -236,6 +239,28 @@ val prepareCrossArchApp = tasks.register("prepareCrossArchApp") {
         mainJar.copyTo(libsDir.resolve(mainJar.name), overwrite = true)
 
         val runtimeFiles = configurations.runtimeClasspath.get().files
+        // Same-name jars may carry different content (e.g. Compose ships two
+        // runtime-desktop-1.13.0 variants: a 4.9 KB stub and the real 2 MB runtime).
+        // Copying by plain file name overwrites one with the other and breaks the app at
+        // runtime with NoClassDefFoundError. Keep both like Compose Desktop's own jpackage
+        // dedup does: suffix the loser with its content hash so app-libs, Aurefin.cfg
+        // (generated from the staged dir) and the runtime classpath stay consistent.
+        fun contentHashPrefix(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }.take(32)
+        }
+        fun isSameContent(a: File, b: File): Boolean {
+            if (a.length() != b.length()) return false
+            return contentHashPrefix(a) == contentHashPrefix(b)
+        }
         for (file in runtimeFiles) {
             if (!file.isFile || !file.name.endsWith(".jar", ignoreCase = true)) continue
             if (targetArchSlug != hostArchSlug && (
@@ -245,7 +270,14 @@ val prepareCrossArchApp = tasks.register("prepareCrossArchApp") {
             ) {
                 continue
             }
-            file.copyTo(libsDir.resolve(file.name), overwrite = true)
+            val dest = libsDir.resolve(file.name)
+            if (dest.exists() && !isSameContent(dest, file)) {
+                val hashedName = file.name.removeSuffix(".jar") + "-" + contentHashPrefix(file) + ".jar"
+                file.copyTo(libsDir.resolve(hashedName), overwrite = true)
+                logger.lifecycle("Cross-arch app-libs: same-name jar conflict for ${file.name}; staged extra variant as $hashedName")
+            } else {
+                file.copyTo(dest, overwrite = true)
+            }
         }
 
         if (targetArchSlug != hostArchSlug) {
@@ -321,6 +353,30 @@ tasks.matching {
     )
 }.configureEach {
     dependsOn(prepareJpackageNativeResources)
+}
+
+// Compose Desktop's jpackage task appends `-Dskiko.library.path=$APPDIR` at the end of
+// Aurefin.cfg, which overrides our pre-extracted `$APPDIR/resources/native/<arch>` path.
+// Strip the duplicate plugin-injected entry after distributable generation.
+tasks.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
+    doLast {
+        val cfgFile = outputs.files.files
+            .flatMap { root -> root.walkTopDown().filter { it.isFile && it.name == "Aurefin.cfg" }.toList() }
+            .firstOrNull()
+        if (cfgFile != null) {
+            val lines = cfgFile.readLines(Charsets.UTF_8)
+            val hasCustomSkikoPath = lines.any { it.startsWith("java-options=-Dskiko.library.path=") && it.contains("resources/native/") }
+            if (hasCustomSkikoPath) {
+                val filtered = lines.filterNot {
+                    it.trim() == "java-options=-Dskiko.library.path=\$APPDIR"
+                }
+                if (filtered.size != lines.size) {
+                    cfgFile.writeText(filtered.joinToString("\r\n") + "\r\n", Charsets.UTF_8)
+                    logger.lifecycle("Removed duplicate plugin-injected -Dskiko.library.path=\$APPDIR from ${cfgFile.absolutePath}")
+                }
+            }
+        }
+    }
 }
 
 tasks.matching { it.name == "run" }.configureEach {

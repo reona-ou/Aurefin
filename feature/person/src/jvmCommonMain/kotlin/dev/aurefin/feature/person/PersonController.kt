@@ -1,5 +1,7 @@
 package dev.aurefin.feature.person
 
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
+
 import dev.aurefin.core.database.CachedMediaItem
 import dev.aurefin.core.database.CachedSession
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
@@ -91,7 +93,7 @@ class PersonController(
                     works = works?.map { it.toCached(session.serverId) }?.toImmutableList() ?: current.works,
                     isLoading = false,
                     errorMessage = if (error != null && detail == null && works == null) {
-                        "加载演职员信息失败：${error.message ?: "请检查网络连接"}"
+                        "${AurefinStringsRuntime.current.browse.personLoadFailedPrefix}${error.message ?: AurefinStringsRuntime.current.detail.checkNetwork}"
                     } else {
                         null
                     },

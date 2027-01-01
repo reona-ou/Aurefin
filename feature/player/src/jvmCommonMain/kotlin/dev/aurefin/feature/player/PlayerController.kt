@@ -1,5 +1,7 @@
 package dev.aurefin.feature.player
 
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
+
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -17,6 +19,8 @@ import dev.aurefin.core.jellyfin.JellyfinMediaSegment
 import dev.aurefin.core.jellyfin.JellyfinMediaSegmentType
 import dev.aurefin.core.jellyfin.JellyfinPlayMethod
 import dev.aurefin.core.jellyfin.JellyfinPlaybackPlan
+import dev.aurefin.core.jellyfin.PlaybackBitrateLimit
+import dev.aurefin.core.jellyfin.PlaybackCodecPreference
 import dev.aurefin.core.jellyfin.PlaybackQualityPreset
 import dev.aurefin.core.player.AurefinPlayerController
 import dev.aurefin.core.player.ExternalSubtitleSource
@@ -219,11 +223,18 @@ class PlayerSessionController(
             mpvController.setAspectRatioMode(VideoAspectMode.fromShortCode(prefs.aspectRatioModeCode))
             mpvController.setHdrComputePeak(prefs.hdrComputePeak)
             mpvController.setRenderQualityMode(DesktopRenderQualityMode.fromShortCode(prefs.renderQualityModeCode))
+            val savedCodec = PlaybackCodecPreference.fromCode(prefs.transcodeCodecModeCode)
+            val savedBitrate = PlaybackBitrateLimit.fromCode(prefs.transcodeBitrateCode)
+            val hwCaps = jellyfinClient.currentHardwareCapabilities()
             _uiState.update {
                 it.copy(
                     autoSkipIntro = prefs.autoSkipIntro,
                     autoSkipOutro = prefs.autoSkipOutro,
                     autoPlayNextEpisode = prefs.autoPlayNextEpisode,
+                    codecPreference = savedCodec,
+                    bitrateLimit = savedBitrate,
+                    hardwareCapabilities = hwCaps,
+                    hardwareCapabilitiesSummary = hwCaps.summaryLabel(),
                     prefsLoaded = true,
                 )
             }
@@ -246,6 +257,8 @@ class PlayerSessionController(
         launch: PlayerLaunchInput,
         overrideStartTicks: Long? = null,
         preset: PlaybackQualityPreset = _uiState.value.qualityPreset,
+        codecPreference: PlaybackCodecPreference = _uiState.value.codecPreference,
+        bitrateLimit: PlaybackBitrateLimit = _uiState.value.bitrateLimit,
         beforeLoad: (suspend () -> Unit)? = null,
     ) {
         dismissedSegmentIds.clear()
@@ -263,6 +276,8 @@ class PlayerSessionController(
                 launch = launch,
                 overrideStartTicks = overrideStartTicks,
                 preset = preset,
+                codecPreference = codecPreference,
+                bitrateLimit = bitrateLimit,
                 generation = generation,
             )
         }
@@ -294,29 +309,88 @@ class PlayerSessionController(
 
     fun retryLoad() {
         val targetLaunch = currentLaunch
-        val targetPreset = _uiState.value.qualityPreset
+        val ui = _uiState.value
         _uiState.update { it.copy(isLoadingPlan = true, errorMessage = null, osdVisible = true) }
         val generation = loadGeneration.incrementAndGet()
         playbackLoadJob?.cancel()
         playbackLoadJob = scope.launch {
-            loadPlaybackPlan(launch = targetLaunch, preset = targetPreset, generation = generation)
+            loadPlaybackPlan(
+                launch = targetLaunch,
+                preset = ui.qualityPreset,
+                codecPreference = ui.codecPreference,
+                bitrateLimit = ui.bitrateLimit,
+                generation = generation,
+            )
         }
     }
 
     fun selectQualityPreset(preset: PlaybackQualityPreset) {
-        if (_uiState.value.qualityPreset == preset && !_uiState.value.isLoadingPlan) return
+        val codec = PlaybackCodecPreference.fromPreset(preset)
+        val bitrate = PlaybackBitrateLimit.fromPreset(preset)
+        reloadWithTranscodeSettings(
+            codecPreference = codec,
+            bitrateLimit = bitrate,
+            preset = preset,
+            toastLabel = AurefinStringsRuntime.current.player.toastQualityFormat.format(preset.displayLabel),
+        )
+    }
+
+    fun selectCodecPreference(codecPreference: PlaybackCodecPreference) {
+        if (_uiState.value.codecPreference == codecPreference && !_uiState.value.isLoadingPlan) return
+        reloadWithTranscodeSettings(
+            codecPreference = codecPreference,
+            bitrateLimit = _uiState.value.bitrateLimit,
+            preset = PlaybackQualityPreset.AUTO_HARDWARE,
+            toastLabel = AurefinStringsRuntime.current.player.toastCodecFormat.format(codecPreference.displayLabel),
+        )
+    }
+
+    fun selectBitrateLimit(bitrateLimit: PlaybackBitrateLimit) {
+        if (_uiState.value.bitrateLimit == bitrateLimit && !_uiState.value.isLoadingPlan) return
+        reloadWithTranscodeSettings(
+            codecPreference = _uiState.value.codecPreference,
+            bitrateLimit = bitrateLimit,
+            preset = PlaybackQualityPreset.AUTO_HARDWARE,
+            toastLabel = AurefinStringsRuntime.current.player.toastBitrateFormat.format(bitrateLimit.displayLabel),
+        )
+    }
+
+    fun resetTranscodeToAuto() {
+        if (_uiState.value.codecPreference == PlaybackCodecPreference.AUTO &&
+            _uiState.value.bitrateLimit == PlaybackBitrateLimit.AUTO &&
+            !_uiState.value.isLoadingPlan
+        ) {
+            return
+        }
+        reloadWithTranscodeSettings(
+            codecPreference = PlaybackCodecPreference.AUTO,
+            bitrateLimit = PlaybackBitrateLimit.AUTO,
+            preset = PlaybackQualityPreset.AUTO_HARDWARE,
+            toastLabel = AurefinStringsRuntime.current.player.toastQualityAuto,
+        )
+    }
+
+    private fun reloadWithTranscodeSettings(
+        codecPreference: PlaybackCodecPreference,
+        bitrateLimit: PlaybackBitrateLimit,
+        preset: PlaybackQualityPreset,
+        toastLabel: String,
+    ) {
         val targetLaunch = currentLaunch
         val previousPlan = _uiState.value.plan
         val resumeTicks = currentPositionTicks().takeIf { it > 0L } ?: targetLaunch.startPositionTicks
         _uiState.update {
             it.copy(
                 qualityPreset = preset,
+                codecPreference = codecPreference,
+                bitrateLimit = bitrateLimit,
                 isLoadingPlan = true,
                 errorMessage = null,
                 osdVisible = true,
             )
         }
-        showToast("画质/转码：${preset.displayLabel}")
+        persistPlayerPreferences()
+        showToast(toastLabel)
         pokeOsd()
         val generation = loadGeneration.incrementAndGet()
         playbackLoadJob?.cancel()
@@ -337,6 +411,8 @@ class PlayerSessionController(
                 launch = targetLaunch,
                 overrideStartTicks = resumeTicks,
                 preset = preset,
+                codecPreference = codecPreference,
+                bitrateLimit = bitrateLimit,
                 generation = generation,
             )
         }
@@ -407,7 +483,7 @@ class PlayerSessionController(
                 osdVisible = true,
             )
         }
-        showToast("正在切换：${entry.title}")
+        showToast(AurefinStringsRuntime.current.player.toastSwitchingFormat.format(entry.title))
 
         launchItem(
             launch = nextLaunch,
@@ -474,12 +550,19 @@ class PlayerSessionController(
             val shouldAutoSkipIntro = matched.type == JellyfinMediaSegmentType.INTRO && state.autoSkipIntro
             val shouldAutoSkipOutro = matched.type == JellyfinMediaSegmentType.OUTRO && state.autoSkipOutro
             if ((shouldAutoSkipIntro || shouldAutoSkipOutro) && autoSkippedSegmentIds.add(matched.id)) {
+                val duration = mpvController.timeState.value.durationSeconds
+                println(
+                    "[Aurefin][segment] action=autoSkip type=${matched.type} id=${matched.id} " +
+                        "pos=$positionSeconds range=[${matched.startSeconds},${matched.endSeconds}] " +
+                        "dur=$duration hasNext=${state.hasNextEpisode}",
+                )
                 _uiState.update { it.copy(activeSegment = null) }
                 if (matched.type == JellyfinMediaSegmentType.OUTRO && state.hasNextEpisode) {
-                    showToast("片尾自动切下一集")
+                    showToast(AurefinStringsRuntime.current.player.toastOutroAutoNext)
                     playNextEpisode()
                 } else {
-                    mpvController.seekAbsolute(matched.endSeconds)
+                    val targetSeconds = clampSegmentSeekTarget(matched, positionSeconds, duration)
+                    mpvController.seekAbsolute(targetSeconds)
                     showToast(matched.type.autoSkippedToast)
                     scheduleDebouncedProgressReport()
                 }
@@ -499,10 +582,12 @@ class PlayerSessionController(
         if (seg.type == JellyfinMediaSegmentType.OUTRO && _uiState.value.hasNextEpisode) {
             playNextEpisode()
         } else {
-            mpvController.seekAbsolute(seg.endSeconds)
-            showToast("已${seg.type.skipActionLabel}")
+            val time = mpvController.timeState.value
+            val targetSeconds = clampSegmentSeekTarget(seg, time.positionSeconds, time.durationSeconds)
+            mpvController.seekAbsolute(targetSeconds)
+            showToast(AurefinStringsRuntime.current.player.toastSkippedPrefixFormat.format(seg.type.skipActionLabel))
             scheduleDebouncedProgressReport()
-            pushTimelineImmediate(seg.endSeconds)
+            pushTimelineImmediate(targetSeconds)
         }
         return true
     }
@@ -513,19 +598,62 @@ class PlayerSessionController(
         _uiState.update { it.copy(activeSegment = null) }
     }
 
+    private fun clampSegmentSeekTarget(
+        segment: JellyfinMediaSegment,
+        positionSeconds: Double,
+        durationSeconds: Double,
+    ): Double {
+        return if (segment.type == JellyfinMediaSegmentType.OUTRO && durationSeconds > 2.0) {
+            minOf(segment.endSeconds, durationSeconds - 1.0).coerceAtLeast(positionSeconds)
+        } else {
+            segment.endSeconds
+        }
+    }
+
+    private fun suppressCurrentSegmentsOfType(type: JellyfinMediaSegmentType, positionSeconds: Double) {
+        val state = _uiState.value
+        val activeMatches = state.mediaSegments.filter { it.type == type && it.contains(positionSeconds) }
+        if (activeMatches.isNotEmpty()) {
+            activeMatches.forEach { dismissedSegmentIds.add(it.id) }
+            if (state.activeSegment?.type == type) {
+                _uiState.update { it.copy(activeSegment = null) }
+            }
+            println(
+                "[Aurefin][segment] action=suppressOnToggle type=$type pos=$positionSeconds " +
+                    "ids=${activeMatches.joinToString(",") { it.id }}",
+            )
+        }
+    }
+
     fun toggleAutoSkipIntro() {
         val next = !_uiState.value.autoSkipIntro
+        val pos = mpvController.timeState.value.positionSeconds
+        println(
+            "[Aurefin][segment] action=toggleAutoSkipIntro next=$next pos=$pos " +
+                "active=${_uiState.value.activeSegment?.type}",
+        )
+        if (next) {
+            suppressCurrentSegmentsOfType(JellyfinMediaSegmentType.INTRO, pos)
+        }
         _uiState.update { it.copy(autoSkipIntro = next) }
         persistPlayerPreferences()
-        showToast(if (next) "自动跳过片头：已开启" else "自动跳过片头：已关闭")
+        showToast(if (next) AurefinStringsRuntime.current.player.toastAutoSkipIntroOn else AurefinStringsRuntime.current.player.toastAutoSkipIntroOff)
         pokeOsd()
     }
 
     fun toggleAutoSkipOutro() {
         val next = !_uiState.value.autoSkipOutro
+        val pos = mpvController.timeState.value.positionSeconds
+        println(
+            "[Aurefin][segment] action=toggleAutoSkipOutro next=$next pos=$pos " +
+                "active=${_uiState.value.activeSegment?.type}",
+        )
+        if (next) {
+            suppressCurrentSegmentsOfType(JellyfinMediaSegmentType.OUTRO, pos)
+        }
         _uiState.update { it.copy(autoSkipOutro = next) }
         persistPlayerPreferences()
-        showToast(if (next) "自动跳过片尾：已开启" else "自动跳过片尾：已关闭")
+        showToast(if (next) AurefinStringsRuntime.current.player.toastAutoSkipOutroOn else AurefinStringsRuntime.current.player.toastAutoSkipOutroOff)
         pokeOsd()
     }
 
@@ -534,7 +662,7 @@ class PlayerSessionController(
         _uiState.update { it.copy(autoPlayNextEpisode = next) }
         if (!next) cancelNextEpisodeCountdown()
         persistPlayerPreferences()
-        showToast(if (next) "自动连播下一集：已开启" else "自动连播下一集：已关闭")
+        showToast(if (next) AurefinStringsRuntime.current.player.toastAutoPlayNextOn else AurefinStringsRuntime.current.player.toastAutoPlayNextOff)
         pokeOsd()
     }
 
@@ -552,6 +680,8 @@ class PlayerSessionController(
             aspectRatioModeCode = mpv.aspectRatioMode.shortCode,
             hdrComputePeak = mpv.hdrComputePeakEnabled,
             renderQualityModeCode = mpv.renderQualityMode.shortCode,
+            transcodeCodecModeCode = ui.codecPreference.code,
+            transcodeBitrateCode = ui.bitrateLimit.code,
         )
         scope.launch {
             runCatching { localStore.savePlayerPreferences(prefs) }
@@ -564,14 +694,14 @@ class PlayerSessionController(
         mpvController.setSubtitleDelay(next)
         persistPlayerPreferences()
         val label = if (next >= 0.0) String.format(Locale.US, "+%.1fs", next) else String.format(Locale.US, "%.1fs", next)
-        showToast("字幕延迟：$label")
+        showToast(AurefinStringsRuntime.current.player.toastSubDelayFormat.format(label))
         pokeOsd()
     }
 
     fun resetSubtitleDelay() {
         mpvController.setSubtitleDelay(0.0)
         persistPlayerPreferences()
-        showToast("字幕延迟：已重置 (0.0s)")
+        showToast(AurefinStringsRuntime.current.player.toastSubDelayReset)
         pokeOsd()
     }
 
@@ -584,7 +714,7 @@ class PlayerSessionController(
         )
         persistPlayerPreferences()
         if (!label.isNullOrBlank()) {
-            showToast("字幕样式：$label")
+            showToast(AurefinStringsRuntime.current.player.toastSubStyleFormat.format(label))
         }
         pokeOsd()
     }
@@ -592,7 +722,7 @@ class PlayerSessionController(
     fun setAspectRatioMode(mode: VideoAspectMode) {
         mpvController.setAspectRatioMode(mode)
         persistPlayerPreferences()
-        showToast("画面比例：${mode.displayLabel}")
+        showToast(AurefinStringsRuntime.current.player.toastAspectFormat.format(mode.displayLabel))
         pokeOsd()
     }
 
@@ -610,13 +740,13 @@ class PlayerSessionController(
         val clamped = percent.coerceIn(0, 95)
         val target = duration * (clamped / 100.0)
         seekAbsolute(target)
-        showToast("跳转至 $clamped% (${formatPlaybackTime(target)})")
+        showToast(AurefinStringsRuntime.current.player.toastJumpPercentFormat.format(clamped, formatPlaybackTime(target)))
     }
 
     fun loadLocalSubtitle(path: String) {
         val trimmed = path.trim()
         if (trimmed.isEmpty()) return
-        val fileName = trimmed.substringAfterLast('/').substringAfterLast('\\').ifBlank { "本地字幕" }
+        val fileName = trimmed.substringAfterLast('/').substringAfterLast('\\').ifBlank { AurefinStringsRuntime.current.player.localSubtitleFallbackName }
         mpvController.addExternalSubtitle(
             source = ExternalSubtitleSource(
                 url = trimmed,
@@ -626,7 +756,7 @@ class PlayerSessionController(
             ),
             select = true,
         )
-        showToast("已加载字幕：$fileName")
+        showToast(AurefinStringsRuntime.current.player.toastLoadedSubFormat.format(fileName))
         pokeOsd()
     }
 
@@ -643,6 +773,8 @@ class PlayerSessionController(
         launch: PlayerLaunchInput,
         overrideStartTicks: Long? = null,
         preset: PlaybackQualityPreset = _uiState.value.qualityPreset,
+        codecPreference: PlaybackCodecPreference = _uiState.value.codecPreference,
+        bitrateLimit: PlaybackBitrateLimit = _uiState.value.bitrateLimit,
         generation: Long = loadGeneration.get(),
     ) {
         val effectiveStartTicks = overrideStartTicks ?: launch.startPositionTicks
@@ -653,12 +785,16 @@ class PlayerSessionController(
             subtitleStreamIndex = launch.subtitleStreamIndex,
             startPositionTicks = effectiveStartTicks,
             qualityPreset = preset,
+            codecPreference = codecPreference,
+            bitrateLimit = bitrateLimit,
         )
-        val hwSummary = jellyfinClient.currentHardwareCapabilities().summaryLabel()
+        val hwCaps = jellyfinClient.currentHardwareCapabilities()
+        val hwSummary = hwCaps.summaryLabel()
         result.onSuccess { plan ->
             if (generation != loadGeneration.get() || _uiState.value.launch.itemId != launch.itemId) return@onSuccess
             println(
-                "[Aurefin][playback] method=${plan.playMethod.displayLabel} preset=${preset.name} " +
+                "[Aurefin][playback] method=${plan.playMethod.displayLabel} container=${plan.streamContainer ?: "-"} " +
+                    "codecPref=${codecPreference.code} bitrateLimit=${bitrateLimit.code} " +
                     "codec=${plan.videoCodec ?: "-"} reasons=${plan.transcodeReasons.joinToString(",").ifBlank { "none" }} " +
                     "hwCaps=$hwSummary",
             )
@@ -673,6 +809,9 @@ class PlayerSessionController(
                     isLoadingPlan = false,
                     plan = plan,
                     qualityPreset = preset,
+                    codecPreference = codecPreference,
+                    bitrateLimit = bitrateLimit,
+                    hardwareCapabilities = hwCaps,
                     hardwareCapabilitiesSummary = hwSummary,
                     errorMessage = null,
                 )
@@ -726,7 +865,7 @@ class PlayerSessionController(
                 it.copy(
                     isLoadingPlan = false,
                     hardwareCapabilitiesSummary = hwSummary,
-                    errorMessage = err.message ?: "无法从 Jellyfin 获取播放流地址",
+                    errorMessage = err.message ?: AurefinStringsRuntime.current.player.errorNoStreamUrl,
                     osdVisible = true,
                 )
             }
@@ -922,7 +1061,7 @@ class PlayerSessionController(
         mpvController.seekRelative(deltaSeconds)
         val nextSec = (mpvController.timeState.value.positionSeconds + deltaSeconds).coerceAtLeast(0.0)
         pushTimelineImmediate(nextSec)
-        val label = if (deltaSeconds > 0) "快进 ${deltaSeconds.toInt()} 秒" else "快退 ${(-deltaSeconds).toInt()} 秒"
+        val label = if (deltaSeconds > 0) AurefinStringsRuntime.current.player.toastSeekForwardFormat.format(deltaSeconds.toInt()) else AurefinStringsRuntime.current.player.toastSeekBackwardFormat.format((-deltaSeconds).toInt())
         showToast(label)
         pokeOsd()
         scheduleDebouncedProgressReport()
@@ -934,7 +1073,7 @@ class PlayerSessionController(
         if (mpvController.state.value.isMuted && clamped > 0) {
             mpvController.setMuted(false)
         }
-        showToast("音量 $clamped%")
+        showToast(AurefinStringsRuntime.current.player.toastVolumeFormat.format(clamped))
         pokeOsd()
     }
 
@@ -945,21 +1084,21 @@ class PlayerSessionController(
     fun toggleMute() {
         mpvController.toggleMute()
         val muted = mpvController.state.value.isMuted
-        showToast(if (muted) "已静音" else "音量 ${mpvController.state.value.volume}%")
+        showToast(if (muted) AurefinStringsRuntime.current.player.toastMuted else AurefinStringsRuntime.current.player.toastVolumeFormat.format(mpvController.state.value.volume))
         pokeOsd()
     }
 
     fun toggleLoudnessBoost() {
         val next = !mpvController.state.value.loudnessBoostEnabled
         mpvController.setLoudnessBoost(next)
-        showToast(if (next) "响度增强：已开启" else "响度增强：已关闭 (原声直通)")
+        showToast(if (next) AurefinStringsRuntime.current.player.toastLoudnessOn else AurefinStringsRuntime.current.player.toastLoudnessOff)
         pokeOsd()
     }
 
     fun setSpeed(speed: Double) {
         val clamped = speed.coerceIn(0.5, 2.5)
         mpvController.setSpeed(clamped)
-        showToast(String.format(Locale.US, "倍速 %.2gx", clamped))
+        showToast(String.format(Locale.US, AurefinStringsRuntime.current.player.toastSpeedFormat, clamped))
         pokeOsd()
     }
 
@@ -978,7 +1117,7 @@ class PlayerSessionController(
     fun selectAudioTrack(trackId: Int) {
         mpvController.selectAudioTrack(trackId)
         val label = mpvController.trackState.value.audioTracks.firstOrNull { it.id == trackId }?.title
-        showToast("音轨：${label ?: "#$trackId"}")
+        showToast(AurefinStringsRuntime.current.player.toastAudioFormat.format(label ?: "#$trackId"))
         pokeOsd()
     }
 
@@ -988,18 +1127,18 @@ class PlayerSessionController(
         }
         mpvController.selectSubtitleTrack(trackId)
         val label = if (trackId == null) {
-            "关闭"
+            AurefinStringsRuntime.current.player.toastSubOff
         } else {
             mpvController.trackState.value.subtitleTracks.firstOrNull { it.id == trackId }?.title ?: "#$trackId"
         }
-        showToast("字幕：$label")
+        showToast(AurefinStringsRuntime.current.player.toastSubFormat.format(label))
         pokeOsd()
     }
 
     fun cycleSubtitleTrack() {
         val tracks = mpvController.trackState.value.subtitleTracks
         if (tracks.isEmpty()) {
-            showToast("当前视频无可用字幕")
+            showToast(AurefinStringsRuntime.current.player.toastNoSubtitles)
             return
         }
         val activeId = mpvController.trackState.value.activeSubtitleId
@@ -1015,7 +1154,7 @@ class PlayerSessionController(
     fun toggleSubtitlesEnabled() {
         val tracks = mpvController.trackState.value.subtitleTracks
         if (tracks.isEmpty()) {
-            showToast("当前视频无可用字幕")
+            showToast(AurefinStringsRuntime.current.player.toastNoSubtitles)
             return
         }
         val activeId = mpvController.trackState.value.activeSubtitleId
@@ -1032,7 +1171,7 @@ class PlayerSessionController(
 
     fun setHardwareDecodeMode(mode: HardwareDecodeMode) {
         mpvController.setHardwareDecodeMode(mode)
-        showToast("解码模式：${mode.displayLabel}")
+        showToast(AurefinStringsRuntime.current.player.toastHwdecFormat.format(mode.displayLabel))
         pokeOsd()
     }
 
@@ -1040,14 +1179,14 @@ class PlayerSessionController(
         val next = !mpvController.state.value.hdrComputePeakEnabled
         mpvController.setHdrComputePeak(next)
         persistPlayerPreferences()
-        showToast(if (next) "动态 HDR 峰值亮度计算：已开启" else "动态 HDR 峰值亮度计算：已关闭")
+        showToast(if (next) AurefinStringsRuntime.current.player.toastHdrPeakOn else AurefinStringsRuntime.current.player.toastHdrPeakOff)
         pokeOsd()
     }
 
     fun setRenderQualityMode(mode: DesktopRenderQualityMode) {
         mpvController.setRenderQualityMode(mode)
         persistPlayerPreferences()
-        showToast("渲染画质预设：${mode.displayLabel}")
+        showToast(AurefinStringsRuntime.current.player.toastRenderPresetFormat.format(mode.displayLabel))
         pokeOsd()
     }
 
@@ -1072,9 +1211,9 @@ class PlayerSessionController(
         val enabled = _uiState.value.showStatsOverlay
         mpvController.setStatsObservingEnabled(enabled)
         val toastText = when {
-            !enabled -> "播放信息：已关闭"
-            isTouch -> "播放信息：已开启"
-            else -> "播放信息：已开启 (按 I 关闭)"
+            !enabled -> AurefinStringsRuntime.current.player.toastStatsOff
+            isTouch -> AurefinStringsRuntime.current.player.toastStatsOn
+            else -> AurefinStringsRuntime.current.player.toastStatsOnHint
         }
         showToast(toastText)
         pokeOsd()
@@ -1486,14 +1625,14 @@ class PlayerSessionController(
 
             Key.N, Key.PageDown, Key.MediaNext -> {
                 if (!playNextEpisode()) {
-                    showToast("已是最后一集")
+                    showToast(AurefinStringsRuntime.current.player.toastLastEpisode)
                 }
                 true
             }
 
             Key.P, Key.PageUp, Key.MediaPrevious -> {
                 if (!playPreviousEpisode()) {
-                    showToast("已是第一集")
+                    showToast(AurefinStringsRuntime.current.player.toastFirstEpisode)
                 }
                 true
             }
@@ -1549,7 +1688,7 @@ class PlayerSessionController(
                 if (_uiState.value.chapters.isNotEmpty()) {
                     toggleDrawer(PlayerDrawerTab.CHAPTERS)
                 } else {
-                    showToast("当前视频无章节信息")
+                    showToast(AurefinStringsRuntime.current.player.toastNoChapters)
                 }
                 true
             }
@@ -1558,7 +1697,7 @@ class PlayerSessionController(
                 if (_uiState.value.launch.episodeQueue.size > 1) {
                     toggleDrawer(PlayerDrawerTab.QUEUE)
                 } else {
-                    showToast("当前播放队列仅 1 项")
+                    showToast(AurefinStringsRuntime.current.player.toastQueueSingleItem)
                 }
                 true
             }

@@ -1,5 +1,8 @@
 package dev.aurefin.feature.detail
 
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
@@ -280,14 +283,14 @@ fun DetailScreen(
                             AurefinFloatingToolbar {
                                 AurefinExpressiveIconButton(
                                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "返回",
+                                    contentDescription = aurefinStrings().back,
                                     onClick = onBack,
                                     size = 36.dp,
                                     contentColor = MaterialTheme.colorScheme.onSurface,
                                 )
                                 AurefinExpressiveIconButton(
                                     icon = if (state.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                    contentDescription = "收藏",
+                                    contentDescription = aurefinStrings().detail.favorite,
                                     onClick = controller::toggleFavorite,
                                     enabled = !state.isUpdatingUserData,
                                     selected = state.isFavorite,
@@ -300,7 +303,7 @@ fun DetailScreen(
                                 )
                                 AurefinExpressiveIconButton(
                                     icon = if (state.played) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                    contentDescription = "标记已看",
+                                    contentDescription = aurefinStrings().detail.markPlayed,
                                     onClick = controller::togglePlayed,
                                     enabled = !state.isUpdatingUserData,
                                     selected = state.played,
@@ -313,7 +316,7 @@ fun DetailScreen(
                                 )
                                 AurefinExpressiveIconButton(
                                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                    contentDescription = "添加到播放列表",
+                                    contentDescription = aurefinStrings().detail.addToPlaylist,
                                     onClick = {
                                         controller.playlistActions.refresh()
                                         showPlaylistDialog = true
@@ -325,7 +328,7 @@ fun DetailScreen(
                                     Box {
                                         AurefinExpressiveIconButton(
                                             icon = Icons.Rounded.AdminPanelSettings,
-                                            contentDescription = "管理",
+                                            contentDescription = aurefinStrings().detail.manage,
                                             onClick = { showAdminMenu = true },
                                             size = 36.dp,
                                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -336,7 +339,7 @@ fun DetailScreen(
                                         ) {
                                             if (onRefreshMetadata != null) {
                                                 DropdownMenuItem(
-                                                    text = { Text(text = "刷新元数据") },
+                                                    text = { Text(text = aurefinStrings().detail.refreshMetadata) },
                                                     leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                                                     onClick = {
                                                         showAdminMenu = false
@@ -347,7 +350,7 @@ fun DetailScreen(
                                             }
                                             if (onUpdateMetadata != null) {
                                                 DropdownMenuItem(
-                                                    text = { Text(text = "编辑元数据") },
+                                                    text = { Text(text = aurefinStrings().detail.editMetadata) },
                                                     leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                                                     onClick = {
                                                         showAdminMenu = false
@@ -358,7 +361,7 @@ fun DetailScreen(
                                             }
                                             if (onDeleteItem != null) {
                                                 DropdownMenuItem(
-                                                    text = { Text(text = "删除条目", color = MaterialTheme.colorScheme.error) },
+                                                    text = { Text(text = aurefinStrings().detail.deleteItem, color = MaterialTheme.colorScheme.error) },
                                                     leadingIcon = {
                                                         Icon(
                                                             Icons.Rounded.DeleteOutline,
@@ -488,14 +491,14 @@ fun DetailScreen(
                                     val playLabel = when {
                                         state.isSeries -> {
                                             val nextEp = state.episodes.firstOrNull { !it.played }
-                                            if (nextEp != null) "播放 ${formatEpisodeCode(nextEp.seasonNumber, nextEp.episodeNumber)}" else "立即播放"
+                                            if (nextEp != null) aurefinStrings().detail.playEpisodeCodeFormat.format(formatEpisodeCode(nextEp.seasonNumber, nextEp.episodeNumber)) else aurefinStrings().detail.playNow
                                         }
-                                        state.progressFraction > 0.01f && !state.played -> "继续播放"
-                                        else -> "立即播放"
+                                        state.progressFraction > 0.01f && !state.played -> aurefinStrings().detailResume
+                                        else -> aurefinStrings().detail.playNow
                                     }
                                     val containerReady = !state.isContainer || state.childItems.isNotEmpty()
                                     AurefinMorphingButton(
-                                        text = if (state.isContainer) "播放全部" else playLabel,
+                                        text = if (state.isContainer) aurefinStrings().detail.playAll else playLabel,
                                         icon = Icons.Rounded.PlayArrow,
                                         enabled = containerReady,
                                         onClick = {
@@ -510,7 +513,7 @@ fun DetailScreen(
                                     )
                                     if (state.canShuffle) {
                                         AurefinMorphingButton(
-                                            text = "随机播放",
+                                            text = aurefinStrings().detail.shufflePlay,
                                             icon = Icons.Rounded.Shuffle,
                                             enabled = containerReady,
                                             onClick = {
@@ -522,7 +525,7 @@ fun DetailScreen(
                                     }
                                     if (state.isLoading) {
                                         Text(
-                                            text = "正在同步详情...",
+                                            text = aurefinStrings().detail.syncingDetails,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -558,7 +561,7 @@ fun DetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = if (state.isPlaylist) "播放列表内容" else "合集内容",
+                                text = if (state.isPlaylist) aurefinStrings().detail.playlistContents else aurefinStrings().detail.collectionContents,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -583,7 +586,7 @@ fun DetailScreen(
                             }
                             state.childItems.isEmpty() -> {
                                 Text(
-                                    text = "暂无条目",
+                                    text = aurefinStrings().detail.noItems,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -658,13 +661,13 @@ fun DetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = "剧集列表",
+                                text = aurefinStrings().detail.episodesListTitle,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             if (state.isLoadingEpisodes) {
                                 Text(
-                                    text = "加载中...",
+                                    text = aurefinStrings().detail.loading,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -723,13 +726,13 @@ fun DetailScreen(
                         modifier = Modifier.padding(horizontal = 32.dp),
                     ) {
                         Text(
-                            text = "本季剧集",
+                            text = aurefinStrings().detail.seasonEpisodesTitle,
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         if (state.isLoadingEpisodes) {
                             Text(
-                                text = "加载中...",
+                                text = aurefinStrings().detail.loading,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -761,7 +764,7 @@ fun DetailScreen(
                         modifier = Modifier.padding(horizontal = 32.dp),
                     ) {
                         Text(
-                            text = "演职员",
+                            text = aurefinStrings().detail.castTitle,
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -798,7 +801,7 @@ fun DetailScreen(
                         modifier = Modifier.padding(horizontal = 32.dp),
                     ) {
                         Text(
-                            text = "相似推荐",
+                            text = aurefinStrings().detail.similarTitle,
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -897,7 +900,7 @@ fun DetailScreen(
                     if (result.isSuccess) {
                         showRefreshDialog = false
                     } else {
-                        adminError = result.exceptionOrNull()?.message ?: "刷新元数据失败"
+                        adminError = result.exceptionOrNull()?.message ?: AurefinStringsRuntime.current.detail.refreshMetadataFailed
                     }
                 }
             },
@@ -925,7 +928,7 @@ fun DetailScreen(
                         showEditDialog = false
                         controller.start()
                     } else {
-                        adminError = result.exceptionOrNull()?.message ?: "保存元数据失败"
+                        adminError = result.exceptionOrNull()?.message ?: AurefinStringsRuntime.current.detail.saveMetadataFailed
                     }
                 }
             },
@@ -948,7 +951,7 @@ fun DetailScreen(
                         showDeleteDialog = false
                         onBack()
                     } else {
-                        adminError = result.exceptionOrNull()?.message ?: "删除失败"
+                        adminError = result.exceptionOrNull()?.message ?: AurefinStringsRuntime.current.detail.deleteFailed
                     }
                 }
             },
@@ -991,7 +994,7 @@ private fun MediaStreamPreselectorCard(
             modifier = Modifier.padding(20.dp),
         ) {
             Text(
-                text = "播放规格与音轨字幕预选",
+                text = aurefinStrings().detail.playbackSpecsTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -1000,7 +1003,7 @@ private fun MediaStreamPreselectorCard(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.HighQuality, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text("视频版本", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(aurefinStrings().detail.videoVersion, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         sources.forEachIndexed { idx, src ->
@@ -1019,7 +1022,7 @@ private fun MediaStreamPreselectorCard(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.Audiotrack, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text("音轨", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(aurefinStrings().detail.audioTrack, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         activeSource.audioTracks.forEach { track ->
@@ -1037,11 +1040,11 @@ private fun MediaStreamPreselectorCard(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.Subtitles, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text("字幕", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(aurefinStrings().detail.subtitleTrack, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         AurefinExpressiveChip(
-                            label = "关闭字幕",
+                            label = aurefinStrings().detail.subtitlesOff,
                             selected = selectedSubtitleIndex == null,
                             onClick = { onSelectSubtitle(null) },
                         )
@@ -1176,7 +1179,7 @@ private fun EpisodeListRow(
                     }
                     formatRuntimeMinutes(episode.runtimeTicks)?.let { AurefinMediaBadge(text = it) }
                     if (episode.played) {
-                        AurefinMediaBadge(text = "已播")
+                        AurefinMediaBadge(text = aurefinStrings().detail.watchedBadge)
                     }
                 }
                 Text(
@@ -1200,7 +1203,7 @@ private fun EpisodeListRow(
 
             Icon(
                 imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = "播放本集",
+                contentDescription = aurefinStrings().detail.playThisEpisode,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
                     .padding(end = 8.dp)

@@ -2,6 +2,7 @@ package dev.aurefin.core.database
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class SessionTokenCipherTest {
 
@@ -14,5 +15,10 @@ class SessionTokenCipherTest {
         // Legacy plaintext tokens stored before WB-08 must remain readable as-is.
         val legacyPlain = "legacy-unencrypted-token"
         assertEquals(legacyPlain, SessionTokenCipher.decrypt(legacyPlain))
+    }
+
+    @Test
+    fun returnsNullWhenEncryptedTokenCannotBeDecrypted() {
+        assertNull(SessionTokenCipher.decrypt("enc:dpapi:!!!corrupted-base64!!!"))
     }
 }

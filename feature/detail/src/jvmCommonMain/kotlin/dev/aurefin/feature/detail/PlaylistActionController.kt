@@ -1,5 +1,7 @@
 package dev.aurefin.feature.detail
 
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
+
 import androidx.compose.runtime.Immutable
 import dev.aurefin.core.database.CachedSession
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
@@ -73,7 +75,7 @@ class PlaylistActionController(
                     it.copy(
                         isLoading = false,
                         loaded = true,
-                        errorMessage = "加载播放列表失败：${err.message ?: "请检查网络"}",
+                        errorMessage = "${AurefinStringsRuntime.current.detail.loadPlaylistsFailedPrefix}${err.message ?: AurefinStringsRuntime.current.detail.checkNetwork}",
                     )
                 }
                 return@launch
@@ -114,7 +116,7 @@ class PlaylistActionController(
             createPlaylist(trimmed, listOf(itemId)).fold(
                 onSuccess = {
                     _state.update {
-                        it.copy(isCreating = false, message = "已创建「$trimmed」并添加")
+                        it.copy(isCreating = false, message = AurefinStringsRuntime.current.detail.createdAndAddedFormat.format(trimmed))
                     }
                     refresh()
                 },
@@ -122,7 +124,7 @@ class PlaylistActionController(
                     _state.update {
                         it.copy(
                             isCreating = false,
-                            errorMessage = "新建播放列表失败：${err.message ?: "请检查网络"}",
+                            errorMessage = "${AurefinStringsRuntime.current.detail.createPlaylistFailedPrefix}${err.message ?: AurefinStringsRuntime.current.detail.checkNetwork}",
                         )
                     }
                 },
@@ -136,14 +138,14 @@ class PlaylistActionController(
         scope.launch {
             addToPlaylist(playlistId, listOf(itemId)).fold(
                 onSuccess = {
-                    _state.update { it.copy(busyPlaylistId = null, message = "已添加到播放列表") }
+                    _state.update { it.copy(busyPlaylistId = null, message = AurefinStringsRuntime.current.detail.addedToPlaylist) }
                     refresh()
                 },
                 onFailure = { err ->
                     _state.update {
                         it.copy(
                             busyPlaylistId = null,
-                            errorMessage = "添加失败：${err.message ?: "请检查网络"}",
+                            errorMessage = "${AurefinStringsRuntime.current.detail.addFailedPrefix}${err.message ?: AurefinStringsRuntime.current.detail.checkNetwork}",
                         )
                     }
                 },
@@ -162,7 +164,7 @@ class PlaylistActionController(
                         current.copy(
                             busyPlaylistId = null,
                             membershipEntryIds = (current.membershipEntryIds - playlistId).toImmutableMap(),
-                            message = "已从播放列表移除",
+                            message = AurefinStringsRuntime.current.detail.removedFromPlaylist,
                         )
                     }
                 },
@@ -170,7 +172,7 @@ class PlaylistActionController(
                     _state.update {
                         it.copy(
                             busyPlaylistId = null,
-                            errorMessage = "移除失败：${err.message ?: "请检查网络"}",
+                            errorMessage = "${AurefinStringsRuntime.current.detail.removeFailedPrefix}${err.message ?: AurefinStringsRuntime.current.detail.checkNetwork}",
                         )
                     }
                 },

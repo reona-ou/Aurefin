@@ -1,10 +1,13 @@
 package dev.aurefin.shared
 
 import dev.aurefin.core.database.AurefinLocalStore
+import dev.aurefin.core.database.CachedSession
 import dev.aurefin.core.image.AurefinMemoryProfile
 import dev.aurefin.core.image.HctSeedColorExtractor
 import dev.aurefin.core.image.MemoryTrimLevel
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
+import dev.aurefin.core.jellyfin.JellyfinAuthSession
+import dev.aurefin.core.jellyfin.ServerAddressCodec
 import dev.aurefin.core.jellyfin.ServerAddressManager
 import dev.aurefin.core.player.AurefinPlayerController
 import dev.aurefin.core.player.SystemMediaControls
@@ -39,4 +42,46 @@ interface AurefinAppContainer {
     fun peekMediaEnginePath(): String? = null
     val systemMediaControls: SystemMediaControls
     val updateChecker: AppUpdateController
+}
+
+/**
+ * Restores [session] into [AurefinAppContainer.jellyfinClient] and configures failover/address
+ * routing in [AurefinAppContainer.serverAddressManager] using a single shared path.
+ */
+suspend fun AurefinAppContainer.activateSession(
+    session: CachedSession,
+    preferences: Map<String, String>? = null,
+) {
+    val rawAddresses = if (preferences != null) {
+        preferences[AurefinLocalStore.serverAddressesKey(session.serverId)]
+    } else {
+        runCatching {
+            localStore.getPreference(AurefinLocalStore.serverAddressesKey(session.serverId))
+        }.getOrNull()
+    }
+    val autoSwitch = if (preferences != null) {
+        preferences[AurefinLocalStore.PREF_SERVER_AUTO_SWITCH]?.toBooleanStrictOrNull() ?: true
+    } else {
+        runCatching {
+            localStore.getPreference(AurefinLocalStore.PREF_SERVER_AUTO_SWITCH)?.toBooleanStrictOrNull()
+        }.getOrNull() ?: true
+    }
+    jellyfinClient.restoreSession(
+        JellyfinAuthSession(
+            serverId = session.serverId,
+            serverName = session.serverName,
+            serverUrl = session.serverUrl,
+            userId = session.userId,
+            username = session.username,
+            accessToken = session.accessToken,
+            deviceId = session.deviceId,
+        ),
+    )
+    serverAddressManager.configureSession(
+        serverId = session.serverId,
+        serverName = session.serverName,
+        currentUrl = session.serverUrl,
+        savedAddresses = ServerAddressCodec.decode(rawAddresses),
+        autoSwitchEnabled = autoSwitch,
+    )
 }

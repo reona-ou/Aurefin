@@ -163,7 +163,7 @@ fun TvShell(
             container.jellyfinClient.clearSession()
             AurefinImageLoaderFactory.activeAccessToken = null
             container.clearImageMemoryCache()
-            sessionExpiredNotice = "登录状态已过期，请重新登录"
+            sessionExpiredNotice = appLanguage.strings.sessionExpiredNotice
             activeSession = null
         }
     }

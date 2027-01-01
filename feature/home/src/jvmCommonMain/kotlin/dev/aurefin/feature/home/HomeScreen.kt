@@ -1,5 +1,7 @@
 package dev.aurefin.feature.home
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -197,6 +199,7 @@ fun HomeScreen(
                 .smoothDesktopVerticalScroll(listState),
         ) {
         item(key = "header", contentType = "header") {
+            val s = aurefinStrings()
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -204,7 +207,7 @@ fun HomeScreen(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
-                        text = "欢迎回来，${state.username}",
+                        text = s.browse.homeWelcomeFormat.format(state.username),
                         style = if (isCompact) {
                             MaterialTheme.typography.headlineMedium
                         } else {
@@ -215,14 +218,14 @@ fun HomeScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = state.serverName + if (state.isSyncing) " · 正在同步增量更新" else " · 本地缓存已就绪",
+                        text = state.serverName + if (state.isSyncing) s.browse.homeSyncingSuffix else s.browse.homeCacheReadySuffix,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 AurefinExpressiveIconButton(
                     icon = Icons.Rounded.Refresh,
-                    contentDescription = "刷新首页",
+                    contentDescription = s.browse.homeRefreshCd,
                     onClick = controller::refresh,
                 )
             }
@@ -252,7 +255,7 @@ fun HomeScreen(
                 val librariesRowState = rememberLazyListState()
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "媒体库",
+                        text = aurefinStrings().navLibraries,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -284,7 +287,7 @@ fun HomeScreen(
                 val continueRowState = rememberLazyListState()
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "继续观看",
+                        text = aurefinStrings().homeContinueWatching,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -387,7 +390,7 @@ fun HomeScreen(
             val latestRowState = rememberLazyListState()
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "最新入库",
+                    text = aurefinStrings().homeRecentlyAdded,
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -639,7 +642,7 @@ private fun HomeHeroCarousel(
                     )
                     Spacer(Modifier.height(if (isShortHero) 10.dp else 16.dp))
                     AurefinMorphingButton(
-                        text = if (heroItem.progressFraction > 0.01f) "继续播放" else "查看详情",
+                        text = if (heroItem.progressFraction > 0.01f) aurefinStrings().detailResume else aurefinStrings().browse.homeViewDetails,
                         icon = Icons.Rounded.PlayArrow,
                         onClick = { onOpenItem(heroItem) },
                     )
@@ -658,7 +661,7 @@ private fun HomeHeroCarousel(
             ) {
                 AurefinExpressiveIconButton(
                     icon = Icons.Rounded.ChevronLeft,
-                    contentDescription = "上一条",
+                    contentDescription = aurefinStrings().browse.homePrevItem,
                     onClick = {
                         movingForward = false
                         activeIndex = if (safeIndex == 0) items.lastIndex else safeIndex - 1
@@ -711,7 +714,7 @@ private fun HomeHeroCarousel(
 
                 AurefinExpressiveIconButton(
                     icon = Icons.Rounded.ChevronRight,
-                    contentDescription = "下一条",
+                    contentDescription = aurefinStrings().browse.homeNextItem,
                     onClick = {
                         movingForward = true
                         activeIndex = (safeIndex + 1) % items.size

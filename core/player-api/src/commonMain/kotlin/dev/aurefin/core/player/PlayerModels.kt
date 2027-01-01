@@ -335,6 +335,8 @@ data class PlayerStatsState(
     val estimatedFps: Double = 0.0,
     val displayFps: Double = 0.0,
     val videoBitrateBps: Long = 0L,
+    val videoBitrateIsMuxed: Boolean = false,
+    val videoBitrateMeasured: Boolean = false,
     val audioCodec: String? = null,
     val audioChannels: Int = 0,
     val audioSampleRate: Int = 0,

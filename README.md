@@ -73,13 +73,13 @@ Prerequisites: **JDK 21 / 25** (Microsoft Build of OpenJDK recommended), `libmpv
 .\gradlew.bat test
 
 # Package Windows x64 Inno Setup .exe installer and Android TV APKs with SHA256SUMS.txt
-.\scripts\package-release.ps1 -Version 0.4.0 -VersionCode 6 -TargetArch x64 -IncludeAndroidTv
+.\scripts\package-release.ps1 -Version 0.4.1 -VersionCode 7 -TargetArch x64 -IncludeAndroidTv
 
 # Cross-build Windows ARM64 Inno Setup .exe installer from an x64 host (requires ARM64 JDK 25)
-.\scripts\package-release.ps1 -Version 0.4.0 -VersionCode 6 -TargetArch arm64 -Arm64JdkPath "<path-to-jdk25-win-arm64>"
+.\scripts\package-release.ps1 -Version 0.4.1 -VersionCode 7 -TargetArch arm64 -Arm64JdkPath "<path-to-jdk25-win-arm64>"
 
 # Build Android phone/tablet APK
-.\gradlew.bat --no-daemon --no-parallel :app-android:assembleRelease -PaurefinVersion=0.4.0 -PaurefinVersionCode=6
+.\gradlew.bat --no-daemon --no-parallel :app-android:assembleRelease -PaurefinVersion=0.4.1 -PaurefinVersionCode=7
 ```
 
 ---

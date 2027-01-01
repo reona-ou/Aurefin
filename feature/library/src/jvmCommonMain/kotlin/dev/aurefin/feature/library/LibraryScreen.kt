@@ -1,5 +1,7 @@
 package dev.aurefin.feature.library
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -159,31 +161,31 @@ fun LibraryScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(
-                                text = state.library?.name ?: "媒体库",
+                                text = state.library?.name ?: aurefinStrings().navLibraries,
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "共 ${state.totalCount} 项" + if (state.isSyncing) " · 正在同步" else "",
+                                text = aurefinStrings().browse.libraryTotalFormat.format(state.totalCount) + if (state.isSyncing) aurefinStrings().browse.librarySyncingSuffix else "",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         AurefinExpressiveIconButton(
                             icon = Icons.Rounded.Refresh,
-                            contentDescription = "刷新媒体库",
+                            contentDescription = aurefinStrings().browse.libraryRefreshCd,
                             onClick = { controller.refreshRemote(reset = true) },
                         )
                     }
                     OutlinedTextField(
                         value = state.searchQuery,
                         onValueChange = controller::onSearchQueryChange,
-                        placeholder = { Text(if (isTouch) "搜索标题" else "搜索标题 (Ctrl+K)") },
+                        placeholder = { Text(if (isTouch) aurefinStrings().browse.librarySearchTitle else aurefinStrings().browse.librarySearchTitleShortcut) },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         trailingIcon = {
                             if (state.searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { controller.onSearchQueryChange("") }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "清除搜索")
+                                    Icon(Icons.Rounded.Close, contentDescription = aurefinStrings().searchClear)
                                 }
                             }
                         },
@@ -203,12 +205,12 @@ fun LibraryScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = state.library?.name ?: "媒体库",
+                            text = state.library?.name ?: aurefinStrings().navLibraries,
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "共 ${state.totalCount} 项" + if (state.isSyncing) " · 正在同步" else "",
+                            text = aurefinStrings().browse.libraryTotalFormat.format(state.totalCount) + if (state.isSyncing) aurefinStrings().browse.librarySyncingSuffix else "",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -221,12 +223,12 @@ fun LibraryScreen(
                         OutlinedTextField(
                             value = state.searchQuery,
                             onValueChange = controller::onSearchQueryChange,
-                            placeholder = { Text(if (isTouch) "搜索标题" else "搜索标题 (Ctrl+K)") },
+                            placeholder = { Text(if (isTouch) aurefinStrings().browse.librarySearchTitle else aurefinStrings().browse.librarySearchTitleShortcut) },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                             trailingIcon = {
                                 if (state.searchQuery.isNotEmpty()) {
                                     IconButton(onClick = { controller.onSearchQueryChange("") }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "清除搜索")
+                                        Icon(Icons.Rounded.Close, contentDescription = aurefinStrings().searchClear)
                                     }
                                 }
                             },
@@ -240,7 +242,7 @@ fun LibraryScreen(
 
                         AurefinExpressiveIconButton(
                             icon = Icons.Rounded.Refresh,
-                            contentDescription = "刷新媒体库",
+                            contentDescription = aurefinStrings().browse.libraryRefreshCd,
                             onClick = { controller.refreshRemote(reset = true) },
                         )
                     }
@@ -261,7 +263,7 @@ fun LibraryScreen(
                     var sortMenuOpen by remember { mutableStateOf(false) }
                     Box {
                         AurefinExpressiveChip(
-                            label = "排序：${librarySortLabel(state.sortOrder)}",
+                            label = aurefinStrings().browse.librarySortPrefixFormat.format(librarySortLabel(state.sortOrder)),
                             selected = false,
                             icon = Icons.AutoMirrored.Rounded.Sort,
                             onClick = { sortMenuOpen = true },
@@ -287,24 +289,24 @@ fun LibraryScreen(
                         }
                     }
                     AurefinExpressiveChip(
-                        label = if (state.filters.isActive) "筛选 · ${state.filters.activeCount}" else "筛选",
+                        label = if (state.filters.isActive) aurefinStrings().browse.libraryFilterCountFormat.format(state.filters.activeCount) else aurefinStrings().browse.libraryFilter,
                         selected = state.filters.isActive,
                         icon = Icons.Rounded.FilterList,
                         onClick = { filterDialogOpen = true },
                     )
                     AurefinExpressiveChip(
-                        label = "仅看未播",
+                        label = aurefinStrings().browse.libraryUnplayedOnly,
                         selected = state.filters.unplayedOnly,
                         onClick = controller::onToggleUnplayedOnly,
                     )
                     AurefinExpressiveChip(
-                        label = "仅看收藏",
+                        label = aurefinStrings().browse.libraryFavoritesOnly,
                         selected = state.filters.favoritesOnly,
                         onClick = controller::onToggleFavoritesOnly,
                     )
                     if (state.filters.isActive) {
                         AurefinExpressiveChip(
-                            label = "清空筛选",
+                            label = aurefinStrings().browse.libraryClearFilters,
                             selected = false,
                             onClick = controller::clearFilters,
                         )
@@ -312,7 +314,7 @@ fun LibraryScreen(
                     if (onShuffle != null) {
                         AurefinToolbarDivider()
                         AurefinExpressiveChip(
-                            label = "随机播放",
+                            label = aurefinStrings().browse.libraryShuffle,
                             selected = false,
                             icon = Icons.Rounded.Shuffle,
                             onClick = { state.library?.let(onShuffle) },
@@ -368,9 +370,9 @@ fun LibraryScreen(
             ) {
                 Text(
                     text = when {
-                        state.filters.isActive -> "没有符合筛选条件的条目"
-                        state.searchQuery.isNotBlank() -> "未找到匹配「${state.searchQuery}」的条目"
-                        else -> "该媒体库暂无条目"
+                        state.filters.isActive -> aurefinStrings().browse.libraryEmptyFiltered
+                        state.searchQuery.isNotBlank() -> aurefinStrings().browse.libraryEmptySearchFormat.format(state.searchQuery)
+                        else -> aurefinStrings().browse.libraryEmptyDefault
                     },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

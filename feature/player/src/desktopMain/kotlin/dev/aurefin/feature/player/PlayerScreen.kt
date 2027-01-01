@@ -1,5 +1,7 @@
 package dev.aurefin.feature.player
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -407,7 +409,7 @@ fun PlayerScreen(
             ) {
                 MpvUnavailableCard(
                     title = uiState.launch.title,
-                    reason = mpvState.unavailableReason ?: "未检测到 libmpv-2.dll",
+                    reason = mpvState.unavailableReason ?: aurefinStrings().player.libmpvMissing,
                     planUrl = uiState.plan?.streamUrl,
                     onBack = onBack,
                 )

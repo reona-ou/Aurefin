@@ -1,5 +1,7 @@
 package dev.aurefin.feature.login
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -149,9 +151,9 @@ fun LoginScreen(
                                 )
                             Text(
                                 text = when (state.mode) {
-                                    LoginMode.SERVER_CONNECT -> "连接到你的 Jellyfin 媒体服务器"
-                                    LoginMode.PASSWORD -> "登录到 ${state.connectedServer?.name ?: "服务器"}"
-                                    LoginMode.QUICK_CONNECT -> "Quick Connect 快捷授权"
+                                    LoginMode.SERVER_CONNECT -> aurefinStrings().browse.loginModeServerSubtitle
+                                    LoginMode.PASSWORD -> aurefinStrings().browse.loginModePasswordSubtitleFormat.format(state.connectedServer?.name ?: aurefinStrings().settingsTabServer)
+                                    LoginMode.QUICK_CONNECT -> aurefinStrings().browse.loginModeQcSubtitle
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -165,7 +167,7 @@ fun LoginScreen(
                     ) {
                         AurefinExpressiveIconButton(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = if (state.mode != LoginMode.SERVER_CONNECT) "切换服务器" else "返回",
+                            contentDescription = if (state.mode != LoginMode.SERVER_CONNECT) aurefinStrings().browse.loginSwitchServer else aurefinStrings().back,
                             onClick = {
                                 if (state.mode != LoginMode.SERVER_CONNECT) {
                                     controller.switchToServerSelection()
@@ -191,8 +193,8 @@ fun LoginScreen(
                         OutlinedTextField(
                             value = state.serverUrlInput,
                             onValueChange = controller::onServerUrlChange,
-                            label = { Text("服务器地址") },
-                            placeholder = { Text("http://192.168.1.10:8096 或 https://jellyfin.example.com") },
+                            label = { Text(aurefinStrings().loginServerUrlLabel) },
+                            placeholder = { Text(aurefinStrings().loginServerUrlPlaceholder) },
                             leadingIcon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
@@ -222,13 +224,13 @@ fun LoginScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             AurefinMorphingButton(
-                                text = if (state.isBusy) "连接中..." else "连接服务器",
+                                text = if (state.isBusy) aurefinStrings().loginSubmitting else aurefinStrings().browse.loginConnectButton,
                                 onClick = { controller.connectServer() },
                                 enabled = !state.isBusy,
                                 modifier = Modifier.weight(1f),
                             )
                             ExpressiveSecondaryButton(
-                                text = if (state.isDiscovering) "扫描中" else "局域网发现",
+                                text = if (state.isDiscovering) aurefinStrings().browse.loginDiscoverScanning else aurefinStrings().browse.loginDiscoverButton,
                                 icon = Icons.Rounded.Radar,
                                 enabled = !state.isDiscovering,
                                 onClick = controller::startLanDiscovery,
@@ -238,7 +240,7 @@ fun LoginScreen(
                         if (state.discoveredServers.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "已发现的局域网服务器",
+                                    text = aurefinStrings().browse.loginDiscoveredTitle,
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -273,7 +275,7 @@ fun LoginScreen(
                         OutlinedTextField(
                             value = state.usernameInput,
                             onValueChange = controller::onUsernameChange,
-                            label = { Text("用户名") },
+                            label = { Text(aurefinStrings().loginUsernameLabel) },
                             leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
                             singleLine = true,
                             shape = RoundedCornerShape(16.dp),
@@ -285,7 +287,7 @@ fun LoginScreen(
                         OutlinedTextField(
                             value = state.passwordInput,
                             onValueChange = controller::onPasswordChange,
-                            label = { Text("密码") },
+                            label = { Text(aurefinStrings().loginPasswordLabel) },
                             leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
@@ -309,7 +311,7 @@ fun LoginScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             AurefinMorphingButton(
-                                text = if (state.isBusy) "登录中..." else "登录",
+                                text = if (state.isBusy) aurefinStrings().browse.loginSigningIn else aurefinStrings().browse.loginSignInButton,
                                 onClick = controller::submitPasswordLogin,
                                 enabled = !state.isBusy,
                                 modifier = Modifier.weight(1f),
@@ -337,7 +339,7 @@ fun LoginScreen(
                                 modifier = Modifier.padding(24.dp),
                             ) {
                                 Text(
-                                    text = "请在已登录的 Jellyfin 客户端输入授权码",
+                                    text = aurefinStrings().browse.loginQcPrompt,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -357,7 +359,7 @@ fun LoginScreen(
                                     ) {
                                         AurefinMorphingLoadingIndicator(size = 20.dp)
                                         Text(
-                                            text = "等待授权确认中...",
+                                            text = aurefinStrings().browse.loginQcWaiting,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -376,13 +378,13 @@ fun LoginScreen(
                                 onClick = controller::switchToPasswordMode,
                                 modifier = Modifier.expressivePointerHand(),
                             ) {
-                                Text("改用账号密码登录")
+                                Text(aurefinStrings().browse.loginUsePassword)
                             }
                             TextButton(
                                 onClick = controller::startQuickConnect,
                                 modifier = Modifier.expressivePointerHand(),
                             ) {
-                                Text("刷新授权码")
+                                Text(aurefinStrings().browse.loginRefreshCode)
                             }
                         }
                     }

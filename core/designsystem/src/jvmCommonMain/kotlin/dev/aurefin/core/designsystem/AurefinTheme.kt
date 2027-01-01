@@ -292,6 +292,7 @@ fun AurefinTheme(
     val aurefinFontFamily by AurefinFonts.fontFamilyState
     LaunchedEffect(appLanguage) { AurefinFonts.ensureLoadedAsync(locale = appLanguage.locale) }
     val typography = remember(aurefinFontFamily) { buildAurefinTypography(aurefinFontFamily) }
+    AurefinStringsRuntime.current = appLanguage.strings
 
     CompositionLocalProvider(LocalAurefinStrings provides appLanguage.strings) {
         MaterialExpressiveTheme(

@@ -1,5 +1,7 @@
 package dev.aurefin.feature.person
 
+import dev.aurefin.core.designsystem.aurefinStrings
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -278,7 +280,7 @@ private fun PersonHeader(
     ) {
         AurefinExpressiveIconButton(
             icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            contentDescription = "返回",
+            contentDescription = aurefinStrings().back,
             onClick = onBack,
         )
         Row(

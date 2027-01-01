@@ -27,6 +27,98 @@ enum class JellyfinPlayMethod(val sdkMethod: PlayMethod, val displayLabel: Strin
     TRANSCODE(PlayMethod.TRANSCODE, "Transcode"),
 }
 
+enum class PlaybackCodecPreference(
+    val code: String,
+    val displayLabel: String,
+    val description: String,
+    val badge: String,
+    val allowSoftwareDirectPlay: Boolean = false,
+) {
+    AUTO(
+        code = "auto",
+        displayLabel = "自动",
+        description = "优先直连原画；需要转码时按客户机与服务端支持依次选择 AV1 → HEVC → AVC",
+        badge = "推荐",
+    ),
+    FORCE_DIRECT(
+        code = "direct_force",
+        displayLabel = "强制原画直出",
+        description = "忽略硬解与码率限制直接播放原画，无硬解时自动回落软解",
+        badge = "原画",
+        allowSoftwareDirectPlay = true,
+    ),
+    AV1(
+        code = "av1",
+        displayLabel = "AV1",
+        description = "优先直连/转码为 AV1（服务端不支持时自动回落 HEVC / AVC）",
+        badge = "AV1",
+    ),
+    HEVC(
+        code = "hevc",
+        displayLabel = "HEVC (H.265)",
+        description = "优先直连/转码为 HEVC（服务端不支持时自动回落 AVC）",
+        badge = "HEVC",
+    ),
+    H264(
+        code = "h264",
+        displayLabel = "AVC (H.264)",
+        description = "优先直连/转码为 H.264（兼容性最佳）",
+        badge = "H.264",
+    );
+
+    companion object {
+        fun fromCode(code: String?): PlaybackCodecPreference =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: AUTO
+
+        fun fromPreset(preset: PlaybackQualityPreset): PlaybackCodecPreference =
+            if (preset.allowSoftwareDirectPlay) FORCE_DIRECT else AUTO
+    }
+}
+
+enum class PlaybackBitrateLimit(
+    val code: String,
+    val displayLabel: String,
+    val description: String,
+    val badge: String,
+    val maxBitrateBps: Int,
+    val maxHeight: Int? = null,
+) {
+    AUTO(
+        code = "auto",
+        displayLabel = "自动（不限）",
+        description = "不限制码率（上限 140 Mbps）",
+        badge = "自动",
+        maxBitrateBps = 140_000_000,
+    ),
+    LIMIT_120M("120m", "120 Mbps", "", "120M", 120_000_000),
+    LIMIT_100M("100m", "100 Mbps", "", "100M", 100_000_000),
+    LIMIT_80M("80m", "80 Mbps", "", "80M", 80_000_000),
+    LIMIT_60M("60m", "60 Mbps", "", "60M", 60_000_000),
+    LIMIT_40M("40m", "40 Mbps", "", "40M", 40_000_000),
+    LIMIT_30M("30m", "30 Mbps", "", "30M", 30_000_000),
+    LIMIT_20M("20m", "20 Mbps", "", "20M", 20_000_000),
+    LIMIT_16M("16m", "16 Mbps", "", "16M", 16_000_000),
+    LIMIT_12M("12m", "12 Mbps", "", "12M", 12_000_000),
+    LIMIT_10M("10m", "10 Mbps", "", "10M", 10_000_000),
+    LIMIT_8M("8m", "8 Mbps", "", "8M", 8_000_000),
+    LIMIT_6M("6m", "6 Mbps", "", "6M", 6_000_000),
+    LIMIT_4M("4m", "4 Mbps", "", "4M", 4_000_000),
+    LIMIT_3M("3m", "3 Mbps", "", "3M", 3_000_000),
+    LIMIT_2M("2m", "2 Mbps", "", "2M", 2_000_000),
+    LIMIT_1M("1m", "1 Mbps", "", "1M", 1_000_000);
+
+    companion object {
+        fun fromCode(code: String?): PlaybackBitrateLimit =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: AUTO
+
+        fun fromPreset(preset: PlaybackQualityPreset): PlaybackBitrateLimit = when (preset) {
+            PlaybackQualityPreset.TRANSCODE_1080P_12M -> LIMIT_12M
+            PlaybackQualityPreset.TRANSCODE_720P_6M -> LIMIT_6M
+            PlaybackQualityPreset.AUTO_HARDWARE, PlaybackQualityPreset.DIRECT_PLAY_FORCE -> AUTO
+        }
+    }
+}
+
 enum class PlaybackQualityPreset(
     val displayLabel: String,
     val description: String,
@@ -183,10 +275,12 @@ data class JellyfinPlaybackPlan(
     val authHeader: String?,
     val playMethod: JellyfinPlayMethod,
     val container: String?,
+    val streamContainer: String? = null,
     val videoResolution: String?,
     val videoRange: String?,
     val videoCodec: String?,
     val runtimeTicks: Long,
+    val sourceVideoBitrateBps: Long? = null,
     val audioTracks: ImmutableList<JellyfinStreamTrack> = persistentListOf(),
     val subtitleTracks: ImmutableList<JellyfinStreamTrack> = persistentListOf(),
     val externalSubtitles: ImmutableList<JellyfinExternalSubtitle> = persistentListOf(),
@@ -196,9 +290,31 @@ data class JellyfinPlaybackPlan(
     val chapters: ImmutableList<JellyfinChapterMarker> = persistentListOf(),
     val transcodeReasons: ImmutableList<String> = persistentListOf(),
     val qualityPreset: PlaybackQualityPreset = PlaybackQualityPreset.AUTO_HARDWARE,
+    val codecPreference: PlaybackCodecPreference = PlaybackCodecPreference.AUTO,
+    val bitrateLimit: PlaybackBitrateLimit = PlaybackBitrateLimit.AUTO,
     val trickplay: JellyfinTrickplayInfo? = null,
     val serverBaseUrl: String? = null,
 ) {
+    /**
+     * Human-readable transport + actual delivery container label (e.g. `Direct Play · MKV`
+     * or `Transcode · HLS / TS`), avoiding showing the source container when transcoding.
+     */
+    val transportContainerLabel: String
+        get() = listOfNotNull(playMethod.displayLabel, streamContainer ?: container)
+            .joinToString(" · ")
+            .ifBlank { "-" }
+
+    /**
+     * Returns the Jellyfin-reported bitrate (bps) for the specified or initially selected audio
+     * track, used as a transparent fallback when the decoder/demuxer lacks bitrate metadata.
+     */
+    fun sourceAudioBitrateBps(streamIndex: Int? = selectedAudioStreamIndex): Long? {
+        val target = streamIndex ?: selectedAudioStreamIndex
+        val track = if (target != null) audioTracks.firstOrNull { it.index == target } else null
+        return (track ?: audioTracks.firstOrNull { it.index == selectedAudioStreamIndex })
+            ?.bitRateBps
+            ?.takeIf { it > 0L }
+    }
     /**
      * Builds the authenticated Trickplay sprite-sheet URL for [tileIndex], or `null` when this
      * media source has no Trickplay metadata or server base URL.
@@ -390,6 +506,8 @@ object AurefinDeviceProfileFactory {
         qualityPreset: PlaybackQualityPreset = PlaybackQualityPreset.AUTO_HARDWARE,
         maxBitrateBps: Int = qualityPreset.maxBitrateBps,
         preferMpegTsHls: Boolean = false,
+        codecPreference: PlaybackCodecPreference = PlaybackCodecPreference.fromPreset(qualityPreset),
+        bitrateLimit: PlaybackBitrateLimit = PlaybackBitrateLimit.fromPreset(qualityPreset),
     ): DeviceProfile {
         val subtitleProfiles = buildList {
             for (fmt in nativeSubtitleFormats) {
@@ -398,10 +516,23 @@ object AurefinDeviceProfileFactory {
             }
         }
 
-        val directPlayVideoCodecs = if (qualityPreset.allowSoftwareDirectPlay) {
-            ALL_LIBMPV_VIDEO_CODECS
+        val resolvedMaxBitrateBps = when {
+            codecPreference == PlaybackCodecPreference.FORCE_DIRECT -> PlaybackBitrateLimit.AUTO.maxBitrateBps
+            bitrateLimit != PlaybackBitrateLimit.AUTO -> bitrateLimit.maxBitrateBps
+            else -> maxBitrateBps
+        }
+        val resolvedMaxHeight = if (codecPreference == PlaybackCodecPreference.FORCE_DIRECT) {
+            null
         } else {
-            buildList {
+            bitrateLimit.maxHeight
+        }
+
+        val directPlayVideoCodecs = when (codecPreference) {
+            PlaybackCodecPreference.FORCE_DIRECT -> ALL_LIBMPV_VIDEO_CODECS
+            PlaybackCodecPreference.AV1 -> "av1"
+            PlaybackCodecPreference.HEVC -> "hevc,h265"
+            PlaybackCodecPreference.H264 -> "h264"
+            PlaybackCodecPreference.AUTO -> buildList {
                 if (capabilities.h264) add("h264")
                 if (capabilities.hevc) {
                     add("hevc")
@@ -416,14 +547,15 @@ object AurefinDeviceProfileFactory {
             }.joinToString(",")
         }
 
-        val effectiveMaxHeight = qualityPreset.maxHeight?.let { minOf(it, capabilities.maxHeight) } ?: capabilities.maxHeight
-        val effectiveMaxWidth = when (qualityPreset.maxHeight) {
+        val effectiveMaxHeight = resolvedMaxHeight?.let { minOf(it, capabilities.maxHeight) } ?: capabilities.maxHeight
+        val effectiveMaxWidth = when (resolvedMaxHeight) {
             720 -> minOf(1280, capabilities.maxWidth)
             1080 -> minOf(1920, capabilities.maxWidth)
+            2160 -> minOf(3840, capabilities.maxWidth)
             else -> capabilities.maxWidth
         }
 
-        val codecProfiles = if (qualityPreset.allowSoftwareDirectPlay) {
+        val codecProfiles = if (codecPreference.allowSoftwareDirectPlay) {
             emptyList()
         } else {
             buildList {
@@ -589,7 +721,7 @@ object AurefinDeviceProfileFactory {
                     )
                 }
 
-                if (qualityPreset.maxHeight != null) {
+                if (resolvedMaxHeight != null) {
                     add(
                         CodecProfile(
                             type = CodecType.VIDEO,
@@ -603,7 +735,7 @@ object AurefinDeviceProfileFactory {
                                 ProfileCondition(
                                     condition = ProfileConditionType.LESS_THAN_EQUAL,
                                     property = ProfileConditionValue.VIDEO_BITRATE,
-                                    value = maxBitrateBps.toString(),
+                                    value = resolvedMaxBitrateBps.toString(),
                                     isRequired = false,
                                 ),
                             ),
@@ -614,15 +746,55 @@ object AurefinDeviceProfileFactory {
             }
         }
 
-        val fmp4TranscodeVideoCodecs = if (capabilities.hevc) "hevc,h264" else "h264"
-        val tsTranscodeVideoCodecs = if (capabilities.hevc) "h264,hevc" else "h264"
+        val autoFmp4Order = buildList {
+            if (capabilities.av1) add("av1")
+            if (capabilities.hevc) add("hevc")
+            add("h264")
+        }.joinToString(",")
+        val autoTsOrder = if (capabilities.hevc) "hevc,h264" else "h264"
+
+        val fmp4TranscodeVideoCodecs = when (codecPreference) {
+            PlaybackCodecPreference.AV1 -> buildList {
+                add("av1")
+                if (capabilities.hevc) add("hevc")
+                add("h264")
+            }.joinToString(",")
+            PlaybackCodecPreference.HEVC -> "hevc,h264"
+            PlaybackCodecPreference.H264 -> "h264"
+            PlaybackCodecPreference.AUTO, PlaybackCodecPreference.FORCE_DIRECT -> autoFmp4Order
+        }
+        val tsTranscodeVideoCodecs = when (codecPreference) {
+            PlaybackCodecPreference.HEVC -> "hevc,h264"
+            PlaybackCodecPreference.H264 -> "h264"
+            PlaybackCodecPreference.AUTO, PlaybackCodecPreference.FORCE_DIRECT, PlaybackCodecPreference.AV1 -> autoTsOrder
+        }
 
         val fmp4Profile = TranscodingProfile(
-            // Primary HLS fMP4 target for libmpv (supports 10-bit HEVC HDR & H.264, fast seeking)
+            // Primary HLS fMP4 target for libmpv (supports AV1, 10-bit HEVC HDR & H.264, fast seeking)
             container = "mp4",
             type = DlnaProfileType.VIDEO,
             videoCodec = fmp4TranscodeVideoCodecs,
             audioCodec = TRANSCODE_AUDIO_CODECS,
+            protocol = MediaStreamProtocol.HLS,
+            estimateContentLength = false,
+            enableMpegtsM2TsMode = false,
+            transcodeSeekInfo = TranscodeSeekInfo.AUTO,
+            copyTimestamps = false,
+            context = EncodingContext.STREAMING,
+            enableSubtitlesInManifest = false,
+            maxAudioChannels = "6",
+            minSegments = 1,
+            segmentLength = 6,
+            breakOnNonKeyFrames = true,
+            conditions = emptyList(),
+        )
+        val fmp4Av1OnlyProfile = TranscodingProfile(
+            // AV1-only HLS fMP4 target for Media3 when AV1 is supported or explicitly chosen.
+            // Omits Opus so Jellyfin does not skip TS just to preserve Opus in fMP4.
+            container = "mp4",
+            type = DlnaProfileType.VIDEO,
+            videoCodec = "av1",
+            audioCodec = "aac,mp3,ac3,eac3",
             protocol = MediaStreamProtocol.HLS,
             estimateContentLength = false,
             enableMpegtsM2TsMode = false,
@@ -667,19 +839,25 @@ object AurefinDeviceProfileFactory {
             minSegments = 1,
             conditions = emptyList(),
         )
-        // When preferMpegTsHls is true (Android Media3), omit fMP4 from transcodingProfiles so
-        // Jellyfin never skips MPEG-TS to preserve Opus audio in fMP4 (which triggers QSV negative
+        // When preferMpegTsHls is true (Android Media3), omit general fMP4 from transcodingProfiles
+        // so Jellyfin never skips MPEG-TS to preserve Opus audio in fMP4 (which triggers QSV negative
         // tfdt values that crash Media3's FragmentedMp4Extractor.parseTfdt).
-        val transcodingProfiles = if (preferMpegTsHls) {
-            listOf(tsProfile, audioProfile)
-        } else {
-            listOf(fmp4Profile, tsProfile, audioProfile)
+        // Only add an AV1-only fMP4 profile (without Opus) when AV1 is explicitly requested or
+        // hardware-supported, because MPEG-TS cannot carry AV1.
+        val wantsAv1OnMedia3 = preferMpegTsHls && (
+            codecPreference == PlaybackCodecPreference.AV1 ||
+                (codecPreference == PlaybackCodecPreference.AUTO && capabilities.av1)
+            )
+        val transcodingProfiles = when {
+            wantsAv1OnMedia3 -> listOf(fmp4Av1OnlyProfile, tsProfile, audioProfile)
+            preferMpegTsHls -> listOf(tsProfile, audioProfile)
+            else -> listOf(fmp4Profile, tsProfile, audioProfile)
         }
 
         return DeviceProfile(
             name = if (preferMpegTsHls) "Aurefin Android (Media3)" else "Aurefin Desktop (libmpv)",
-            maxStreamingBitrate = maxBitrateBps,
-            maxStaticBitrate = maxBitrateBps,
+            maxStreamingBitrate = resolvedMaxBitrateBps,
+            maxStaticBitrate = resolvedMaxBitrateBps,
             musicStreamingTranscodingBitrate = 384_000,
             directPlayProfiles = listOf(
                 DirectPlayProfile(
@@ -717,6 +895,48 @@ object JellyfinPlaybackUrlBuilder {
             }
         }
         return emptyList()
+    }
+
+    /**
+     * Resolves the actual delivery container label for stats/diagnostics so transcode streams
+     * display `HLS / TS` or `HLS / fMP4` instead of the source file container (e.g. `MKV`).
+     */
+    fun resolveStreamContainer(
+        playMethod: JellyfinPlayMethod,
+        sourceContainer: String?,
+        streamUrl: String?,
+    ): String? {
+        if (playMethod == JellyfinPlayMethod.DIRECT_PLAY) {
+            return sourceContainer?.takeIf { it.isNotBlank() }?.uppercase()
+        }
+        val url = streamUrl.orEmpty()
+        val path = url.substringBefore('?').lowercase()
+        val query = url.substringAfter('?', "")
+        val isHls = path.endsWith(".m3u8") || query.contains("SegmentContainer=", ignoreCase = true)
+        if (!isHls) {
+            return sourceContainer?.takeIf { it.isNotBlank() }?.uppercase()
+        }
+        val segContainer = extractQueryParam(query, "SegmentContainer")
+            ?: extractQueryParam(query, "Container")
+        return when (segContainer?.lowercase()) {
+            "mp4", "fmp4", "m4s" -> "HLS / fMP4"
+            "ts", "mpegts" -> "HLS / TS"
+            else -> "HLS"
+        }
+    }
+
+    private fun extractQueryParam(query: String, name: String): String? {
+        if (query.isBlank()) return null
+        for (pair in query.split('&')) {
+            val idx = pair.indexOf('=')
+            if (idx <= 0) continue
+            if (pair.substring(0, idx).equals(name, ignoreCase = true)) {
+                return URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8)
+                    .trim()
+                    .takeIf { it.isNotEmpty() }
+            }
+        }
+        return null
     }
     fun buildDirectPlayVideoUrl(
         serverUrl: String,

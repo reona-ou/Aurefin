@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.aurefin.core.database.CachedMediaItem
+import dev.aurefin.core.designsystem.aurefinStrings
 import dev.aurefin.core.image.AurefinPosterImage
 import dev.aurefin.feature.search.SearchController
 import dev.aurefin.feature.search.SearchPersonItem
@@ -63,6 +64,7 @@ fun TvSearchScreen(
 ) {
     val state by controller.state.collectAsState()
     val colors = MaterialTheme.colorScheme
+    val strings = aurefinStrings()
     val queryFieldRequester = remember { FocusRequester() }
     val personRestoreRequester = remember { FocusRequester() }
 
@@ -95,7 +97,7 @@ fun TvSearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = "搜索",
+                        text = strings.searchTitle,
                         style = MaterialTheme.typography.headlineMedium,
                         color = colors.onBackground,
                     )
@@ -112,9 +114,9 @@ fun TvSearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     TvEditableField(
-                        label = "关键词（按确认键唤起键盘输入）",
+                        label = strings.tvPick("关键词（按确认键唤起键盘输入）", "Keywords (press OK to open keyboard)", "キーワード（決定キーでキーボードを開く）"),
                         value = state.query,
-                        placeholder = "搜索电影、剧集、单集、合集或演职员…",
+                        placeholder = strings.searchIdleSubtitle,
                         onValueChange = controller::onQueryChange,
                         focusRequester = queryFieldRequester,
                         modifier = Modifier
@@ -123,7 +125,7 @@ fun TvSearchScreen(
                     )
                     if (state.query.isNotEmpty()) {
                         TvButton(
-                            label = "清空",
+                            label = strings.searchClear,
                             icon = Icons.Rounded.Clear,
                             onClick = {
                                 // Move focus back to the search field before clearing removes this
@@ -148,7 +150,11 @@ fun TvSearchScreen(
         if (!state.hasSearched && !state.isSearching && state.query.isBlank()) {
             item(key = "tv_search_hint") {
                 Text(
-                    text = "输入片名、剧集名或演员姓名即可跨库搜索；按确认键才弹出输入法。",
+                    text = strings.tvPick(
+                        "输入片名、剧集名或演员姓名即可跨库搜索；按确认键才弹出输入法。",
+                        "Search movies, series, or people across all libraries. Press OK on the field to open the keyboard.",
+                        "作品名や人物名ですべてのライブラリを検索できます。決定キーで入力欄を開きます。",
+                    ),
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.onSurfaceVariant,
                 )
@@ -158,7 +164,11 @@ fun TvSearchScreen(
         if (state.isEmptyResult) {
             item(key = "tv_search_empty") {
                 Text(
-                    text = "未找到与「${state.query.trim()}」匹配的内容",
+                    text = strings.tvPick(
+                        "未找到与「${state.query.trim()}」匹配的内容",
+                        "No results found for \"${state.query.trim()}\"",
+                        "「${state.query.trim()}」に一致する結果が見つかりません",
+                    ),
                     style = MaterialTheme.typography.titleLarge,
                     color = colors.onSurfaceVariant,
                 )
@@ -168,7 +178,7 @@ fun TvSearchScreen(
         if (state.movies.isNotEmpty()) {
             item(key = "tv_search_movies") {
                 TvSearchPosterSection(
-                    title = "电影",
+                    title = strings.searchGroupMovies,
                     serverUrl = state.serverUrl,
                     items = state.movies,
                     activeRailRequester = activeRailRequester,
@@ -180,7 +190,7 @@ fun TvSearchScreen(
         if (state.series.isNotEmpty()) {
             item(key = "tv_search_series") {
                 TvSearchPosterSection(
-                    title = "剧集",
+                    title = strings.searchGroupSeries,
                     serverUrl = state.serverUrl,
                     items = state.series,
                     activeRailRequester = activeRailRequester,
@@ -193,7 +203,7 @@ fun TvSearchScreen(
             item(key = "tv_search_episodes") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "单集",
+                        text = strings.searchGroupEpisodes,
                         style = MaterialTheme.typography.titleLarge,
                         color = colors.onBackground,
                     )
@@ -225,7 +235,7 @@ fun TvSearchScreen(
         if (state.collections.isNotEmpty()) {
             item(key = "tv_search_collections") {
                 TvSearchPosterSection(
-                    title = "合集",
+                    title = strings.searchGroupCollections,
                     serverUrl = state.serverUrl,
                     items = state.collections,
                     activeRailRequester = activeRailRequester,
@@ -238,7 +248,7 @@ fun TvSearchScreen(
             item(key = "tv_search_people") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "演职员",
+                        text = strings.searchGroupPeople,
                         style = MaterialTheme.typography.titleLarge,
                         color = colors.onBackground,
                     )

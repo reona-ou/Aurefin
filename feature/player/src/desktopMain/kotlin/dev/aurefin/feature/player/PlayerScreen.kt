@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.unit.dp
 import dev.aurefin.core.designsystem.InputMode
+import dev.aurefin.core.designsystem.LocalAurefinStrings
 import dev.aurefin.core.designsystem.LocalInputMode
 import dev.aurefin.core.player.DesktopHwndPlayerController
 import dev.aurefin.core.player.WindowsHwndHelper
@@ -52,6 +54,7 @@ fun PersistentPlayerOsdHost(
     val colorScheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val shapes = MaterialTheme.shapes
+    val strings = LocalAurefinStrings.current
 
     TransparentOsdOverlayWindow(
         ownerWindow = ownerWindow,
@@ -72,7 +75,10 @@ fun PersistentPlayerOsdHost(
     ) {
         val current = hostState
         if (current != null) {
-            CompositionLocalProvider(LocalInputMode provides current.inputMode) {
+            CompositionLocalProvider(
+                LocalInputMode provides current.inputMode,
+                LocalAurefinStrings provides strings,
+            ) {
                 MaterialTheme(
                     colorScheme = colorScheme,
                     typography = typography,
@@ -90,6 +96,24 @@ fun PersistentPlayerOsdHost(
             }
         }
     }
+}
+
+internal enum class DesktopSingleClickAction {
+    POKE_UNLOCK,
+    CLOSE_DRAWER,
+    CLOSE_SHORTCUTS_HELP,
+    TOGGLE_PLAY_PAUSE,
+}
+
+internal fun resolveDesktopSingleClickAction(
+    isScreenLocked: Boolean,
+    hasActiveDrawer: Boolean,
+    showShortcutsHelp: Boolean,
+): DesktopSingleClickAction = when {
+    isScreenLocked -> DesktopSingleClickAction.POKE_UNLOCK
+    hasActiveDrawer -> DesktopSingleClickAction.CLOSE_DRAWER
+    showShortcutsHelp -> DesktopSingleClickAction.CLOSE_SHORTCUTS_HELP
+    else -> DesktopSingleClickAction.TOGGLE_PLAY_PAUSE
 }
 
 /**
@@ -130,11 +154,17 @@ fun PlayerScreen(
                 override fun onSingleTap() = controller.toggleOsdFromTouch()
                 override fun onDesktopSingleClick() {
                     val ui = controller.uiState.value
-                    when {
-                        ui.activeDrawer != null -> controller.closeDrawer()
-                        ui.showShortcutsHelp -> controller.closeShortcutsHelp()
-                        ui.osdVisible -> controller.togglePlayPause()
-                        else -> controller.pokeOsd()
+                    when (
+                        resolveDesktopSingleClickAction(
+                            isScreenLocked = ui.isScreenLocked,
+                            hasActiveDrawer = ui.activeDrawer != null,
+                            showShortcutsHelp = ui.showShortcutsHelp,
+                        )
+                    ) {
+                        DesktopSingleClickAction.POKE_UNLOCK -> controller.pokeUnlockButton()
+                        DesktopSingleClickAction.CLOSE_DRAWER -> controller.closeDrawer()
+                        DesktopSingleClickAction.CLOSE_SHORTCUTS_HELP -> controller.closeShortcutsHelp()
+                        DesktopSingleClickAction.TOGGLE_PLAY_PAUSE -> controller.togglePlayPause()
                     }
                 }
                 override fun onDesktopDoubleClick() {
@@ -206,6 +236,7 @@ fun PlayerScreen(
     val colorScheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val shapes = MaterialTheme.shapes
+    val strings = LocalAurefinStrings.current
 
     LaunchedEffect(controller, ownerWindow) {
         controller.start()
@@ -277,7 +308,7 @@ fun PlayerScreen(
     }
 
     if (isNativeAvailable && onUpdateExternalOsdHost != null) {
-        LaunchedEffect(
+        val nextHostState = remember(
             controller,
             overlayBounds,
             showOverlay,
@@ -289,23 +320,31 @@ fun PlayerScreen(
             onBack,
             useNativePassiveOsd,
         ) {
-            onUpdateExternalOsdHost(
-                PlayerOsdHostState(
-                    controller = controller,
-                    bounds = overlayBounds,
-                    visible = showOverlay,
-                    clickThrough = overlayClickThrough,
-                    inputMode = inputMode,
-                    touchGestureEngine = touchGestureEngine,
-                    isFullscreen = isFullscreen,
-                    onToggleFullscreen = onToggleFullscreen,
-                    onBack = onBack,
-                    useNativePassiveOsd = useNativePassiveOsd,
-                ),
+            PlayerOsdHostState(
+                controller = controller,
+                bounds = overlayBounds,
+                visible = showOverlay,
+                clickThrough = overlayClickThrough,
+                inputMode = inputMode,
+                touchGestureEngine = touchGestureEngine,
+                isFullscreen = isFullscreen,
+                onToggleFullscreen = onToggleFullscreen,
+                onBack = onBack,
+                useNativePassiveOsd = useNativePassiveOsd,
             )
+        }
+        val lastPushedHostState = remember { arrayOfNulls<PlayerOsdHostState>(1) }
+        // Push synchronously via SideEffect instead of LaunchedEffect so mouse-move OSD reveals
+        // propagate to PersistentPlayerOsdHost without an extra async coroutine frame hop.
+        SideEffect {
+            if (lastPushedHostState[0] != nextHostState) {
+                lastPushedHostState[0] = nextHostState
+                onUpdateExternalOsdHost(nextHostState)
+            }
         }
         DisposableEffect(onUpdateExternalOsdHost) {
             onDispose {
+                lastPushedHostState[0] = null
                 onUpdateExternalOsdHost(null)
             }
         }
@@ -324,10 +363,17 @@ fun PlayerScreen(
                     onPointerActivity = { controller.pokeOsd() },
                     onSingleClick = {
                         val ui = controller.uiState.value
-                        when {
-                            ui.isScreenLocked -> controller.pokeUnlockButton()
-                            ui.osdVisible -> controller.togglePlayPause()
-                            else -> controller.pokeOsd()
+                        when (
+                            resolveDesktopSingleClickAction(
+                                isScreenLocked = ui.isScreenLocked,
+                                hasActiveDrawer = ui.activeDrawer != null,
+                                showShortcutsHelp = ui.showShortcutsHelp,
+                            )
+                        ) {
+                            DesktopSingleClickAction.POKE_UNLOCK -> controller.pokeUnlockButton()
+                            DesktopSingleClickAction.CLOSE_DRAWER -> controller.closeDrawer()
+                            DesktopSingleClickAction.CLOSE_SHORTCUTS_HELP -> controller.closeShortcutsHelp()
+                            DesktopSingleClickAction.TOGGLE_PLAY_PAUSE -> controller.togglePlayPause()
                         }
                     },
                     onDoubleClick = {
@@ -380,7 +426,10 @@ fun PlayerScreen(
                             )
                         },
                     ) {
-                        CompositionLocalProvider(LocalInputMode provides inputMode) {
+                        CompositionLocalProvider(
+                            LocalInputMode provides inputMode,
+                            LocalAurefinStrings provides strings,
+                        ) {
                             MaterialTheme(
                                 colorScheme = colorScheme,
                                 typography = typography,

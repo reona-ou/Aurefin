@@ -41,6 +41,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.aurefin.core.database.CachedMediaItem
+import dev.aurefin.core.designsystem.aurefinStrings
 import dev.aurefin.core.image.AurefinPosterImage
 import dev.aurefin.feature.person.PersonController
 import dev.aurefin.feature.person.PersonMetaKind
@@ -54,6 +55,7 @@ fun TvPersonScreen(
 ) {
     val state by controller.state.collectAsState()
     val colors = MaterialTheme.colorScheme
+    val strings = aurefinStrings()
     val backRequester = remember { FocusRequester() }
 
     LaunchedEffect(state.personId) {
@@ -145,11 +147,11 @@ fun TvPersonScreen(
                     if (metaEntries.isNotEmpty()) {
                         val metaLine = metaEntries.joinToString("  ·  ") { entry ->
                             val label = when (entry.kind) {
-                                PersonMetaKind.BIRTH_DATE -> "出生"
-                                PersonMetaKind.DEATH_DATE -> "逝世"
-                                PersonMetaKind.BIRTH_PLACE -> "出生地"
+                                PersonMetaKind.BIRTH_DATE -> strings.personBirthLabel
+                                PersonMetaKind.DEATH_DATE -> strings.personDeathLabel
+                                PersonMetaKind.BIRTH_PLACE -> strings.personBirthPlaceLabel
                             }
-                            "$label：${entry.value}"
+                            "$label: ${entry.value}"
                         }
                         Text(
                             text = metaLine,
@@ -183,7 +185,7 @@ fun TvPersonScreen(
                         modifier = Modifier.focusGroup(),
                     ) {
                         TvButton(
-                            label = "返回",
+                            label = strings.back,
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
                             primary = true,
                             onClick = onBack,
@@ -191,7 +193,7 @@ fun TvPersonScreen(
                         )
                         if (state.hasFatalError) {
                             TvButton(
-                                label = "重试",
+                                label = strings.retry,
                                 icon = Icons.Rounded.Refresh,
                                 onClick = { controller.retry() },
                             )
@@ -205,7 +207,7 @@ fun TvPersonScreen(
             item(key = "person_works") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "相关作品（${state.works.size}）",
+                        text = "${strings.personKnownFor} (${state.works.size})",
                         style = MaterialTheme.typography.titleLarge,
                         color = colors.onBackground,
                     )

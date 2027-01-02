@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.aurefin.core.database.CachedMediaItem
+import dev.aurefin.core.designsystem.aurefinStrings
 import dev.aurefin.core.image.AurefinBackdropImage
 import dev.aurefin.core.image.AurefinPosterImage
 import dev.aurefin.core.jellyfin.JellyfinEpisodeSummary
@@ -74,6 +75,7 @@ fun TvDetailScreen(
 ) {
     val state by controller.state.collectAsState()
     val colors = MaterialTheme.colorScheme
+    val strings = aurefinStrings()
     val actionScope = rememberCoroutineScope()
     val detail = state.detail
     val seed = state.seedItem
@@ -222,9 +224,9 @@ fun TvDetailScreen(
                             modifier = Modifier.focusGroup(),
                         ) {
                             val playLabel = when {
-                                state.isSeries -> "播放剧集"
-                                state.progressFraction > 0.01f && !state.played -> "继续播放"
-                                else -> "立即播放"
+                                state.isSeries -> strings.tvPick("播放剧集", "Play Series", "シリーズを再生")
+                                state.progressFraction > 0.01f && !state.played -> strings.detailResume
+                                else -> strings.detailPlay
                             }
                             val nextRowDownTarget = when {
                                 state.isSeries && state.seasons.isNotEmpty() -> selectedSeasonRequester
@@ -254,21 +256,21 @@ fun TvDetailScreen(
                                     .then(actionDownModifier),
                             )
                             TvButton(
-                                label = if (state.isFavorite) "已收藏" else "收藏",
+                                label = if (state.isFavorite) strings.tvPick("已收藏", "Favorited", "お気に入り済み") else strings.navFavorites,
                                 icon = if (state.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                 enabled = !state.isUpdatingUserData,
                                 onClick = { controller.toggleFavorite() },
                                 modifier = actionDownModifier,
                             )
                             TvButton(
-                                label = if (state.played) "已看" else "标为已看",
+                                label = if (state.played) strings.tvPick("已看", "Watched", "視聴済み") else strings.tvPick("标为已看", "Mark Watched", "視聴済みにする"),
                                 icon = Icons.Rounded.CheckCircle,
                                 enabled = !state.isUpdatingUserData,
                                 onClick = { controller.togglePlayed() },
                                 modifier = actionDownModifier,
                             )
                             TvButton(
-                                label = "返回",
+                                label = strings.back,
                                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                 onClick = onBack,
                                 modifier = actionDownModifier,
@@ -286,7 +288,7 @@ fun TvDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = "选集",
+                                text = strings.detailEpisodes,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = colors.onBackground,
                             )
@@ -370,7 +372,7 @@ fun TvDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = "本季剧集",
+                                text = strings.tvPick("本季剧集", "Season Episodes", "このシーズンのエピソード"),
                                 style = MaterialTheme.typography.titleLarge,
                                 color = colors.onBackground,
                             )
@@ -413,7 +415,7 @@ fun TvDetailScreen(
                 item(key = "detail_children") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            text = "包含内容",
+                            text = strings.tvPick("包含内容", "Included Items", "収録作品"),
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.onBackground,
                         )
@@ -441,7 +443,7 @@ fun TvDetailScreen(
                 item(key = "detail_similar") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            text = "相似推荐",
+                            text = strings.tvPick("相似推荐", "More Like This", "関連作品"),
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.onBackground,
                         )

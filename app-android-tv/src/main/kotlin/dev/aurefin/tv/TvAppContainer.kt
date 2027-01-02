@@ -24,6 +24,9 @@ import dev.aurefin.core.player.android.AndroidMediaCodecProbe
 import dev.aurefin.core.player.android.AndroidMediaSessionControls
 import dev.aurefin.core.player.android.Media3BufferConfig
 import dev.aurefin.core.player.android.Media3PlayerController
+import dev.aurefin.feature.settings.AndroidUpdateChecker
+import dev.aurefin.feature.settings.AndroidUpdateTarget
+import dev.aurefin.feature.settings.AppUpdateController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -133,6 +136,14 @@ class TvAppContainer(
     }
     val systemMediaControls: SystemMediaControls by systemMediaControlsLazy
 
+    val updateChecker: AppUpdateController by lazy {
+        AndroidUpdateChecker(
+            appContext = appContext,
+            currentVersionProvider = { appVersionName },
+            target = AndroidUpdateTarget.Tv(activeAbi = activeAbi),
+        )
+    }
+
     fun dispatchMemoryTrim(level: MemoryTrimLevel) {
         _memoryTrimEvents.tryEmit(level)
     }
@@ -215,7 +226,7 @@ private fun readTvVersionName(context: Context): String = runCatching {
         context.packageName,
         PackageManager.PackageInfoFlags.of(0),
     ).versionName
-}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.4.1"
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.4.2"
 
 private fun formatTvDeviceName(manufacturer: String?, model: String?): String {
     val mfg = manufacturer.orEmpty().trim()

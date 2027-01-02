@@ -39,8 +39,8 @@ android {
         applicationId = "dev.aurefin.android"
         minSdk = 33
         targetSdk = 36
-        versionCode = providers.gradleProperty("aurefinVersionCode").map(String::toInt).orElse(7).get()
-        versionName = providers.gradleProperty("aurefinVersion").orElse("0.4.1").get()
+        versionCode = providers.gradleProperty("aurefinVersionCode").map(String::toInt).orElse(8).get()
+        versionName = providers.gradleProperty("aurefinVersion").orElse("0.4.2").get()
 
         ndk {
             // 32-bit Android TV boxes + 64-bit tablets/TVs

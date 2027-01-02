@@ -40,4 +40,76 @@ class OsdWindowLifecycleTest {
         assertTrue(DesktopOsdBoundsCoordinator.shouldEmitComposeBoundsUpdate(resized, hidden))
         assertTrue(DesktopOsdBoundsCoordinator.shouldEmitComposeBoundsUpdate(OverlayHostBounds(), initial))
     }
+
+    @Test
+    fun desktopSingleClickTogglesPlayPauseEvenWhenOsdIsHidden() {
+        assertEquals(
+            DesktopSingleClickAction.TOGGLE_PLAY_PAUSE,
+            resolveDesktopSingleClickAction(
+                isScreenLocked = false,
+                hasActiveDrawer = false,
+                showShortcutsHelp = false,
+            ),
+        )
+        assertEquals(
+            DesktopSingleClickAction.CLOSE_DRAWER,
+            resolveDesktopSingleClickAction(
+                isScreenLocked = false,
+                hasActiveDrawer = true,
+                showShortcutsHelp = false,
+            ),
+        )
+        assertEquals(
+            DesktopSingleClickAction.CLOSE_SHORTCUTS_HELP,
+            resolveDesktopSingleClickAction(
+                isScreenLocked = false,
+                hasActiveDrawer = false,
+                showShortcutsHelp = true,
+            ),
+        )
+        assertEquals(
+            DesktopSingleClickAction.POKE_UNLOCK,
+            resolveDesktopSingleClickAction(
+                isScreenLocked = true,
+                hasActiveDrawer = true,
+                showShortcutsHelp = true,
+            ),
+        )
+    }
+
+    @Test
+    fun floatingWindows11OsdReserves1DpBorderInsetForDwmFrame() {
+        assertEquals(
+            1,
+            computeFloatingOsdBorderInsetDp(
+                isWindows11 = true,
+                isFullscreen = false,
+                isOwnerMaximized = false,
+            ),
+        )
+        assertEquals(
+            0,
+            computeFloatingOsdBorderInsetDp(
+                isWindows11 = true,
+                isFullscreen = true,
+                isOwnerMaximized = false,
+            ),
+        )
+        assertEquals(
+            0,
+            computeFloatingOsdBorderInsetDp(
+                isWindows11 = true,
+                isFullscreen = false,
+                isOwnerMaximized = true,
+            ),
+        )
+        assertEquals(
+            0,
+            computeFloatingOsdBorderInsetDp(
+                isWindows11 = false,
+                isFullscreen = false,
+                isOwnerMaximized = false,
+            ),
+        )
+    }
 }

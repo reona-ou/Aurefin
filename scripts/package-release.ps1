@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.4.1",
+    [string]$Version = "0.4.2",
 
     [int]$VersionCode = 0,
 
@@ -482,6 +482,10 @@ try {
                 $_.Extension -ieq ".dll" -or $_.Name -ieq "icudtl.dat"
             } | ForEach-Object {
                 Copy-Item -Path $_.FullName -Destination (Join-Path $AppNativeDir $_.Name) -Force
+            }
+            $StagedAotScript = Join-Path $JpackageResDir "windows\build-aot-cache.ps1"
+            if (Test-Path -LiteralPath $StagedAotScript) {
+                Copy-Item -Path $StagedAotScript -Destination (Join-Path $AppDir "resources\build-aot-cache.ps1") -Force
             }
 
             # 3) Extract native ARM64 jpackageapplauncherw.exe -> Aurefin.exe (+ icon/version metadata)

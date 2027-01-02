@@ -33,6 +33,11 @@ kotlin {
             implementation(project(":core:database"))
             implementation(project(":core:jellyfin"))
             implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.serialization.json)
+        }
+
+        androidMain.dependencies {
+            implementation(libs.androidx.activity.compose)
         }
     }
 }

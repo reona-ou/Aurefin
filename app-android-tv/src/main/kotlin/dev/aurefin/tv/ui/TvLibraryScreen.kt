@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import dev.aurefin.core.database.CachedLibraryView
 import dev.aurefin.core.database.CachedMediaItem
 import dev.aurefin.core.database.LibrarySortOrder
+import dev.aurefin.core.designsystem.aurefinStrings
 import dev.aurefin.feature.library.LibraryController
 import dev.aurefin.feature.library.librarySortLabel
 import kotlinx.collections.immutable.ImmutableList
@@ -70,6 +71,7 @@ fun TvLibraryScreen(
 ) {
     val state by controller.state.collectAsState()
     val colors = MaterialTheme.colorScheme
+    val strings = aurefinStrings()
     val restoreRequester = remember { FocusRequester() }
 
     val activeLibrary = remember(libraries, selectedLibraryId) {
@@ -115,13 +117,13 @@ fun TvLibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = activeLibrary?.name ?: "媒体库",
+                    text = activeLibrary?.name ?: strings.navLibraries,
                     style = MaterialTheme.typography.headlineMedium,
                     color = colors.onBackground,
                 )
                 if (state.totalCount > 0) {
                     Text(
-                        text = "${state.totalCount} 项",
+                        text = strings.tvPick("${state.totalCount} 项", "${state.totalCount} items", "${state.totalCount} 件"),
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.onSurfaceVariant,
                     )
@@ -184,21 +186,21 @@ fun TvLibraryScreen(
             }
             item(key = "filter_unplayed") {
                 TvChip(
-                    label = "仅未看",
+                    label = strings.tvPick("仅未看", "Unwatched", "未視聴のみ"),
                     selected = state.filters.unplayedOnly,
                     onClick = { controller.onToggleUnplayedOnly() },
                 )
             }
             item(key = "filter_favorites") {
                 TvChip(
-                    label = "仅收藏",
+                    label = strings.tvPick("仅收藏", "Favorites", "お気に入りのみ"),
                     selected = state.filters.favoritesOnly,
                     onClick = { controller.onToggleFavoritesOnly() },
                 )
             }
             item(key = "action_refresh") {
                 TvChip(
-                    label = "刷新",
+                    label = strings.refresh,
                     selected = false,
                     onClick = { controller.refreshRemote(reset = true) },
                 )
@@ -223,7 +225,7 @@ fun TvLibraryScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "暂无可用媒体库，请先在首页同步。",
+                        text = strings.libraryPickerEmpty,
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.onSurfaceVariant,
                     )
@@ -240,19 +242,19 @@ fun TvLibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Text(
-                            text = "当前筛选条件下没有内容",
+                            text = strings.libraryEmptyTitle,
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.onSurfaceVariant,
                         )
                         if (state.filters.isActive) {
                             TvButton(
-                                label = "清除筛选",
+                                label = strings.tvPick("清除筛选", "Clear Filters", "フィルターをクリア"),
                                 primary = true,
                                 onClick = { controller.clearFilters() },
                             )
                         } else {
                             TvButton(
-                                label = "重新加载",
+                                label = strings.retry,
                                 icon = Icons.Rounded.Refresh,
                                 primary = true,
                                 onClick = { controller.refreshRemote(reset = true) },

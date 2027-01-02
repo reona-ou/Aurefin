@@ -24,10 +24,9 @@ import dev.aurefin.core.player.android.AndroidMediaCodecProbe
 import dev.aurefin.core.player.android.AndroidMediaSessionControls
 import dev.aurefin.core.player.android.Media3BufferConfig
 import dev.aurefin.core.player.android.Media3PlayerController
+import dev.aurefin.feature.settings.AndroidUpdateChecker
+import dev.aurefin.feature.settings.AndroidUpdateTarget
 import dev.aurefin.feature.settings.AppUpdateController
-import dev.aurefin.feature.settings.DownloadedUpdateArtifact
-import dev.aurefin.feature.settings.UpdateCheckResult
-import dev.aurefin.feature.settings.UpdateReleaseAsset
 import dev.aurefin.shared.AurefinAppContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -154,7 +153,13 @@ class AndroidAppContainer(
     }
     override val systemMediaControls: SystemMediaControls by systemMediaControlsLazy
 
-    override val updateChecker: AppUpdateController by lazy { NoOpAndroidUpdateController }
+    override val updateChecker: AppUpdateController by lazy {
+        AndroidUpdateChecker(
+            appContext = appContext,
+            currentVersionProvider = { readAppVersionName(appContext) },
+            target = AndroidUpdateTarget.Mobile(activeAbi = currentAbi()),
+        )
+    }
 
     val isTelevision: Boolean by lazy { isTelevisionUiMode(appContext) }
 
@@ -230,27 +235,4 @@ class AndroidAppContainer(
         runCatching { appScope.cancel() }
         runCatching { if (managedDatabaseLazy.isInitialized()) managedDatabaseLazy.value.close() }
     }
-}
-
-/**
- * Placeholder update contract: online update / in-app installer is out of scope for the phase-1 shell.
- */
-private object NoOpAndroidUpdateController : AppUpdateController {
-    private const val UNSUPPORTED = "Android 应用内更新将在后续阶段接入"
-
-    override suspend fun checkForUpdates(overrideFeedUrl: String?): UpdateCheckResult =
-        UpdateCheckResult.NotConfigured
-
-    override fun isDownloadedAvailable(artifact: DownloadedUpdateArtifact): Boolean = false
-
-    override suspend fun downloadAndVerifyAsset(
-        asset: UpdateReleaseAsset,
-        onProgress: (Float) -> Unit,
-    ): Result<DownloadedUpdateArtifact> = Result.failure(UnsupportedOperationException(UNSUPPORTED))
-
-    override fun launchInstaller(artifact: DownloadedUpdateArtifact): Result<Boolean> =
-        Result.failure(UnsupportedOperationException(UNSUPPORTED))
-
-    override fun openReleasePage(url: String): Result<Unit> =
-        Result.failure(UnsupportedOperationException(UNSUPPORTED))
 }

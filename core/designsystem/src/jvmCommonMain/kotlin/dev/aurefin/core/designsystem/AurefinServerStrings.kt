@@ -42,6 +42,16 @@ data class AurefinServerStrings(
     val fontLicensesHint: String,
     val fontLicensesLoading: String,
     val downloadFailed: String,
+    val updateCheckHttpErrorFormat: String,
+    val updateCheckBadFormat: String,
+    val updateCheckBadVersionFormat: String,
+    val updateCheckUnknownError: String,
+    val updateDownloadHttpErrorFormat: String,
+    val updateChecksumMismatch: String,
+    val updateInstallerMissing: String,
+    val updateInvalidUrlSchemeFormat: String,
+    val updateInvalidUrlHostFormat: String,
+    val updateInstallPermissionNeeded: String,
 )
 
 val ZhCnServerStrings = AurefinServerStrings(
@@ -83,6 +93,16 @@ val ZhCnServerStrings = AurefinServerStrings(
     fontLicensesHint = "字体均为未修改原版分发；完整版权与 OFL 1.1 许可证文本已随字体文件一同打包。",
     fontLicensesLoading = "正在读取许可证...",
     downloadFailed = "下载失败",
+    updateCheckHttpErrorFormat = "更新服务器返回 HTTP %d",
+    updateCheckBadFormat = "无法解析更新清单格式",
+    updateCheckBadVersionFormat = "版本号格式无效：%s / %s",
+    updateCheckUnknownError = "检查更新失败",
+    updateDownloadHttpErrorFormat = "下载安装包失败（HTTP %d）",
+    updateChecksumMismatch = "安装包 SHA-256 校验失败，已自动删除损坏文件",
+    updateInstallerMissing = "安装包文件不存在，请重新下载",
+    updateInvalidUrlSchemeFormat = "仅允许 http/https 更新链接：%s",
+    updateInvalidUrlHostFormat = "更新链接缺少有效主机名：%s",
+    updateInstallPermissionNeeded = "请在系统设置中允许安装未知来源应用后，再次点击安装",
 )
 
 val EnServerStrings = AurefinServerStrings(
@@ -124,6 +144,16 @@ val EnServerStrings = AurefinServerStrings(
     fontLicensesHint = "Bundled fonts are unmodified originals; full copyright and OFL 1.1 license texts are included with the app.",
     fontLicensesLoading = "Loading license...",
     downloadFailed = "Download failed",
+    updateCheckHttpErrorFormat = "Update server returned HTTP %d",
+    updateCheckBadFormat = "Unable to parse update manifest",
+    updateCheckBadVersionFormat = "Invalid version format: %s / %s",
+    updateCheckUnknownError = "Failed to check for updates",
+    updateDownloadHttpErrorFormat = "Failed to download update package (HTTP %d)",
+    updateChecksumMismatch = "SHA-256 checksum mismatch; corrupted file removed",
+    updateInstallerMissing = "Installer file not found; please download again",
+    updateInvalidUrlSchemeFormat = "Only http/https update URLs are allowed: %s",
+    updateInvalidUrlHostFormat = "Update URL is missing a valid host: %s",
+    updateInstallPermissionNeeded = "Allow installing unknown apps in system settings, then tap Install again",
 )
 
 val JaServerStrings = AurefinServerStrings(
@@ -165,4 +195,14 @@ val JaServerStrings = AurefinServerStrings(
     fontLicensesHint = "同梱フォントは未改変の原本です。完全な著作権表示と OFL 1.1 ライセンス文が含まれています。",
     fontLicensesLoading = "ライセンスを読み込み中...",
     downloadFailed = "ダウンロードに失敗しました",
+    updateCheckHttpErrorFormat = "更新サーバーが HTTP %d を返しました",
+    updateCheckBadFormat = "更新マニフェストの形式を解析できませんでした",
+    updateCheckBadVersionFormat = "バージョン形式が無効です: %s / %s",
+    updateCheckUnknownError = "更新の確認に失敗しました",
+    updateDownloadHttpErrorFormat = "更新パッケージのダウンロードに失敗しました (HTTP %d)",
+    updateChecksumMismatch = "SHA-256 検証に失敗したため破損ファイルを削除しました",
+    updateInstallerMissing = "インストーラーファイルが見つかりません。再度ダウンロードしてください",
+    updateInvalidUrlSchemeFormat = "http/https 以外の更新 URL は許可されていません: %s",
+    updateInvalidUrlHostFormat = "更新 URL に有効なホスト名がありません: %s",
+    updateInstallPermissionNeeded = "システム設定で提供元不明アプリのインストールを許可してから、もう一度インストールを押してください",
 )

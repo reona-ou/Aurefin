@@ -211,7 +211,12 @@ internal fun buildScriptAnnotatedString(text: String, set: AurefinFonts.BundledF
 private fun familyForBucket(bucket: ScriptFontBucket, set: AurefinFonts.BundledFontSet): FontFamily =
     when (bucket) {
         ScriptFontBucket.GOOGLE_SANS -> set.googleSansFamily
-        ScriptFontBucket.NOTO_KANA -> set.jpFamily
+        ScriptFontBucket.NOTO_KANA -> {
+            if (!set.hasDedicatedJpFont) {
+                AurefinFonts.ensureJpFontLoadedAsync()
+            }
+            set.jpFamily
+        }
         ScriptFontBucket.NOTO_HAN -> set.primaryCjkFamily
     }
 

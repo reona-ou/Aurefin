@@ -39,8 +39,8 @@ android {
         applicationId = "dev.aurefin.tv"
         minSdk = 33
         targetSdk = 36
-        versionCode = providers.gradleProperty("aurefinVersionCode").map(String::toInt).orElse(7).get()
-        versionName = providers.gradleProperty("aurefinVersion").orElse("0.4.1").get()
+        versionCode = providers.gradleProperty("aurefinVersionCode").map(String::toInt).orElse(8).get()
+        versionName = providers.gradleProperty("aurefinVersion").orElse("0.4.2").get()
     }
 
     splits {
@@ -117,7 +117,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
-    implementation(libs.compose.material.icons.extended)
+    implementation(libs.compose.material.icons.core)
     implementation(libs.coil3.compose)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.collections.immutable)

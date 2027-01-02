@@ -37,23 +37,29 @@ internal enum class ScriptFontBucket {
  *   bundled/`res/font` loading is wired in a later step.
  */
 object AurefinFonts {
-    internal class BundledFontSet(
+    internal data class BundledFontSet(
         val googleSansFamily: FontFamily,
         val scFamily: FontFamily,
         val tcFamily: FontFamily,
         val jpFamily: FontFamily,
         val primaryCjkFamily: FontFamily,
+        val hasDedicatedJpFont: Boolean = true,
     )
 
     private val loaderScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _fontFamilyState = mutableStateOf<FontFamily>(FontFamily.SansSerif)
+    private val _fontSetState = mutableStateOf<BundledFontSet?>(null)
 
     /** FontFamily used as base fontFamily of Typography and Text defaults (pure Google Sans). */
     val fontFamilyState: State<FontFamily> get() = _fontFamilyState
 
+    @Volatile
     private var cachedSet: BundledFontSet? = null
+    @Volatile
+    private var lastTargetDir: File? = null
     private var loadStarted = false
+    private var jpLoadStarted = false
 
     fun cjkScriptOrder(locale: Locale = Locale.getDefault()): List<CjkFontScript> {
         val lang = locale.language.lowercase(Locale.ROOT)
@@ -85,7 +91,33 @@ object AurefinFonts {
         _fontFamilyState.value = set.googleSansFamily
     }
 
-    internal fun currentSet(): BundledFontSet? = cachedSet
+    internal fun currentSet(): BundledFontSet? = _fontSetState.value ?: cachedSet
+
+    /**
+     * Lazily materializes and loads NotoSansJP-Variable.ttf (9.15 MB) on IO only when kana text
+     * is actually encountered under a non-Japanese locale, saving 9.15 MB extraction + 3 SkTypefaces
+     * from cold startup.
+     */
+    fun ensureJpFontLoadedAsync() {
+        val current = cachedSet ?: return
+        if (current.hasDedicatedJpFont) return
+        synchronized(this) {
+            if (jpLoadStarted || cachedSet?.hasDedicatedJpFont == true) return
+            jpLoadStarted = true
+        }
+        val targetDir = lastTargetDir ?: defaultFontCacheDir()
+        loaderScope.launch {
+            runCatching {
+                val jpFamily = loadPlatformJpFontFamily(targetDir = targetDir) ?: return@runCatching
+                synchronized(this@AurefinFonts) {
+                    val latest = cachedSet ?: return@synchronized
+                    val upgraded = latest.copy(jpFamily = jpFamily, hasDedicatedJpFont = true)
+                    cachedSet = upgraded
+                    _fontSetState.value = upgraded
+                }
+            }
+        }
+    }
 
     internal fun ensureLoadedSetBlocking(
         targetDir: File,
@@ -94,8 +126,12 @@ object AurefinFonts {
         cachedSet?.let { return it }
         synchronized(this) {
             cachedSet?.let { return it }
+            lastTargetDir = targetDir
             val loaded = loadPlatformFontSet(locale = locale, targetDir = targetDir)
-            if (loaded != null) cachedSet = loaded
+            if (loaded != null) {
+                cachedSet = loaded
+                _fontSetState.value = loaded
+            }
             return loaded ?: fallbackFontSet()
         }
     }
@@ -153,5 +189,8 @@ internal expect fun platformDefaultFontCacheDir(): File
 
 /** Returns `null` when the platform has no bundled font pipeline (Android for now). */
 internal expect fun loadPlatformFontSet(locale: Locale, targetDir: File): AurefinFonts.BundledFontSet?
+
+/** Lazily loads the dedicated Japanese Noto Sans JP font family on demand (non-Japanese locales). */
+internal expect fun loadPlatformJpFontFamily(targetDir: File): FontFamily?
 
 internal expect fun platformReadBundledFontLicenseText(which: String): String

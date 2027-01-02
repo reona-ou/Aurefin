@@ -164,6 +164,7 @@ fun MpvVideoSurface(
             EventQueue.invokeLater { publishState() }
         }
 
+        val debugOsd = System.getProperty("aurefin.debug.osd") == "true"
         val mouseMotionListener = object : MouseMotionAdapter() {
             override fun mouseMoved(e: MouseEvent) {
                 // In touch mode, never auto-poke OSD on synthetic WM_MOUSEMOVE (prevents tap-to-pause race)
@@ -171,11 +172,14 @@ fun MpvVideoSurface(
                 if (lastMouseX < 0 || lastMouseY < 0) {
                     lastMouseX = e.x
                     lastMouseY = e.y
+                    if (debugOsd) println("[Aurefin][OSD] canvas.mouseMoved(init) t=${System.currentTimeMillis() % 100000}ms")
+                    latestPointerActivity()
                     return
                 }
-                if (abs(e.x - lastMouseX) >= 3 || abs(e.y - lastMouseY) >= 3) {
+                if (abs(e.x - lastMouseX) >= 2 || abs(e.y - lastMouseY) >= 2) {
                     lastMouseX = e.x
                     lastMouseY = e.y
+                    if (debugOsd) println("[Aurefin][OSD] canvas.mouseMoved t=${System.currentTimeMillis() % 100000}ms")
                     latestPointerActivity()
                 }
             }
@@ -272,7 +276,13 @@ fun MpvVideoSurface(
         ownerWindow.addWindowListener(windowListener)
         ownerWindow.addWindowStateListener(windowStateListener)
 
-        EventQueue.invokeLater { publishState() }
+        EventQueue.invokeLater {
+            canvas.mousePosition?.let { pt ->
+                lastMouseX = pt.x
+                lastMouseY = pt.y
+            }
+            publishState()
+        }
 
         onDispose {
             canvas.mpvAttached = false

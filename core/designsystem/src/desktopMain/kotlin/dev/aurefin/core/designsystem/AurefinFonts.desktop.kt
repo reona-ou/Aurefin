@@ -142,20 +142,15 @@ internal actual fun loadPlatformFontSet(
 ): AurefinFonts.BundledFontSet? {
     targetDir.mkdirs()
     val primaryScript = AurefinFonts.cjkScriptOrder(locale).first()
+    // Only materialize Google Sans + the active locale's primary CJK variable font at startup.
+    // On Simplified/Traditional Chinese locales, NotoSansJP-Variable.ttf (9.15 MB) is deferred
+    // until Japanese kana text is actually rendered via loadPlatformJpFontFamily().
     val requiredSpecs = buildList {
         add(GoogleSansSpec)
         when (primaryScript) {
-            CjkFontScript.SIMPLIFIED -> {
-                add(NotoScSpec)
-                add(NotoJpSpec)
-            }
-            CjkFontScript.TRADITIONAL -> {
-                add(NotoTcSpec)
-                add(NotoJpSpec)
-            }
-            CjkFontScript.JAPANESE -> {
-                add(NotoJpSpec)
-            }
+            CjkFontScript.SIMPLIFIED -> add(NotoScSpec)
+            CjkFontScript.TRADITIONAL -> add(NotoTcSpec)
+            CjkFontScript.JAPANESE -> add(NotoJpSpec)
         }
     }
     val localFiles = requiredSpecs.associateBy { it.fileName }.mapValues { (_, spec) ->
@@ -166,40 +161,43 @@ internal actual fun loadPlatformFontSet(
             variableFont(localFiles.getValue(GoogleSansSpec.fileName), cw, aw)
         },
     )
-    val jpFamily = FontFamily(
-        NotoWeightMap.map { (cw, aw) ->
-            variableFont(localFiles.getValue(NotoJpSpec.fileName), cw, aw)
-        },
-    )
-    val scFamily = if (primaryScript == CjkFontScript.SIMPLIFIED) {
-        FontFamily(
+    val primaryCjk = when (primaryScript) {
+        CjkFontScript.SIMPLIFIED -> FontFamily(
             NotoWeightMap.map { (cw, aw) ->
                 variableFont(localFiles.getValue(NotoScSpec.fileName), cw, aw)
             },
         )
-    } else {
-        jpFamily
-    }
-    val tcFamily = if (primaryScript == CjkFontScript.TRADITIONAL) {
-        FontFamily(
+        CjkFontScript.TRADITIONAL -> FontFamily(
             NotoWeightMap.map { (cw, aw) ->
                 variableFont(localFiles.getValue(NotoTcSpec.fileName), cw, aw)
             },
         )
-    } else {
-        scFamily
+        CjkFontScript.JAPANESE -> FontFamily(
+            NotoWeightMap.map { (cw, aw) ->
+                variableFont(localFiles.getValue(NotoJpSpec.fileName), cw, aw)
+            },
+        )
     }
-    val primaryCjk = when (primaryScript) {
-        CjkFontScript.SIMPLIFIED -> scFamily
-        CjkFontScript.TRADITIONAL -> tcFamily
-        CjkFontScript.JAPANESE -> jpFamily
-    }
+    val scFamily = primaryCjk
+    val tcFamily = primaryCjk
+    val jpFamily = primaryCjk
     return AurefinFonts.BundledFontSet(
         googleSansFamily = gsFamily,
         scFamily = scFamily,
         tcFamily = tcFamily,
         jpFamily = jpFamily,
         primaryCjkFamily = primaryCjk,
+        hasDedicatedJpFont = primaryScript == CjkFontScript.JAPANESE,
+    )
+}
+
+internal actual fun loadPlatformJpFontFamily(targetDir: File): FontFamily? {
+    targetDir.mkdirs()
+    val jpFile = materializeFontFile(NotoJpSpec, targetDir)
+    return FontFamily(
+        NotoWeightMap.map { (cw, aw) ->
+            variableFont(jpFile, cw, aw)
+        },
     )
 }
 

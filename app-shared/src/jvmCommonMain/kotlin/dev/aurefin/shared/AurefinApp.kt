@@ -269,6 +269,16 @@ fun AurefinApp(
             TouchModePreference.fromStorage(initialSnapshot?.preferences?.get(AurefinLocalStore.PREF_TOUCH_MODE)),
         )
     }
+    var initialNavRailExpanded by remember {
+        mutableStateOf(
+            initialSnapshot?.preferences?.get(AurefinLocalStore.PREF_NAV_RAIL_EXPANDED)?.toBooleanStrictOrNull(),
+        )
+    }
+    var initialLastServerUrl by remember {
+        mutableStateOf(
+            initialSnapshot?.preferences?.get(AurefinLocalStore.PREF_LAST_SERVER_URL),
+        )
+    }
     var activeSession by remember { mutableStateOf(initialSnapshot?.activeSession) }
     var isAddingAccount by remember { mutableStateOf(false) }
     var showAccountSwitcher by remember { mutableStateOf(false) }
@@ -355,6 +365,8 @@ fun AurefinApp(
             appearanceMode = AppearanceMode.fromStorage(snapshot.preferences[AurefinLocalStore.PREF_APPEARANCE_MODE])
             appLanguage = AppLanguage.fromStorage(snapshot.preferences[AurefinLocalStore.PREF_APP_LANGUAGE])
             touchModePreference = TouchModePreference.fromStorage(snapshot.preferences[AurefinLocalStore.PREF_TOUCH_MODE])
+            initialNavRailExpanded = snapshot.preferences[AurefinLocalStore.PREF_NAV_RAIL_EXPANDED]?.toBooleanStrictOrNull()
+            initialLastServerUrl = snapshot.preferences[AurefinLocalStore.PREF_LAST_SERVER_URL]
             activeSession = snapshot.activeSession
             sessionLoaded = true
         }
@@ -393,6 +405,8 @@ fun AurefinApp(
         platformHost.applyDarkTitleBar(darkTheme)
     }
 
+    dev.aurefin.core.jellyfin.JellyfinI18n.languageCode = appLanguage.storageValue
+    dev.aurefin.core.player.PlayerI18n.languageCode = appLanguage.storageValue
     AurefinTheme(darkTheme = darkTheme, appLanguage = appLanguage) {
         CompositionLocalProvider(
             LocalInputMode provides effectiveInputMode,
@@ -457,6 +471,7 @@ fun AurefinApp(
                                 localStore = container.localStore,
                                 scope = scope,
                                 initialErrorMessage = sessionExpiredNotice,
+                                initialLastServerUrl = initialLastServerUrl,
                                 onAuthenticated = { newSession ->
                                     scope.launch {
                                         sessionExpiredNotice = null
@@ -498,6 +513,7 @@ fun AurefinApp(
                                 onAppLanguageChange = changeAppLanguage,
                                 touchModePreference = touchModePreference,
                                 onTouchModePreferenceChange = changeTouchModePreference,
+                                initialNavRailExpanded = initialNavRailExpanded,
                                 searchFocusRequester = searchFocusRequester,
                                 onRegisterBackHandler = onRegisterBackHandler,
                                 onRegisterKeyEventHandler = onRegisterKeyEventHandler,
@@ -600,6 +616,7 @@ private fun AuthenticatedShell(
     onAppLanguageChange: (AppLanguage) -> Unit,
     touchModePreference: TouchModePreference,
     onTouchModePreferenceChange: (TouchModePreference) -> Unit,
+    initialNavRailExpanded: Boolean? = null,
     searchFocusRequester: FocusRequester,
     onRegisterBackHandler: ((() -> Boolean) -> Unit),
     onRegisterKeyEventHandler: (((KeyEvent) -> Boolean)?) -> Unit,
@@ -620,6 +637,8 @@ private fun AuthenticatedShell(
     var searchVisited by remember(session.serverId, session.userId) { mutableStateOf(false) }
     var isAdministrator by remember(session.serverId, session.userId) { mutableStateOf(false) }
     LaunchedEffect(session.serverId, session.userId) {
+        if (System.getProperty("aurefin.aot.trainingMode") == "true") return@LaunchedEffect
+        kotlinx.coroutines.delay(900L)
         isAdministrator = container.jellyfinClient.fetchCurrentUserIsAdministrator().getOrDefault(false)
     }
     val globalSearchFocusRequester = remember { FocusRequester() }
@@ -653,10 +672,10 @@ private fun AuthenticatedShell(
     val playerOsdHostStateHolder = remember(session.serverId) { mutableStateOf<PlayerOsdHostState?>(null) }
 
     // Interruptible physical spring driving BOTH rail width and content pane left/width in lockstep
-    var railExpanded by remember { mutableStateOf(true) }
-    var railPrefLoaded by remember { mutableStateOf(false) }
+    var railExpanded by remember { mutableStateOf(initialNavRailExpanded ?: true) }
+    var railPrefLoaded by remember { mutableStateOf(initialNavRailExpanded != null) }
     var railInitialized by remember { mutableStateOf(false) }
-    val railProgress = remember { Animatable(1f) }
+    val railProgress = remember { Animatable(if (initialNavRailExpanded == false) 0f else 1f) }
 
     fun updateRailExpanded(next: Boolean) {
         railExpanded = next
@@ -669,11 +688,13 @@ private fun AuthenticatedShell(
 
     // Restore persisted rail preference before first spring init so cold start never plays a spurious collapse
     LaunchedEffect(session.serverId) {
-        val saved = runCatching {
-            container.localStore.getPreference(AurefinLocalStore.PREF_NAV_RAIL_EXPANDED)?.toBooleanStrictOrNull()
-        }.getOrNull()
-        if (saved != null) railExpanded = saved
-        railPrefLoaded = true
+        if (!railPrefLoaded) {
+            val saved = runCatching {
+                container.localStore.getPreference(AurefinLocalStore.PREF_NAV_RAIL_EXPANDED)?.toBooleanStrictOrNull()
+            }.getOrNull()
+            if (saved != null) railExpanded = saved
+            railPrefLoaded = true
+        }
     }
 
     val motionRevision = AurefinMotionRuntime.revision
@@ -1090,17 +1111,21 @@ private fun AuthenticatedShell(
         }
     }
 
-    // Opt-in silent background check (only fires when an update feed URL is configured)
+    // Opt-in silent background check (deferred well past Frame 0 so HTTP/TLS init never contends with startup)
     LaunchedEffect(platformHost) {
+        if (System.getProperty("aurefin.aot.trainingMode") == "true") return@LaunchedEffect
         if (platformHost.updateFeedUrl.isNotBlank()) {
+            kotlinx.coroutines.delay(4_000L)
             triggerUpdateCheck()
         }
     }
 
-    // Resolve hardware/mpv info lazily without eagerly initializing libmpv-2.dll or Media3 on startup.
+    // Resolve hardware/mpv info lazily only when Settings is opened (AppContainer Stage 3 warms
+    // hardware decode capabilities on IO after Frame 0 + 1200ms without competing with first paint).
     var hardwareSummary by remember { mutableStateOf("") }
     var mpvLibraryPath by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(container, settingsVisited) {
+        if (!settingsVisited) return@LaunchedEffect
         if (hardwareSummary.isEmpty()) {
             hardwareSummary = withContext(Dispatchers.Default) {
                 runCatching {
@@ -1108,7 +1133,7 @@ private fun AuthenticatedShell(
                 }.getOrDefault("")
             }
         }
-        if (settingsVisited && mpvLibraryPath == null) {
+        if (mpvLibraryPath == null) {
             mpvLibraryPath = withContext(Dispatchers.IO) {
                 runCatching { container.peekMediaEnginePath() }.getOrNull()
             }

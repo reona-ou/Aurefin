@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -64,7 +65,9 @@ import dev.aurefin.core.database.CachedSession
 import dev.aurefin.core.designsystem.AppLanguage
 import dev.aurefin.core.designsystem.AppearanceMode
 import dev.aurefin.core.designsystem.AurefinJellyfishLogo
+import dev.aurefin.core.designsystem.AurefinStrings
 import dev.aurefin.core.designsystem.AurefinTheme
+import dev.aurefin.core.designsystem.aurefinStrings
 import dev.aurefin.core.image.AurefinImageLoaderFactory
 import dev.aurefin.core.image.LocalAurefinMemoryProfile
 import dev.aurefin.core.image.MemoryTrimLevel
@@ -80,19 +83,29 @@ import dev.aurefin.feature.person.PersonController
 import dev.aurefin.feature.player.PlayerLaunchInput
 import dev.aurefin.feature.player.PlayerQueueEntry
 import dev.aurefin.feature.search.SearchController
+import dev.aurefin.feature.settings.UpdateCheckResult
 import dev.aurefin.tv.TvAppContainer
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class TvNavDestination(
-    val label: String,
     val icon: ImageVector,
 ) {
-    HOME("首页", Icons.Rounded.Home),
-    LIBRARY("媒体库", Icons.Rounded.VideoLibrary),
-    FAVORITES("收藏", Icons.Rounded.Favorite),
-    SEARCH("搜索", Icons.Rounded.Search),
-    SETTINGS("设置", Icons.Rounded.Settings),
+    HOME(Icons.Rounded.Home),
+    LIBRARY(Icons.Rounded.VideoLibrary),
+    FAVORITES(Icons.Rounded.Favorite),
+    SEARCH(Icons.Rounded.Search),
+    SETTINGS(Icons.Rounded.Settings);
+
+    fun localizedLabel(strings: AurefinStrings): String = when (this) {
+        HOME -> strings.navHome
+        LIBRARY -> strings.navLibraries
+        FAVORITES -> strings.navFavorites
+        SEARCH -> strings.navSearch
+        SETTINGS -> strings.navSettings
+    }
 }
 
 data class TvPersonRoute(
@@ -198,6 +211,8 @@ fun TvShell(
         AppearanceMode.SYSTEM -> isSystemInDarkTheme()
     }
 
+    dev.aurefin.core.jellyfin.JellyfinI18n.languageCode = appLanguage.storageValue
+    dev.aurefin.core.player.PlayerI18n.languageCode = appLanguage.storageValue
     AurefinTheme(darkTheme = darkTheme, appLanguage = appLanguage) {
         CompositionLocalProvider(LocalAurefinMemoryProfile provides container.memoryProfile) {
             val currentSession = activeSession
@@ -311,6 +326,26 @@ private fun TvAuthenticatedShell(
     var detailStack by remember { mutableStateOf<List<CachedMediaItem>>(emptyList()) }
     var personStack by remember { mutableStateOf<List<TvPersonRoute>>(emptyList()) }
     var activePlayerLaunch by remember { mutableStateOf<PlayerLaunchInput?>(null) }
+
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    val triggerUpdateCheck: () -> Unit = remember(container, scope) {
+        {
+            if (!isCheckingUpdates) {
+                isCheckingUpdates = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        container.updateChecker.checkForUpdates()
+                    }
+                    updateCheckResult = result
+                    isCheckingUpdates = false
+                }
+            }
+        }
+    }
+    LaunchedEffect(container) {
+        triggerUpdateCheck()
+    }
 
     var lastHomeFocusKey by remember { mutableStateOf<String?>(null) }
     var pendingHomeRestoreKey by remember { mutableStateOf<String?>(null) }
@@ -504,6 +539,7 @@ private fun TvAuthenticatedShell(
                     TvLeftNavigationRail(
                         activeDestination = activeDestination,
                         railRequesters = railRequesters,
+                        hasUpdateAvailable = updateCheckResult is UpdateCheckResult.UpdateAvailable,
                         onSelectDestination = { activeDestination = it },
                         onFocusChanged = { railHasFocus = it },
                     )
@@ -590,6 +626,9 @@ private fun TvAuthenticatedShell(
                                     appLanguage = appLanguage,
                                     appearanceMode = appearanceMode,
                                     resolutionCap = resolutionCap,
+                                    updateResult = updateCheckResult,
+                                    isCheckingUpdates = isCheckingUpdates,
+                                    onCheckForUpdates = triggerUpdateCheck,
                                     contentEntryRequester = contentEntryRequester,
                                     activeRailRequester = activeRailRequester,
                                     onSelectLanguage = onSelectLanguage,
@@ -610,6 +649,7 @@ private fun TvAuthenticatedShell(
 private fun TvLeftNavigationRail(
     activeDestination: TvNavDestination,
     railRequesters: Map<TvNavDestination, FocusRequester>,
+    hasUpdateAvailable: Boolean = false,
     onSelectDestination: (TvNavDestination) -> Unit,
     onFocusChanged: (Boolean) -> Unit,
 ) {
@@ -644,6 +684,7 @@ private fun TvLeftNavigationRail(
                 TvRailItem(
                     destination = destination,
                     selected = destination == activeDestination,
+                    showBadge = destination == TvNavDestination.SETTINGS && hasUpdateAvailable,
                     compact = compactHeight,
                     modifier = Modifier.focusRequester(requester),
                     onClick = { onSelectDestination(destination) },
@@ -658,12 +699,15 @@ private fun TvLeftNavigationRail(
 private fun TvRailItem(
     destination: TvNavDestination,
     selected: Boolean,
+    showBadge: Boolean = false,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onFocused: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val strings = aurefinStrings()
+    val label = destination.localizedLabel(strings)
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val shape = RoundedCornerShape(16.dp)
@@ -708,14 +752,25 @@ private fun TvRailItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
     ) {
-        Icon(
-            imageVector = destination.icon,
-            contentDescription = destination.label,
-            tint = contentColor,
-            modifier = Modifier.size(if (compact) 20.dp else 24.dp),
-        )
+        Box {
+            Icon(
+                imageVector = destination.icon,
+                contentDescription = if (showBadge) strings.navSettingsWithUpdate else label,
+                tint = contentColor,
+                modifier = Modifier.size(if (compact) 20.dp else 24.dp),
+            )
+            if (showBadge) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .align(Alignment.TopEnd)
+                        .clip(CircleShape)
+                        .background(colors.primary),
+                )
+            }
+        }
         Text(
-            text = destination.label,
+            text = label,
             style = MaterialTheme.typography.labelMedium,
             color = contentColor,
             maxLines = 1,

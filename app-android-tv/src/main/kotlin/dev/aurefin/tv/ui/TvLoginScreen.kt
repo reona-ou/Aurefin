@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.aurefin.core.designsystem.aurefinStrings
 import dev.aurefin.core.jellyfin.DiscoveredServer
 import dev.aurefin.feature.login.LoginController
 import dev.aurefin.feature.login.LoginMode
@@ -72,6 +73,7 @@ fun TvLoginScreen(
 ) {
     val state by controller.state.collectAsState()
     val colors = MaterialTheme.colorScheme
+    val strings = aurefinStrings()
     var autoTriggeredServerId by remember { mutableStateOf<String?>(null) }
     val primaryFocusRequester = remember { FocusRequester() }
 
@@ -122,22 +124,34 @@ fun TvLoginScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "连接你的 Jellyfin 媒体服务器",
+                            text = strings.tvPick(
+                                "连接你的 Jellyfin 媒体服务器",
+                                "Connect to Your Jellyfin Server",
+                                "Jellyfin サーバーに接続",
+                            ),
                             style = MaterialTheme.typography.headlineMedium,
                             color = colors.onBackground,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "连接后将优先使用快速连接 6 位授权码免密登录，也可切换账号密码。",
+                            text = strings.tvPick(
+                                "连接后将优先使用快速连接 6 位授权码免密登录，也可切换账号密码。",
+                                "Uses a 6-digit Quick Connect code by default after connecting, or switch to password sign-in.",
+                                "接続後は 6 桁の Quick Connect コードでサインインできます（パスワード切替も可能）。",
+                            ),
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(28.dp))
 
                         TvEditableField(
-                            label = "服务器地址（按确认键输入）",
+                            label = strings.tvPick(
+                                "服务器地址（按确认键输入）",
+                                "Server URL (press OK to edit)",
+                                "サーバー URL（決定キーで入力）",
+                            ),
                             value = state.serverUrlInput,
-                            placeholder = "http://192.168.1.10:8096",
+                            placeholder = strings.loginServerUrlPlaceholder,
                             onValueChange = controller::onServerUrlChange,
                             keyboardType = KeyboardType.Uri,
                             nextFocusDown = primaryFocusRequester,
@@ -152,7 +166,11 @@ fun TvLoginScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                             TvButton(
-                                label = if (state.isBusy) "连接中…" else "连接服务器",
+                                label = if (state.isBusy) {
+                                    strings.tvPick("连接中…", "Connecting…", "接続中…")
+                                } else {
+                                    strings.tvPick("连接服务器", "Connect", "サーバーに接続")
+                                },
                                 icon = Icons.AutoMirrored.Rounded.Login,
                                 primary = true,
                                 enabled = !state.isBusy,
@@ -160,7 +178,11 @@ fun TvLoginScreen(
                                 modifier = Modifier.focusRequester(primaryFocusRequester),
                             )
                             TvButton(
-                                label = if (state.isDiscovering) "扫描局域网中…" else "重新扫描",
+                                label = if (state.isDiscovering) {
+                                    strings.tvPick("扫描局域网中…", "Scanning LAN…", "LAN スキャン中…")
+                                } else {
+                                    strings.tvPick("重新扫描", "Rescan", "再スキャン")
+                                },
                                 icon = Icons.Rounded.Refresh,
                                 enabled = !state.isDiscovering,
                                 onClick = { controller.startLanDiscovery() },
@@ -201,7 +223,7 @@ fun TvLoginScreen(
                                     tint = colors.primary,
                                 )
                                 Text(
-                                    text = "局域网发现的服务器",
+                                    text = strings.tvPick("局域网发现的服务器", "Servers Found on LAN", "LAN 上のサーバー"),
                                     style = MaterialTheme.typography.titleLarge,
                                     color = colors.onSurface,
                                 )
@@ -220,9 +242,17 @@ fun TvLoginScreen(
                                 ) {
                                     Text(
                                         text = if (state.isDiscovering) {
-                                            "正在搜索同一局域网下的 Jellyfin 服务器…"
+                                            strings.tvPick(
+                                                "正在搜索同一局域网下的 Jellyfin 服务器…",
+                                                "Searching for Jellyfin servers on your local network…",
+                                                "ローカルネットワーク上の Jellyfin サーバーを検索中…",
+                                            )
                                         } else {
-                                            "暂未发现局域网服务器，请在左侧输入地址连接。"
+                                            strings.tvPick(
+                                                "暂未发现局域网服务器，请在左侧输入地址连接。",
+                                                "No local servers found. Enter a server URL on the left to connect.",
+                                                "LAN サーバーが見つかりません。左側の欄に URL を入力してください。",
+                                            )
                                         },
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = colors.onSurfaceVariant,
@@ -267,13 +297,17 @@ fun TvLoginScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = state.connectedServer?.name ?: "Jellyfin 服务器",
+                        text = state.connectedServer?.name ?: strings.server.defaultServerName,
                         style = MaterialTheme.typography.headlineLarge,
                         color = colors.onBackground,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "在手机或电脑端 Jellyfin 打开「快速连接」并输入下方 6 位授权码",
+                        text = strings.tvPick(
+                            "在手机或电脑端 Jellyfin 打开「快速连接」并输入下方 6 位授权码",
+                            "Open Quick Connect in Jellyfin on your phone or computer and enter this 6-digit code",
+                            "スマホや PC の Jellyfin で「クイック接続」を開き、下の 6 桁コードを入力してください",
+                        ),
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.onSurfaceVariant,
                     )
@@ -297,7 +331,11 @@ fun TvLoginScreen(
                                     ) {
                                         CircularProgressIndicator(modifier = Modifier.size(28.dp))
                                         Text(
-                                            text = "正在获取快速连接授权码…",
+                                            text = strings.tvPick(
+                                                "正在获取快速连接授权码…",
+                                                "Requesting Quick Connect code…",
+                                                "クイック接続コードを取得中…",
+                                            ),
                                             style = MaterialTheme.typography.titleLarge,
                                             color = colors.onSurface,
                                         )
@@ -320,7 +358,7 @@ fun TvLoginScreen(
                                 }
                                 else -> {
                                     Text(
-                                        text = "未获取到授权码",
+                                        text = strings.tvPick("未获取到授权码", "No code available", "コードを取得できませんでした"),
                                         style = MaterialTheme.typography.titleLarge,
                                         color = colors.onSurfaceVariant,
                                     )
@@ -346,19 +384,19 @@ fun TvLoginScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         TvButton(
-                            label = "刷新授权码",
+                            label = strings.tvPick("刷新授权码", "Refresh Code", "コードを更新"),
                             icon = Icons.Rounded.Refresh,
                             primary = true,
                             onClick = { controller.startQuickConnect() },
                             modifier = Modifier.focusRequester(quickConnectFocus),
                         )
                         TvButton(
-                            label = "账号密码登录",
+                            label = strings.tvPick("账号密码登录", "Password Sign-In", "パスワードでログイン"),
                             icon = Icons.Rounded.Password,
                             onClick = { controller.switchToPasswordMode() },
                         )
                         TvButton(
-                            label = "更换服务器",
+                            label = strings.tvPick("更换服务器", "Change Server", "サーバーを変更"),
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
                             onClick = { controller.switchToServerSelection() },
                         )
@@ -384,7 +422,7 @@ fun TvLoginScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(
-                        text = state.connectedServer?.name ?: "账号密码登录",
+                        text = state.connectedServer?.name ?: strings.tvPick("账号密码登录", "Password Sign-In", "パスワードでログイン"),
                         style = MaterialTheme.typography.headlineLarge,
                         color = colors.onBackground,
                     )
@@ -395,18 +433,18 @@ fun TvLoginScreen(
                     )
 
                     TvEditableField(
-                        label = "用户名（按确认键输入）",
+                        label = strings.tvPick("用户名（按确认键输入）", "Username (press OK to edit)", "ユーザー名（決定キーで入力）"),
                         value = state.usernameInput,
-                        placeholder = "输入 Jellyfin 用户名",
+                        placeholder = strings.loginUsernameLabel,
                         focusRequester = usernameFieldFocus,
                         nextFocusDown = passwordFieldFocus,
                         onValueChange = controller::onUsernameChange,
                     )
 
                     TvEditableField(
-                        label = "密码（可留空，按确认键输入）",
+                        label = strings.tvPick("密码（可留空，按确认键输入）", "Password (optional, press OK to edit)", "パスワード（省略可・決定キーで入力）"),
                         value = state.passwordInput,
-                        placeholder = "输入密码",
+                        placeholder = strings.loginPasswordPlaceholder,
                         isPassword = true,
                         keyboardType = KeyboardType.Password,
                         focusRequester = passwordFieldFocus,
@@ -432,7 +470,7 @@ fun TvLoginScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         TvButton(
-                            label = if (state.isBusy) "登录中…" else "登录",
+                            label = if (state.isBusy) strings.loginSubmitting else strings.loginSubmit,
                             icon = Icons.AutoMirrored.Rounded.Login,
                             primary = true,
                             enabled = !state.isBusy,
@@ -440,12 +478,12 @@ fun TvLoginScreen(
                             modifier = Modifier.focusRequester(loginButtonFocus),
                         )
                         TvButton(
-                            label = "快速连接",
+                            label = strings.tvPick("快速连接", "Quick Connect", "クイック接続"),
                             icon = Icons.Rounded.QrCode2,
                             onClick = { controller.startQuickConnect() },
                         )
                         TvButton(
-                            label = "更换服务器",
+                            label = strings.tvPick("更换服务器", "Change Server", "サーバーを変更"),
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
                             onClick = { controller.switchToServerSelection() },
                         )

@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aurefin.core.designsystem.AurefinMotion
+import dev.aurefin.core.designsystem.aurefinStrings
 import dev.aurefin.core.designsystem.rememberMouseOnlyHoverState
 
 internal const val DESKTOP_TITLE_BAR_HEIGHT_DP: Int = 34
@@ -140,8 +141,19 @@ internal fun AurefinDesktopTitleBar(
                     .width(DESKTOP_CAPTION_BUTTONS_WIDTH_DP.dp)
                     .fillMaxHeight(),
             ) {
+                val titleBarStrings = aurefinStrings()
+                val minimizeLabel = when (titleBarStrings.close) {
+                    "Close" -> "Minimize"
+                    "閉じる" -> "最小化"
+                    else -> "最小化"
+                }
+                val maximizeLabel = when (titleBarStrings.close) {
+                    "Close" -> if (isMaximized) "Restore" else "Maximize"
+                    "閉じる" -> if (isMaximized) "元に戻す" else "最大化"
+                    else -> if (isMaximized) "还原" else "最大化"
+                }
                 DesktopCaptionButton(
-                    contentDesc = "最小化",
+                    contentDesc = minimizeLabel,
                     normalContentColor = contentColor,
                     hoverContentColor = targetContentHover,
                     hoverBgColor = targetHoverBg,
@@ -160,7 +172,7 @@ internal fun AurefinDesktopTitleBar(
                 }
 
                 DesktopCaptionButton(
-                    contentDesc = if (isMaximized) "还原" else "最大化",
+                    contentDesc = maximizeLabel,
                     normalContentColor = contentColor,
                     hoverContentColor = targetContentHover,
                     hoverBgColor = targetHoverBg,
@@ -210,7 +222,7 @@ internal fun AurefinDesktopTitleBar(
                 }
 
                 DesktopCaptionButton(
-                    contentDesc = "关闭",
+                    contentDesc = titleBarStrings.close,
                     normalContentColor = contentColor,
                     hoverContentColor = Color.White,
                     hoverBgColor = CloseHoverColor,

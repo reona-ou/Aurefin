@@ -655,6 +655,10 @@ object WindowsHwndHelper {
                             dwRefData: Pointer?,
                         ): WinDef.LRESULT {
                             when (uMsg) {
+                                WM_ERASEBKGND -> {
+                                    return WinDef.LRESULT(1L)
+                                }
+
                                 WM_NCCALCSIZE -> {
                                     val calcValidRects = wParam.toLong() != 0L
                                     if (calcValidRects && lParam.toLong() != 0L) {
@@ -728,7 +732,9 @@ object WindowsHwndHelper {
                             uIdSubclass: Pointer?,
                             dwRefData: Pointer?,
                         ): WinDef.LRESULT {
-                            if (uMsg == WM_NCHITTEST) {
+                            if (uMsg == WM_ERASEBKGND) {
+                                return WinDef.LRESULT(1L)
+                            } else if (uMsg == WM_NCHITTEST) {
                                 val ht = hitTestForTop(lParam)
                                 if (ht != HTCLIENT) {
                                     return WinDef.LRESULT(HTTRANSPARENT.toLong())
@@ -752,7 +758,17 @@ object WindowsHwndHelper {
                         val msgHwndVal = cwp.hwnd?.pointer?.let { Pointer.nativeValue(it) } ?: 0L
                         if (msgHwndVal == topPtrVal) {
                             runCatching {
-                                // Strip CS_HREDRAW | CS_VREDRAW so resizing never triggers full-window GDI invalidation
+                                // Apply dark class brush + clip flags + strip CS_HREDRAW|CS_VREDRAW
+                                // in one consolidated hook pass (avoids a second WH_CALLWNDPROC trampoline).
+                                darkFrameBrush?.let { brush ->
+                                    hookApi.SetClassLongPtrW(topHwnd, GCLP_HBRBACKGROUND, brush)
+                                }
+                                val style = User32.INSTANCE.GetWindowLong(topHwnd, WinUser.GWL_STYLE)
+                                User32.INSTANCE.SetWindowLong(
+                                    topHwnd,
+                                    WinUser.GWL_STYLE,
+                                    style or WS_CLIPCHILDREN or WS_CLIPSIBLINGS,
+                                )
                                 val clsStyle = Pointer.nativeValue(hookApi.GetClassLongPtrW(topHwnd, GCL_STYLE))
                                 val cleaned = clsStyle and (CS_HREDRAW or CS_VREDRAW).toLong().inv()
                                 hookApi.SetClassLongPtrW(topHwnd, GCL_STYLE, Pointer.createConstant(cleaned))
@@ -768,6 +784,13 @@ object WindowsHwndHelper {
                                             if (primarySkiaHwndRef.get() == null) {
                                                 primarySkiaHwndRef.set(childHwnd)
                                             }
+                                            hookApi.SetClassLongPtrW(childHwnd, GCLP_HBRBACKGROUND, null)
+                                            val cStyle = User32.INSTANCE.GetWindowLong(childHwnd, WinUser.GWL_STYLE)
+                                            User32.INSTANCE.SetWindowLong(
+                                                childHwnd,
+                                                WinUser.GWL_STYLE,
+                                                cStyle or WS_CLIPCHILDREN or WS_CLIPSIBLINGS,
+                                            )
                                             val cClsStyle = Pointer.nativeValue(hookApi.GetClassLongPtrW(childHwnd, GCL_STYLE))
                                             val cCleaned = cClsStyle and (CS_HREDRAW or CS_VREDRAW).toLong().inv()
                                             hookApi.SetClassLongPtrW(childHwnd, GCL_STYLE, Pointer.createConstant(cCleaned))
@@ -966,27 +989,32 @@ object WindowsHwndHelper {
             val overlayPtr = Native.getWindowPointer(overlayWindow) ?: return
             val ownerPtr = Native.getWindowPointer(ownerWindow) ?: return
             val overlayHwnd = WinDef.HWND(overlayPtr)
+            var changed = false
             if (Pointer.nativeValue(ownerPtr) != 0L) {
                 User32.INSTANCE.SetWindowLongPtr(
                     overlayHwnd,
                     GWLP_HWNDPARENT,
                     ownerPtr,
                 )
+                changed = true
             }
             val exStyle = User32.INSTANCE.GetWindowLong(overlayHwnd, WinUser.GWL_EXSTYLE)
             val desiredExStyle = computeOverlayAttachExStyle(exStyle)
             if (desiredExStyle != exStyle) {
                 User32.INSTANCE.SetWindowLong(overlayHwnd, WinUser.GWL_EXSTYLE, desiredExStyle)
+                changed = true
             }
-            User32.INSTANCE.SetWindowPos(
-                overlayHwnd,
-                WinDef.HWND(Pointer.createConstant(0L)), // HWND_TOP
-                0,
-                0,
-                0,
-                0,
-                WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE or WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED,
-            )
+            if (changed) {
+                User32.INSTANCE.SetWindowPos(
+                    overlayHwnd,
+                    WinDef.HWND(Pointer.createConstant(0L)), // HWND_TOP
+                    0,
+                    0,
+                    0,
+                    0,
+                    WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE or WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED,
+                )
+            }
         }
     }
 

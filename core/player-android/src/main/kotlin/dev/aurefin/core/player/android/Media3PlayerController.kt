@@ -46,12 +46,12 @@ import io.github.peerless2012.ass.media.kt.withAssMkvSupport
 import io.github.peerless2012.ass.media.kt.withAssSupport
 import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import io.github.peerless2012.ass.media.type.AssRenderType
-import io.github.peerless2012.ass.media.widget.AssSubtitleView
 import android.os.SystemClock
 import dev.aurefin.core.player.AurefinPlayerController
 import dev.aurefin.core.player.ExternalSubtitleSource
 import dev.aurefin.core.player.HardwareDecodeMode
 import dev.aurefin.core.player.MediaLoadOptions
+import dev.aurefin.core.player.PlayerI18n
 import dev.aurefin.core.player.PlayerEngineState
 import dev.aurefin.core.player.PlayerEvent
 import dev.aurefin.core.player.PlayerPlaybackStatus
@@ -450,17 +450,18 @@ class Media3PlayerController(
     }
 
     /**
-     * Creates a native libass [AssSubtitleView] bound to this controller's [AssHandler].
-     * Renders full ASS/SSA effects and MKV-embedded fonts directly above the video SurfaceView.
+     * Creates a native libass [BottomAwareAssSubtitleView] bound to this controller's [AssHandler].
+     * Renders full ASS/SSA effects and MKV-embedded fonts while lifting only bottom-region
+     * dialogue clusters when the OSD opens (keeping top/center/positioned ASS anchored).
      */
-    fun createAssSubtitleView(context: Context): View {
+    fun createAssSubtitleView(context: Context): BottomAwareAssSubtitleView {
         val handler = ensureAssHandler()
-        return AssSubtitleView(context, handler)
+        return BottomAwareAssSubtitleView(context, handler)
     }
 
     private fun ensureAssHandler(): AssHandler {
         assHandler?.let { return it }
-        val handler = AssHandler(renderType = AssRenderType.OVERLAY_OPEN_GL)
+        val handler = AssHandler(renderType = AssRenderType.OVERLAY_CANVAS)
         assHandler = handler
         assParserFactory = AssSubtitleParserFactory(handler)
         return handler
@@ -1096,7 +1097,9 @@ class Media3PlayerController(
                                         fmt.language?.takeIf { it.isNotBlank() && it != "und" }?.let { add(it.uppercase()) }
                                         fmt.sampleMimeType?.substringAfter('/')?.takeIf { it.isNotBlank() }?.let { add(it.uppercase()) }
                                         if (fmt.channelCount > 0) add("${fmt.channelCount}ch")
-                                    }.joinToString(" · ").ifBlank { "音轨 ${audio.size + 1}" }
+                                    }.joinToString(" · ").ifBlank {
+                                        PlayerI18n.pick("音轨 ${audio.size + 1}", "Audio ${audio.size + 1}", "音声 ${audio.size + 1}")
+                                    }
                                     audio.add(
                                         PlayerTrack(
                                             id = id,
@@ -1115,7 +1118,9 @@ class Media3PlayerController(
                                     val subTitle = fmt.label?.takeIf { it.isNotBlank() } ?: buildList {
                                         fmt.language?.takeIf { it.isNotBlank() && it != "und" }?.let { add(it.uppercase()) }
                                         prettyCodecName(fmt.sampleMimeType)?.let { add(it) }
-                                    }.joinToString(" · ").ifBlank { "字幕 ${subs.size + 1}" }
+                                    }.joinToString(" · ").ifBlank {
+                                        PlayerI18n.pick("字幕 ${subs.size + 1}", "Subtitle ${subs.size + 1}", "字幕 ${subs.size + 1}")
+                                    }
                                     subs.add(
                                         PlayerTrack(
                                             id = id,
@@ -1202,7 +1207,11 @@ class Media3PlayerController(
                         "Playback error code=${error.errorCodeName} msg=${error.message} cause=$causeDetail",
                         error,
                     )
-                    val baseMsg = error.localizedMessage ?: "Media3 播放出错 (${error.errorCodeName})"
+                    val baseMsg = error.localizedMessage ?: PlayerI18n.pick(
+                        "Media3 播放出错 (${error.errorCodeName})",
+                        "Media3 playback error (${error.errorCodeName})",
+                        "Media3 再生エラー (${error.errorCodeName})",
+                    )
                     val msg = if (causeDetail != null) "$baseMsg [$causeDetail]" else baseMsg
                     _state.update { it.copy(status = PlayerPlaybackStatus.ERROR, errorMessage = msg, isBuffering = false) }
                     _events.tryEmit(PlayerEvent.Error(msg))

@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.aurefin.core.database.CachedLibraryView
 import dev.aurefin.core.database.CachedMediaItem
+import dev.aurefin.core.designsystem.aurefinStrings
 import dev.aurefin.core.image.AurefinBackdropImage
 import dev.aurefin.feature.home.HomeController
 import kotlinx.coroutines.launch
@@ -68,6 +69,7 @@ fun TvHomeScreen(
 ) {
     val state by controller.state.collectAsState()
     val colors = MaterialTheme.colorScheme
+    val strings = aurefinStrings()
     val scope = rememberCoroutineScope()
     val featuredItem = state.heroItems.firstOrNull() ?: state.latestItems.firstOrNull()
     val restoreRequester = remember { FocusRequester() }
@@ -227,7 +229,11 @@ fun TvHomeScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = if (state.isSyncing) "正在同步媒体库…" else "欢迎使用 Aurefin TV",
+                        text = if (state.isSyncing) {
+                            strings.tvPick("正在同步媒体库…", "Syncing libraries…", "ライブラリを同期中…")
+                        } else {
+                            strings.tvPick("欢迎使用 Aurefin TV", "Welcome to Aurefin TV", "Aurefin TV へようこそ")
+                        },
                         style = MaterialTheme.typography.headlineLarge,
                         color = colors.onBackground,
                     )
@@ -239,7 +245,7 @@ fun TvHomeScreen(
                         )
                     }
                     TvButton(
-                        label = "刷新首页",
+                        label = strings.refresh,
                         icon = Icons.Rounded.Refresh,
                         primary = true,
                         onClick = { controller.refresh() },
@@ -254,7 +260,7 @@ fun TvHomeScreen(
 
         if (state.continueWatching.isNotEmpty()) {
             item(key = "tv_home_continue") {
-                TvHomeShelfHeader(title = "继续观看")
+                TvHomeShelfHeader(title = strings.homeContinueWatching)
                 Spacer(Modifier.height(12.dp))
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -298,7 +304,7 @@ fun TvHomeScreen(
 
         if (state.nextUp.isNotEmpty()) {
             item(key = "tv_home_next_up") {
-                TvHomeShelfHeader(title = "接下来")
+                TvHomeShelfHeader(title = strings.homeNextUp)
                 Spacer(Modifier.height(12.dp))
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -342,7 +348,7 @@ fun TvHomeScreen(
 
         if (state.libraries.isNotEmpty()) {
             item(key = "tv_home_libraries") {
-                TvHomeShelfHeader(title = "媒体库")
+                TvHomeShelfHeader(title = strings.navLibraries)
                 Spacer(Modifier.height(12.dp))
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -375,7 +381,7 @@ fun TvHomeScreen(
 
         if (state.latestItems.isNotEmpty()) {
             item(key = "tv_home_latest") {
-                TvHomeShelfHeader(title = "最新添加")
+                TvHomeShelfHeader(title = strings.homeRecentlyAdded)
                 Spacer(Modifier.height(12.dp))
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -508,19 +514,20 @@ private fun TvHomeHeroBanner(
 
             Spacer(Modifier.height(4.dp))
 
+            val strings = aurefinStrings()
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.focusGroup(),
             ) {
                 TvButton(
-                    label = "查看详情",
+                    label = strings.tvPick("查看详情", "View Details", "詳細を見る"),
                     icon = Icons.Rounded.PlayArrow,
                     primary = true,
                     onClick = onOpenDetail,
                     modifier = primaryButtonModifier,
                 )
                 TvButton(
-                    label = if (isSyncing) "刷新中…" else "刷新",
+                    label = if (isSyncing) strings.tvPick("刷新中…", "Refreshing…", "更新中…") else strings.refresh,
                     icon = Icons.Rounded.Refresh,
                     enabled = !isSyncing,
                     onClick = onRefresh,

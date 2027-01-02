@@ -13,9 +13,11 @@ import dev.aurefin.core.player.AurefinPlayerController
 import dev.aurefin.core.player.SystemMediaControls
 import dev.aurefin.feature.settings.AppUpdateController
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withContext
 
 private val EmptyMemoryTrimFlow: SharedFlow<MemoryTrimLevel> =
     MutableSharedFlow<MemoryTrimLevel>().asSharedFlow()
@@ -66,22 +68,24 @@ suspend fun AurefinAppContainer.activateSession(
             localStore.getPreference(AurefinLocalStore.PREF_SERVER_AUTO_SWITCH)?.toBooleanStrictOrNull()
         }.getOrNull() ?: true
     }
-    jellyfinClient.restoreSession(
-        JellyfinAuthSession(
+    withContext(Dispatchers.IO) {
+        jellyfinClient.restoreSession(
+            JellyfinAuthSession(
+                serverId = session.serverId,
+                serverName = session.serverName,
+                serverUrl = session.serverUrl,
+                userId = session.userId,
+                username = session.username,
+                accessToken = session.accessToken,
+                deviceId = session.deviceId,
+            ),
+        )
+        serverAddressManager.configureSession(
             serverId = session.serverId,
             serverName = session.serverName,
-            serverUrl = session.serverUrl,
-            userId = session.userId,
-            username = session.username,
-            accessToken = session.accessToken,
-            deviceId = session.deviceId,
-        ),
-    )
-    serverAddressManager.configureSession(
-        serverId = session.serverId,
-        serverName = session.serverName,
-        currentUrl = session.serverUrl,
-        savedAddresses = ServerAddressCodec.decode(rawAddresses),
-        autoSwitchEnabled = autoSwitch,
-    )
+            currentUrl = session.serverUrl,
+            savedAddresses = ServerAddressCodec.decode(rawAddresses),
+            autoSwitchEnabled = autoSwitch,
+        )
+    }
 }

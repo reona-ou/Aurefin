@@ -1,6 +1,7 @@
 package dev.aurefin.desktop.update
 
 import androidx.compose.runtime.Immutable
+import dev.aurefin.core.designsystem.AurefinStringsRuntime
 import dev.aurefin.feature.settings.AppUpdateController
 import dev.aurefin.feature.settings.DownloadedUpdateArtifact
 import dev.aurefin.feature.settings.UpdateCheckResult
@@ -158,22 +159,22 @@ class AurefinUpdateChecker(
 
                 (response.statusCode() == 403 || response.statusCode() == 429) &&
                     response.headers().firstValue("x-ratelimit-remaining").orElse(null) == "0" -> {
-                    error("GitHub API 请求频率受限，请稍后再试")
+                    error(AurefinStringsRuntime.current.server.updateCheckHttpErrorFormat.format(response.statusCode()))
                 }
 
                 else -> {
-                    error("更新服务器返回 HTTP ${response.statusCode()}")
+                    error(AurefinStringsRuntime.current.server.updateCheckHttpErrorFormat.format(response.statusCode()))
                 }
             }
         }.getOrElse { err ->
             if (err is CancellationException) throw err
-            return@withContext UpdateCheckResult.Failed(err.message ?: "无法连接更新服务器")
+            return@withContext UpdateCheckResult.Failed(err.message ?: AurefinStringsRuntime.current.server.updateCheckUnknownError)
         }
 
         val parsed = parseReleasePayload(
             rawJson = fetchResult.body,
             platformArch = platformArchProvider(),
-        ) ?: return@withContext UpdateCheckResult.Failed("无法解析更新清单格式")
+        ) ?: return@withContext UpdateCheckResult.Failed(AurefinStringsRuntime.current.server.updateCheckBadFormat)
 
         fetchResult.etag?.let { etag ->
             etagCache[feedUrl] = CachedReleaseResponse(etag = etag, rawJson = fetchResult.body)
@@ -207,7 +208,7 @@ class AurefinUpdateChecker(
 
     override fun launchInstaller(artifact: DownloadedUpdateArtifact): Result<Boolean> {
         val desktopArtifact = artifact as? DesktopDownloadedUpdate
-            ?: return Result.failure(IllegalArgumentException("不支持的更新包引用"))
+            ?: return Result.failure(IllegalArgumentException(AurefinStringsRuntime.current.server.updateInstallerMissing))
         return launchInstaller(filePath = desktopArtifact.path)
     }
 
@@ -233,13 +234,13 @@ class AurefinUpdateChecker(
                 .substringAfterLast('\\')
                 .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
             require(safeName.isNotBlank() && safeName != "." && safeName != ".." && !safeName.contains("..")) {
-                "非法的更新包文件名：${asset.fileName}"
+                AurefinStringsRuntime.current.server.updateCheckBadFormat
             }
             val normalizedDir = updatesDir.toAbsolutePath().normalize()
             val targetPath = normalizedDir.resolve(safeName).normalize()
             val partPath = normalizedDir.resolve("$safeName.part").normalize()
             require(targetPath.startsWith(normalizedDir) && partPath.startsWith(normalizedDir)) {
-                "更新包目标路径越界"
+                AurefinStringsRuntime.current.server.updateCheckBadFormat
             }
 
             val request = HttpRequest.newBuilder()
@@ -256,7 +257,7 @@ class AurefinUpdateChecker(
             try {
                 response.body().use { input ->
                     if (response.statusCode() !in 200..299) {
-                        error("下载更新包失败：HTTP ${response.statusCode()}")
+                        error(AurefinStringsRuntime.current.server.updateDownloadHttpErrorFormat.format(response.statusCode()))
                     }
                     Files.newOutputStream(partPath).use { output ->
                         val buffer = ByteArray(64 * 1024)
@@ -283,10 +284,10 @@ class AurefinUpdateChecker(
                 val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
                 val expectedSha = asset.sha256?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
                 if (expectedSha == null) {
-                    error("更新清单缺少 SHA-256 校验值，已拒绝安装")
+                    error(AurefinStringsRuntime.current.server.updateChecksumMismatch)
                 }
                 if (actualSha != expectedSha) {
-                    error("更新包 SHA-256 校验失败，已自动清理损坏文件")
+                    error(AurefinStringsRuntime.current.server.updateChecksumMismatch)
                 }
 
                 Files.move(partPath, targetPath, StandardCopyOption.REPLACE_EXISTING)
@@ -355,7 +356,7 @@ class AurefinUpdateChecker(
         delayForSelfExit: Boolean = true,
     ): Result<Boolean> = runCatching {
         if (!Files.exists(filePath)) {
-            error("安装包文件不存在，请重新下载")
+            error(AurefinStringsRuntime.current.server.updateInstallerMissing)
         }
         val cmd = buildInstallerCommand(filePath, delayForSelfExit = delayForSelfExit)
         if (cmd != null) {
@@ -379,8 +380,8 @@ class AurefinUpdateChecker(
     private fun parseAllowedHttpUri(rawUrl: String): URI {
         val uri = URI.create(rawUrl.trim())
         val scheme = uri.scheme?.lowercase(Locale.US)
-        require(scheme == "https" || scheme == "http") { "仅允许 http/https 更新链接：$rawUrl" }
-        require(!uri.host.isNullOrBlank()) { "更新链接缺少有效主机名：$rawUrl" }
+        require(scheme == "https" || scheme == "http") { AurefinStringsRuntime.current.server.updateInvalidUrlSchemeFormat.format(rawUrl) }
+        require(!uri.host.isNullOrBlank()) { AurefinStringsRuntime.current.server.updateInvalidUrlHostFormat.format(rawUrl) }
         return uri
     }
 

@@ -63,15 +63,18 @@ import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import java.util.UUID
 
 class AurefinJellyfinClient(
-    private val clientVersion: String = "0.4.1",
+    private val clientVersion: String = "0.4.2",
     private val hostName: String = defaultHostName(),
     private val clientName: String = "Aurefin",
     configureJellyfin: JellyfinOptions.Builder.() -> Unit = {},
 ) {
-    private val sdk: Jellyfin = createJellyfin {
-        clientInfo = ClientInfo(name = clientName, version = clientVersion)
-        deviceInfo = DeviceInfo(id = generateOrDefaultDeviceId(), name = "$clientName on $hostName")
-        configureJellyfin()
+    // Lazy so constructing AurefinJellyfinClient never parses JVM cacerts / initializes OkHttpClient on EDT.
+    private val sdk: Jellyfin by lazy {
+        createJellyfin {
+            clientInfo = ClientInfo(name = clientName, version = clientVersion)
+            deviceInfo = DeviceInfo(id = generateOrDefaultDeviceId(), name = "$clientName on $hostName")
+            configureJellyfin()
+        }
     }
 
     @Volatile
@@ -1080,7 +1083,7 @@ class AurefinJellyfinClient(
             val chosen = mediaSourceId?.let { targetId ->
                 sources.firstOrNull { it.id == targetId }
             } ?: sources.firstOrNull()
-                ?: error("Jellyfin 未返回可用的媒体源（MediaSource）")
+                ?: error(JellyfinI18n.pick("Jellyfin 未返回可用的媒体源（MediaSource）", "Jellyfin returned no playable MediaSource", "Jellyfin から再生可能な MediaSource が返されませんでした"))
 
             val resolvedSourceId = chosen.id ?: itemId
             val playSessionId = response.playSessionId ?: UUID.randomUUID().toString()
@@ -1131,9 +1134,9 @@ class AurefinJellyfinClient(
                 }
                 .map { s ->
                     val label = s.displayTitle?.takeIf { it.isNotBlank() }
-                        ?: listOfNotNull(s.language?.uppercase(), s.codec?.uppercase(), "外挂")
+                        ?: listOfNotNull(s.language?.uppercase(), s.codec?.uppercase(), JellyfinI18n.pick("外挂", "External", "外部"))
                             .joinToString(" · ")
-                            .ifBlank { "字幕 #${s.index}" }
+                            .ifBlank { JellyfinI18n.pick("字幕 #${s.index}", "Subtitle #${s.index}", "字幕 #${s.index}") }
                     JellyfinExternalSubtitle(
                         streamIndex = s.index,
                         title = label,
@@ -1240,7 +1243,7 @@ class AurefinJellyfinClient(
             dto.chapters.orEmpty()
                 .mapIndexed { idx, ch ->
                     JellyfinChapterMarker(
-                        name = ch.name?.takeIf { it.isNotBlank() } ?: "章节 ${idx + 1}",
+                        name = ch.name?.takeIf { it.isNotBlank() } ?: JellyfinI18n.pick("章节 ${idx + 1}", "Chapter ${idx + 1}", "チャプター ${idx + 1}"),
                         startSeconds = ch.startPositionTicks / 10_000_000.0,
                     )
                 }
@@ -1463,7 +1466,9 @@ class AurefinJellyfinClient(
             .map { s ->
                 val ch = s.channelLayout ?: s.channels?.let { "${it}ch" }
                 val label = s.displayTitle?.takeIf { it.isNotBlank() }
-                    ?: listOfNotNull(s.language?.uppercase(), s.codec?.uppercase(), ch).joinToString(" · ").ifBlank { "音轨 #${s.index}" }
+                    ?: listOfNotNull(s.language?.uppercase(), s.codec?.uppercase(), ch).joinToString(" · ").ifBlank {
+                        JellyfinI18n.pick("音轨 #${s.index}", "Audio #${s.index}", "音声 #${s.index}")
+                    }
                 JellyfinStreamTrack(
                     index = s.index,
                     title = label,
@@ -1483,7 +1488,13 @@ class AurefinJellyfinClient(
             .map { s ->
                 val codecUpper = s.codec?.uppercase()
                 val label = s.displayTitle?.takeIf { it.isNotBlank() }
-                    ?: listOfNotNull(s.language?.uppercase(), codecUpper, if (s.isExternal) "外挂" else null).joinToString(" · ").ifBlank { "字幕 #${s.index}" }
+                    ?: listOfNotNull(
+                        s.language?.uppercase(),
+                        codecUpper,
+                        if (s.isExternal) JellyfinI18n.pick("外挂", "External", "外部") else null,
+                    ).joinToString(" · ").ifBlank {
+                        JellyfinI18n.pick("字幕 #${s.index}", "Subtitle #${s.index}", "字幕 #${s.index}")
+                    }
                 JellyfinStreamTrack(
                     index = s.index,
                     title = label,
@@ -1504,7 +1515,9 @@ class AurefinJellyfinClient(
             ?: audioTracks.firstOrNull()?.channels
 
         val displayName = name?.takeIf { it.isNotBlank() }
-            ?: listOfNotNull(resolution, vCodec, range, container?.uppercase()).joinToString(" · ").ifBlank { "版本 ${index + 1}" }
+            ?: listOfNotNull(resolution, vCodec, range, container?.uppercase()).joinToString(" · ").ifBlank {
+                JellyfinI18n.pick("版本 ${index + 1}", "Version ${index + 1}", "バージョン ${index + 1}")
+            }
 
         return JellyfinMediaSourceOption(
             id = id ?: "source-$index",

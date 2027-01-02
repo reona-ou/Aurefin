@@ -4,6 +4,7 @@ import dev.aurefin.core.database.CachedMediaItem
 import dev.aurefin.core.database.CachedSession
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
 import dev.aurefin.core.jellyfin.JellyfinErrorMapper
+import dev.aurefin.core.jellyfin.JellyfinI18n
 import dev.aurefin.core.jellyfin.JellyfinGlobalSearchResult
 import dev.aurefin.core.jellyfin.JellyfinMediaSummary
 import kotlinx.collections.immutable.persistentListOf
@@ -109,7 +110,11 @@ class SearchController(
                                 errorMessage = if (JellyfinErrorMapper.isUnauthorizedError(err)) {
                                     null
                                 } else {
-                                    "搜索失败：${JellyfinErrorMapper.toUserMessage(err)}"
+                                    JellyfinI18n.pick(
+                                        "搜索失败：${JellyfinErrorMapper.toUserMessage(err)}",
+                                        "Search failed: ${JellyfinErrorMapper.toUserMessage(err)}",
+                                        "検索に失敗しました: ${JellyfinErrorMapper.toUserMessage(err)}",
+                                    )
                                 },
                             )
                         },

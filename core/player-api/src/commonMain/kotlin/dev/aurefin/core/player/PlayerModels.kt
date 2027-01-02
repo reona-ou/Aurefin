@@ -6,49 +6,66 @@ import kotlin.math.roundToInt
 
 enum class VideoAspectMode(
     val shortCode: String,
-    val displayLabel: String,
+    private val labelZh: String,
+    private val labelEn: String,
+    private val labelJa: String,
     val mpvAspectOverride: String,
     val mpvPanscan: Double,
     val mpvKeepAspect: Boolean = true,
 ) {
     FIT(
         shortCode = "fit",
-        displayLabel = "适应",
+        labelZh = "适应",
+        labelEn = "Fit",
+        labelJa = "画面に合わせる",
         mpvAspectOverride = "-1",
         mpvPanscan = 0.0,
     ),
     FILL(
         shortCode = "fill",
-        displayLabel = "铺满裁剪",
+        labelZh = "铺满裁剪",
+        labelEn = "Fill & Crop",
+        labelJa = "画面いっぱいに切り抜き",
         mpvAspectOverride = "-1",
         mpvPanscan = 1.0,
     ),
     STRETCH(
         shortCode = "stretch",
-        displayLabel = "拉伸",
+        labelZh = "拉伸",
+        labelEn = "Stretch",
+        labelJa = "引き伸ばし",
         mpvAspectOverride = "-1",
         mpvPanscan = 0.0,
         mpvKeepAspect = false,
     ),
     RATIO_16_9(
         shortCode = "16:9",
-        displayLabel = "16:9",
+        labelZh = "16:9",
+        labelEn = "16:9",
+        labelJa = "16:9",
         mpvAspectOverride = "16:9",
         mpvPanscan = 0.0,
     ),
     RATIO_4_3(
         shortCode = "4:3",
-        displayLabel = "4:3",
+        labelZh = "4:3",
+        labelEn = "4:3",
+        labelJa = "4:3",
         mpvAspectOverride = "4:3",
         mpvPanscan = 0.0,
     ),
     RATIO_21_9(
         shortCode = "21:9",
-        displayLabel = "21:9",
+        labelZh = "21:9",
+        labelEn = "21:9",
+        labelJa = "21:9",
         mpvAspectOverride = "21:9",
         mpvPanscan = 0.0,
     ),
     ;
+
+    val displayLabel: String
+        get() = PlayerI18n.pick(labelZh, labelEn, labelJa)
 
     companion object {
         fun fromShortCode(raw: String?): VideoAspectMode {
@@ -167,30 +184,56 @@ enum class PlayerPlaybackStatus {
  */
 enum class HardwareDecodeMode(
     val shortCode: String,
-    val displayLabel: String,
-    val description: String,
+    private val labelZh: String,
+    private val labelEn: String,
+    private val labelJa: String,
+    private val descZh: String,
+    private val descEn: String,
+    private val descJa: String,
 ) {
     HARDWARE_DIRECT(
         shortCode = "hw-direct",
-        displayLabel = "硬件解码 (零拷贝)",
-        description = "首选硬件解码，GPU 直出无内存回拷",
+        labelZh = "硬件解码 (零拷贝)",
+        labelEn = "Hardware Decode (Zero-Copy)",
+        labelJa = "ハードウェアデコード (ゼロコピー)",
+        descZh = "首选硬件解码，GPU 直出无内存回拷",
+        descEn = "Prefer zero-copy GPU hardware decoding with no CPU readback",
+        descJa = "GPU 直接出力のハードウェアデコードを優先（CPU コピーなし）",
     ),
     HARDWARE_COPY(
         shortCode = "hw-copy",
-        displayLabel = "硬件解码 (Copy)",
-        description = "驱动异常或特殊滤镜时的兼容回退模式",
+        labelZh = "硬件解码 (Copy)",
+        labelEn = "Hardware Decode (Copy)",
+        labelJa = "ハードウェアデコード (コピー)",
+        descZh = "驱动异常或特殊滤镜时的兼容回退模式",
+        descEn = "Compatibility fallback for driver issues or special video filters",
+        descJa = "ドライバ不具合や特殊フィルタ利用時の互換モード",
     ),
     AUTO_SAFE(
         shortCode = "auto-safe",
-        displayLabel = "自动安全",
-        description = "由播放引擎自动选择最稳妥的硬件解码器",
+        labelZh = "自动安全",
+        labelEn = "Auto Safe",
+        labelJa = "自動（安全）",
+        descZh = "由播放引擎自动选择最稳妥的硬件解码器",
+        descEn = "Let the player automatically pick the safest hardware decoder",
+        descJa = "プレーヤーが最も安定したハードウェアデコーダーを自動選択",
     ),
     SOFTWARE(
         shortCode = "software",
-        displayLabel = "软件解码",
-        description = "纯 CPU 解码，仅作故障排查使用",
+        labelZh = "软件解码",
+        labelEn = "Software Decode",
+        labelJa = "ソフトウェアデコード",
+        descZh = "纯 CPU 解码，仅作故障排查使用",
+        descEn = "CPU-only decoding for troubleshooting",
+        descJa = "CPU のみでデコード（トラブルシューティング用）",
     ),
     ;
+
+    val displayLabel: String
+        get() = PlayerI18n.pick(labelZh, labelEn, labelJa)
+
+    val description: String
+        get() = PlayerI18n.pick(descZh, descEn, descJa)
 
     companion object {
         fun fromShortCode(raw: String?): HardwareDecodeMode {
@@ -202,24 +245,46 @@ enum class HardwareDecodeMode(
 
 enum class DesktopRenderQualityMode(
     val shortCode: String,
-    val displayLabel: String,
-    val description: String,
+    private val labelZh: String,
+    private val labelEn: String,
+    private val labelJa: String,
+    private val descZh: String,
+    private val descEn: String,
+    private val descJa: String,
 ) {
     FAST(
         shortCode = "fast",
-        displayLabel = "节能流畅（默认）",
-        description = "启用轻量双线性缩放与快速色调映射，显著降低 4K HDR10 GPU 占用与掉帧",
+        labelZh = "节能流畅（默认）",
+        labelEn = "Fast & Efficient (Default)",
+        labelJa = "省電力・滑らか（標準）",
+        descZh = "启用轻量双线性缩放与快速色调映射，显著降低 4K HDR10 GPU 占用与掉帧",
+        descEn = "Lightweight scaling and fast tone mapping to minimize 4K HDR10 GPU load and frame drops",
+        descJa = "軽量スケーリングと高速トーンマッピングで 4K HDR10 の GPU 負荷とコマ落ちを軽減",
     ),
     BALANCED(
         shortCode = "balanced",
-        displayLabel = "均衡画质",
-        description = "保留 spline36 缩放与 bt.2446a 色调映射，关闭额外重型后处理",
+        labelZh = "均衡画质",
+        labelEn = "Balanced",
+        labelJa = "バランス",
+        descZh = "保留 spline36 缩放与 bt.2446a 色调映射，关闭额外重型后处理",
+        descEn = "Keeps spline36 scaling and bt.2446a tone mapping without heavy post-processing",
+        descJa = "spline36 スケーリングと bt.2446a トーンマッピングを維持し重い後処理を無効化",
     ),
     HIGH_QUALITY(
         shortCode = "high_quality",
-        displayLabel = "极致画质",
-        description = "启用高质量缩放、色度上采样、抗混叠降采样与高精度抖动（GPU 占用较高）",
+        labelZh = "极致画质",
+        labelEn = "High Quality",
+        labelJa = "高画質",
+        descZh = "启用高质量缩放、色度上采样、抗混叠降采样与高精度抖动（GPU 占用较高）",
+        descEn = "Enables high-quality scaling, chroma upscaling, anti-ringing, and precision dithering (higher GPU usage)",
+        descJa = "高品質スケーリング・クロマアップサンプリング・高精度ディザを有効化（GPU 負荷高）",
     );
+
+    val displayLabel: String
+        get() = PlayerI18n.pick(labelZh, labelEn, labelJa)
+
+    val description: String
+        get() = PlayerI18n.pick(descZh, descEn, descJa)
 
     companion object {
         fun fromShortCode(raw: String?): DesktopRenderQualityMode =

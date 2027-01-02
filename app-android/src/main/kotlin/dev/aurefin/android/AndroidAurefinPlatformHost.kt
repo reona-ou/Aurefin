@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Process
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,7 +48,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -77,6 +77,7 @@ import dev.aurefin.feature.player.PlayerOsdHostState
 import dev.aurefin.feature.player.PlayerSessionController
 import dev.aurefin.feature.player.PlayerTouchGestureActions
 import dev.aurefin.feature.player.PlayerTouchGestureEngine
+import dev.aurefin.feature.settings.AurefinUpdateConstants
 import dev.aurefin.shared.AurefinPlatformHost
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -128,9 +129,9 @@ class AndroidAurefinPlatformHost(
 
     override val mediaEngineSummary: String = "Media3 · ExoPlayer + libass"
 
-    override val supportsOnlineUpdate: Boolean = false
+    override val supportsOnlineUpdate: Boolean = true
 
-    override val updateFeedUrl: String = ""
+    override val updateFeedUrl: String = AurefinUpdateConstants.DEFAULT_GITHUB_UPDATE_FEED_URL
 
     override fun applyDarkTitleBar(darkTheme: Boolean) {
         // Android has no title bar; the host toggles system status/navigation bar icon contrast.
@@ -351,12 +352,12 @@ class AndroidAurefinPlatformHost(
                         modifier = fittedVideoModifier,
                     )
                     // Native libass overlay renders ASS/SSA effects and MKV-embedded fonts directly;
-                    // lifts cleanly in graphicsLayer when OSD is expanded without altering surface size.
+                    // lifts ONLY bottom-region dialogue clusters when OSD is expanded while keeping
+                    // top notes, OP/ED lyrics, center signs, and positioned typesetting anchored.
                     AndroidView(
                         factory = { ctx -> media3.createAssSubtitleView(ctx) },
-                        modifier = fittedVideoModifier.graphicsLayer {
-                            translationY = -assLiftPx
-                        },
+                        update = { view -> view.setBottomLiftPx(assLiftPx) },
+                        modifier = fittedVideoModifier,
                     )
                 }
                 Media3SubtitleOverlay(
@@ -441,20 +442,22 @@ private fun Media3SubtitleOverlay(
         val lineHeightSp = fontSizeSp * 1.24f
 
         val topSafeMarginDp = (renderedHeightDp * 0.03f).coerceIn(8.dp, 24.dp)
-        val baseTopPadding = letterboxTopDp + topSafeMarginDp
-        val topControlAvoidDp = minOf(88.dp, maxHeight * 0.22f)
-        val topPadding = if (controlsVisible) maxOf(baseTopPadding, topControlAvoidDp) else baseTopPadding
+        // Keep top-aligned cues anchored in place when OSD opens; only bottom cues lift for OSD.
+        val topPadding = letterboxTopDp + topSafeMarginDp
 
         // Anchor subtitle bottom relative to the actual rendered video bottom edge with a comfortable
         // floor above screen edges, rounded corners, and gesture navigation bars.
-        val bottomPadding = computeSubtitleBottomPaddingDp(
-            containerHeightDp = maxHeight.value,
-            renderedHeightDp = bounds.renderedHeight,
-            letterboxBottomDp = bounds.bottomInset,
-            verticalPosition = style.verticalPosition,
-            controlsVisible = controlsVisible,
-            safeBottomInsetDp = safeBottomInsetDp,
-        ).dp
+        val bottomPadding by animateDpAsState(
+            targetValue = computeSubtitleBottomPaddingDp(
+                containerHeightDp = maxHeight.value,
+                renderedHeightDp = bounds.renderedHeight,
+                letterboxBottomDp = bounds.bottomInset,
+                verticalPosition = style.verticalPosition,
+                controlsVisible = controlsVisible,
+                safeBottomInsetDp = safeBottomInsetDp,
+            ).dp,
+            label = "androidBottomSubtitlePadding",
+        )
         val useBoxBg = style.backgroundAlpha > 0.01f
         val boxBg = if (useBoxBg) {
             Color.Black.copy(alpha = style.backgroundAlpha.coerceIn(0f, 1f))
@@ -666,7 +669,7 @@ internal fun readAppVersionName(context: Context): String = runCatching {
         context.packageName,
         PackageManager.PackageInfoFlags.of(0),
     ).versionName
-}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.4.1"
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.4.2"
 
 internal fun formatAndroidDeviceName(manufacturer: String?, model: String?): String {
     val mfg = manufacturer.orEmpty().trim()

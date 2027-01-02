@@ -1,6 +1,7 @@
 package dev.aurefin.core.designsystem
 
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import java.io.File
 import java.util.Locale
 
@@ -19,6 +20,8 @@ internal actual fun loadPlatformFontSet(
     locale: Locale,
     targetDir: File,
 ): AurefinFonts.BundledFontSet? = null
+
+internal actual fun loadPlatformJpFontFamily(targetDir: File): FontFamily? = null
 
 internal actual fun platformReadBundledFontLicenseText(which: String): String =
     "Copyright holders and SIL Open Font License 1.1: https://openfontlicense.org"

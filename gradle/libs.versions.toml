@@ -22,6 +22,7 @@ jna = "5.17.0"
 compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose-material3" }
+compose-material-icons-core = { module = "org.jetbrains.compose.material:material-icons-core", version.ref = "compose-material-icons" }
 compose-material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "compose-material-icons" }
 material-kolor = { module = "com.materialkolor:material-kolor-material3", version.ref = "material-kolor" }
 material-color-utilities = { module = "com.materialkolor:material-color-utilities", version.ref = "material-kolor" }

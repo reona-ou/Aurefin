@@ -3,6 +3,8 @@ package dev.aurefin.feature.favorites
 import dev.aurefin.core.database.CachedMediaItem
 import dev.aurefin.core.database.CachedSession
 import dev.aurefin.core.jellyfin.AurefinJellyfinClient
+import dev.aurefin.core.jellyfin.JellyfinErrorMapper
+import dev.aurefin.core.jellyfin.JellyfinI18n
 import dev.aurefin.core.jellyfin.JellyfinMediaSummary
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineScope
@@ -125,7 +127,11 @@ class FavoritesController(
                             it.copy(
                                 isLoading = false,
                                 isLoadingMore = false,
-                                errorMessage = "加载收藏失败：${err.message ?: "请检查网络连接"}",
+                                errorMessage = JellyfinI18n.pick(
+                                    "加载收藏失败：${JellyfinErrorMapper.toUserMessage(err)}",
+                                    "Failed to load favorites: ${JellyfinErrorMapper.toUserMessage(err)}",
+                                    "お気に入りの読み込みに失敗しました: ${JellyfinErrorMapper.toUserMessage(err)}",
+                                ),
                             )
                         }
                     },

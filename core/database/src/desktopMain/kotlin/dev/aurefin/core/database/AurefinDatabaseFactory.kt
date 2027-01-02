@@ -71,14 +71,17 @@ object AurefinDatabaseFactory {
         val driver: SqlDriver = JdbcSqliteDriver(url = url, properties = properties)
         val schemaVersion = AurefinDatabase.Schema.version
         val currentVersion = queryUserVersion(driver)
-        val hasServerSessionTable = tableExists(driver, "server_session")
 
-        when {
-            !hasServerSessionTable && currentVersion == 0L -> {
+        if (currentVersion < schemaVersion) {
+            val hasServerSessionTable = if (currentVersion == 0L) {
+                tableExists(driver, "server_session")
+            } else {
+                true
+            }
+            if (!hasServerSessionTable && currentVersion == 0L) {
                 AurefinDatabase.Schema.create(driver)
                 setUserVersion(driver, schemaVersion)
-            }
-            currentVersion < schemaVersion -> {
+            } else {
                 val fromVersion = maxOf(currentVersion, 1L)
                 AurefinDatabase.Schema.migrate(driver, fromVersion, schemaVersion)
                 setUserVersion(driver, schemaVersion)

@@ -2,10 +2,12 @@ package dev.aurefin.feature.player
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +41,17 @@ internal const val OSD_WINDOW_TITLE: String = "Aurefin OSD"
 
 internal fun shouldRedirectComposeFocus(ownerVisible: Boolean, ownerFocused: Boolean): Boolean =
     ownerVisible && ownerFocused
+
+/**
+ * Returns the transparent outer inset (in dp) reserved around the OSD content on floating
+ * Windows 11 windows so the separate top-level overlay HWND never paints over `ownerWindow`'s
+ * native 1dp DWM border on the left, right, and bottom edges.
+ */
+internal fun computeFloatingOsdBorderInsetDp(
+    isWindows11: Boolean,
+    isFullscreen: Boolean,
+    isOwnerMaximized: Boolean,
+): Int = if (isWindows11 && !isFullscreen && !isOwnerMaximized) 1 else 0
 
 /**
  * Returns keyboard focus to the owner window's Compose content component when the owner window is
@@ -121,8 +134,26 @@ fun TransparentOsdOverlayWindow(
 ) {
     val boundsOk = bounds.isVisible && bounds.width > 0 && bounds.height > 0
     val contentRequested = visible && boundsOk
-    var windowAlive by remember { mutableStateOf(false) }
+    var exitGraceActive by remember { mutableStateOf(false) }
     var suppressedForTransition by remember { mutableStateOf(false) }
+
+    // Synchronous reveal: when contentRequested flips true, windowAlive becomes true in the
+    // exact same composition pass (zero LaunchedEffect frame hop). Only hiding waits for exitGraceActive.
+    val windowAlive = boundsOk && !suppressedForTransition && (contentRequested || exitGraceActive)
+
+    // Keep the transparent AWT/Skiko ComposeWindow mounted (visible=true) throughout active playback
+    // once armed, and toggle actual visibility via Win32 SW_HIDE / SW_SHOWNOACTIVATE (~8-10ms)
+    // instead of AWT Window.setVisible(false/true) which tears down and recreates the transparent
+    // Direct3D/DirectComposition surface (causing 300ms-2000ms stalls while libmpv plays video).
+    // Exiting playback (!boundsOk) or drag/resize/DPI transitions (suppressedForTransition) still
+    // cleanly reset awtWindowArmed so AWT hides/re-opens at the settled monitor DPI & bounds.
+    val awtWindowArmedRef = remember { booleanArrayOf(false) }
+    if (!boundsOk || suppressedForTransition) {
+        awtWindowArmedRef[0] = false
+    } else if (windowAlive) {
+        awtWindowArmedRef[0] = true
+    }
+    val awtWindowVisible = boundsOk && !suppressedForTransition && (windowAlive || awtWindowArmedRef[0])
 
     DisposableEffect(ownerWindow) {
         val transitionListener: (Boolean) -> Unit = { hidden ->
@@ -150,24 +181,27 @@ fun TransparentOsdOverlayWindow(
         ),
     )
 
+    val wasAwtVisibleRef = remember { booleanArrayOf(false) }
+    if (awtWindowVisible && !wasAwtVisibleRef[0]) {
+        val latest = DesktopOsdBoundsCoordinator.getLatestBounds(ownerWindow)
+        val effective = if (latest.isVisible && latest.width > 0 && latest.height > 0) latest else bounds
+        if (effective.width > 0 && effective.height > 0) {
+            overlayState.position = WindowPosition(effective.x.dp, effective.y.dp)
+            overlayState.size = DpSize(effective.width.coerceAtLeast(1).dp, effective.height.coerceAtLeast(1).dp)
+        }
+    }
+    SideEffect {
+        wasAwtVisibleRef[0] = awtWindowVisible
+    }
+
     LaunchedEffect(contentRequested, boundsOk, suppressedForTransition) {
         when {
-            !boundsOk || suppressedForTransition -> windowAlive = false
-            contentRequested -> {
-                if (!windowAlive) {
-                    val latest = DesktopOsdBoundsCoordinator.getLatestBounds(ownerWindow)
-                    val effective = if (latest.isVisible && latest.width > 0 && latest.height > 0) latest else bounds
-                    if (effective.width > 0 && effective.height > 0) {
-                        overlayState.position = WindowPosition(effective.x.dp, effective.y.dp)
-                        overlayState.size = DpSize(effective.width.coerceAtLeast(1).dp, effective.height.coerceAtLeast(1).dp)
-                    }
-                }
-                windowAlive = true
-            }
-            windowAlive -> {
-                // Keep window and Compose nodes alive so inner exit animations play to completion
+            !boundsOk || suppressedForTransition -> exitGraceActive = false
+            contentRequested -> exitGraceActive = true
+            exitGraceActive -> {
+                // Keep HWND visible so inner exit animations play to completion before SW_HIDE
                 delay(OsdWindowLifecycle.EXIT_GRACE_MILLIS)
-                windowAlive = false
+                exitGraceActive = false
             }
         }
     }
@@ -175,7 +209,7 @@ fun TransparentOsdOverlayWindow(
     Window(
         onCloseRequest = onCloseRequest,
         state = overlayState,
-        visible = windowAlive,
+        visible = awtWindowVisible,
         title = OSD_WINDOW_TITLE,
         undecorated = true,
         transparent = true,
@@ -184,13 +218,57 @@ fun TransparentOsdOverlayWindow(
         alwaysOnTop = false,
         onPreviewKeyEvent = onPreviewKeyEvent,
     ) {
-        LaunchedEffect(window, ownerWindow, windowAlive, isFullscreen, clickThrough) {
+        // One-time Win32 setup for this persistent overlay HWND (avoids repeating EnumChildWindows,
+        // IME detachment, and SWP_FRAMECHANGED on every mouse-move OSD reveal).
+        val nativeInitialized = remember(window, ownerWindow) { booleanArrayOf(false) }
+        val lastNativeVisible = remember(window) { arrayOfNulls<Boolean>(1) }
+        val debugOsd = remember { System.getProperty("aurefin.debug.osd") == "true" }
+
+        // Synchronously toggle Win32 HWND visibility (SW_SHOWNOACTIVATE / SW_HIDE) on EDT as soon
+        // as windowAlive flips while the AWT/Skiko peer is already displayable — zero coroutine hop
+        // and zero transparent DirectComposition swapchain re-creation.
+        SideEffect {
+            if (!awtWindowVisible) {
+                lastNativeVisible[0] = null
+            } else if (window.isDisplayable && lastNativeVisible[0] != windowAlive) {
+                val t0 = if (debugOsd) System.nanoTime() else 0L
+                DesktopOsdBoundsCoordinator.registerOverlay(ownerWindow, window, windowAlive)
+                if (windowAlive) {
+                    if (!nativeInitialized[0]) {
+                        WindowsHwndHelper.attachOverlayToOwner(window, ownerWindow)
+                        WindowsHwndHelper.disableWindowsPressAndHold(window)
+                        WindowsHwndHelper.disableImeForWindow(window)
+                        setWindowInputMethodsEnabled(window, false)
+                        nativeInitialized[0] = true
+                    }
+                    WindowsHwndHelper.setOverlayClickThrough(window, clickThrough)
+                    val latest = DesktopOsdBoundsCoordinator.getLatestBounds(ownerWindow)
+                    val effectiveBounds = if (latest.isVisible && latest.width > 0 && latest.height > 0) latest else bounds
+                    DesktopOsdBoundsCoordinator.syncOverlayToCanvas(ownerWindow, effectiveBounds)
+                    WindowsHwndHelper.showOverlayNoActivate(window)
+                } else {
+                    WindowsHwndHelper.hideOverlayNative(window)
+                }
+                lastNativeVisible[0] = windowAlive
+                if (debugOsd) {
+                    val dtMs = (System.nanoTime() - t0) / 1_000_000L
+                    println("[Aurefin][OSD] nativeVisible=$windowAlive took=${dtMs}ms t=${System.currentTimeMillis() % 100000}ms")
+                }
+            }
+        }
+
+        // Initial/fallback sync when the AWT peer finishes becoming displayable after awtWindowVisible
+        // transitions from false -> true, or when clickThrough changes while visible.
+        LaunchedEffect(window, ownerWindow, awtWindowVisible, windowAlive, isFullscreen, clickThrough) {
             DesktopOsdBoundsCoordinator.registerOverlay(ownerWindow, window, windowAlive)
-            if (windowAlive) {
-                WindowsHwndHelper.attachOverlayToOwner(window, ownerWindow)
-                WindowsHwndHelper.disableWindowsPressAndHold(window)
-                WindowsHwndHelper.disableImeForWindow(window)
-                setWindowInputMethodsEnabled(window, false)
+            if (awtWindowVisible && windowAlive) {
+                if (!nativeInitialized[0] && window.isDisplayable) {
+                    WindowsHwndHelper.attachOverlayToOwner(window, ownerWindow)
+                    WindowsHwndHelper.disableWindowsPressAndHold(window)
+                    WindowsHwndHelper.disableImeForWindow(window)
+                    setWindowInputMethodsEnabled(window, false)
+                    nativeInitialized[0] = true
+                }
                 WindowsHwndHelper.setOverlayClickThrough(window, clickThrough)
                 val latest = DesktopOsdBoundsCoordinator.getLatestBounds(ownerWindow)
                 val effectiveBounds = if (latest.isVisible && latest.width > 0 && latest.height > 0) latest else bounds
@@ -201,11 +279,21 @@ fun TransparentOsdOverlayWindow(
                     window.setBounds(effectiveBounds.x, effectiveBounds.y, effectiveBounds.width, effectiveBounds.height)
                 }
                 DesktopOsdBoundsCoordinator.syncOverlayToCanvas(ownerWindow, effectiveBounds)
+                if (window.isDisplayable && lastNativeVisible[0] != true) {
+                    WindowsHwndHelper.showOverlayNoActivate(window)
+                    lastNativeVisible[0] = true
+                }
+            } else if (awtWindowVisible && !windowAlive && window.isDisplayable && lastNativeVisible[0] != false) {
+                WindowsHwndHelper.hideOverlayNative(window)
+                lastNativeVisible[0] = false
             }
         }
 
         var isOwnerMaximized by remember(ownerWindow) {
-            mutableStateOf(((ownerWindow as? Frame)?.extendedState ?: 0) and Frame.MAXIMIZED_BOTH == Frame.MAXIMIZED_BOTH)
+            mutableStateOf(
+                (((ownerWindow as? Frame)?.extendedState ?: 0) and Frame.MAXIMIZED_BOTH == Frame.MAXIMIZED_BOTH) ||
+                    WindowsHwndHelper.isWindowMaximized(ownerWindow),
+            )
         }
 
         // Keep Compose's key listener focused whenever the owner window gains focus in the
@@ -220,7 +308,8 @@ fun TransparentOsdOverlayWindow(
                 }
             }
             val ownerStateListener = WindowStateListener { event ->
-                isOwnerMaximized = (event.newState and Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH
+                isOwnerMaximized = (event.newState and Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH ||
+                    WindowsHwndHelper.isWindowMaximized(ownerWindow)
             }
             ownerWindow.addWindowFocusListener(ownerListener)
             ownerWindow.addWindowStateListener(ownerStateListener)
@@ -242,20 +331,35 @@ fun TransparentOsdOverlayWindow(
             }
         }
 
-        if (windowAlive) {
-            // Match Windows 11's 8dp rounded bottom window corners when floating (non-maximized,
-            // non-fullscreen) so the dark bottom scrim never sticks out as square corners.
+        if (awtWindowVisible) {
+            // Keep root PlayerOsdContent mounted while the overlay HWND is SW_HIDE during playback
+            // so mouse-move reveals never re-compose the root tree from scratch; when showControls is
+            // false, all AnimatedVisibility bars/drawers unmount (0fps, 0 active animations).
+            // Match Windows 11's 1dp DWM border and 8dp rounded bottom corners when floating
+            // (non-maximized, non-fullscreen): keep the outer 1dp start/end/bottom rim transparent
+            // so ownerWindow's native DWM border stays crisp and the OSD never protrudes past the
+            // titlebar's right/left edge, with a matching 7dp inner bottom corner radius.
             val isWindows11 = remember {
                 System.getProperty("os.name").orEmpty().contains("Windows 11", ignoreCase = true)
             }
-            val cornerClipShape = if (isWindows11 && !isFullscreen && !isOwnerMaximized) {
-                RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
+            val borderInsetDp = computeFloatingOsdBorderInsetDp(
+                isWindows11 = isWindows11,
+                isFullscreen = isFullscreen,
+                isOwnerMaximized = isOwnerMaximized,
+            )
+            val cornerClipShape = if (borderInsetDp > 0) {
+                RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp)
             } else {
                 RectangleShape
             }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(
+                        start = borderInsetDp.dp,
+                        end = borderInsetDp.dp,
+                        bottom = borderInsetDp.dp,
+                    )
                     .clip(cornerClipShape)
                     .pointerInput(ownerWindow) {
                         awaitPointerEventScope {

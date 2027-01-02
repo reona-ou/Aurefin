@@ -226,17 +226,18 @@ class MainActivity : ComponentActivity() {
             Intent(ACTION_PIP_SEEK_FORWARD).setPackage(packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val ps = dev.aurefin.core.designsystem.AurefinStringsRuntime.current.player
         val actions = listOf(
             RemoteAction(
                 Icon.createWithResource(this, if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play),
-                if (isPlaying) "暂停" else "播放",
-                if (isPlaying) "暂停播放" else "继续播放",
+                if (isPlaying) ps.pause else ps.play,
+                if (isPlaying) ps.pause else ps.play,
                 playPauseIntent,
             ),
             RemoteAction(
                 Icon.createWithResource(this, android.R.drawable.ic_media_ff),
-                "快进",
-                "快进 10 秒",
+                ps.forward10Cd,
+                ps.forward10Cd,
                 ffIntent,
             ),
         )

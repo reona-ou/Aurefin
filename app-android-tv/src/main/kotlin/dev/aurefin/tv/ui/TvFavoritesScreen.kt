@@ -39,6 +39,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.unit.dp
 import dev.aurefin.core.database.CachedMediaItem
+import dev.aurefin.core.designsystem.AurefinStrings
+import dev.aurefin.core.designsystem.aurefinStrings
 import dev.aurefin.feature.favorites.FavoritesController
 import dev.aurefin.feature.favorites.FavoritesTab
 
@@ -56,6 +58,7 @@ fun TvFavoritesScreen(
 ) {
     val state by controller.state.collectAsState()
     val colors = MaterialTheme.colorScheme
+    val strings = aurefinStrings()
     val tabState = state.tab(state.selectedTab)
     val restoreRequester = remember { FocusRequester() }
     val firstGridItemRequester = remember { FocusRequester() }
@@ -112,13 +115,13 @@ fun TvFavoritesScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "收藏",
+                text = strings.favoritesTitle,
                 style = MaterialTheme.typography.headlineMedium,
                 color = colors.onBackground,
             )
             if (tabState.totalCount > 0) {
                 Text(
-                    text = "${tabState.totalCount} 项",
+                    text = strings.tvPick("${tabState.totalCount} 项", "${tabState.totalCount} items", "${tabState.totalCount} 件"),
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.onSurfaceVariant,
                 )
@@ -143,7 +146,7 @@ fun TvFavoritesScreen(
         ) {
             itemsIndexed(FavoritesTab.entries, key = { _, tab -> tab.name }) { index, tab ->
                 TvChip(
-                    label = tab.tvLabel(),
+                    label = tab.tvLabel(strings),
                     selected = tab == state.selectedTab,
                     onClick = { controller.selectTab(tab) },
                     modifier = Modifier
@@ -166,7 +169,7 @@ fun TvFavoritesScreen(
             }
             item(key = "fav_refresh") {
                 TvChip(
-                    label = "刷新",
+                    label = strings.refresh,
                     selected = false,
                     onClick = { controller.refresh() },
                 )
@@ -195,12 +198,16 @@ fun TvFavoritesScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Text(
-                            text = "暂无收藏的${state.selectedTab.tvLabel()}",
+                            text = when (state.selectedTab) {
+                                FavoritesTab.MOVIES -> strings.favoritesEmptyMovies
+                                FavoritesTab.SERIES -> strings.favoritesEmptySeries
+                                FavoritesTab.EPISODES -> strings.favoritesEmptyEpisodes
+                            },
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.onSurfaceVariant,
                         )
                         TvButton(
-                            label = "重新加载",
+                            label = strings.retry,
                             icon = Icons.Rounded.Refresh,
                             primary = true,
                             onClick = { controller.refresh() },
@@ -277,8 +284,8 @@ fun TvFavoritesScreen(
     }
 }
 
-private fun FavoritesTab.tvLabel(): String = when (this) {
-    FavoritesTab.MOVIES -> "电影"
-    FavoritesTab.SERIES -> "剧集"
-    FavoritesTab.EPISODES -> "单集"
+private fun FavoritesTab.tvLabel(strings: AurefinStrings): String = when (this) {
+    FavoritesTab.MOVIES -> strings.favoritesTabMovies
+    FavoritesTab.SERIES -> strings.favoritesTabSeries
+    FavoritesTab.EPISODES -> strings.favoritesTabEpisodes
 }

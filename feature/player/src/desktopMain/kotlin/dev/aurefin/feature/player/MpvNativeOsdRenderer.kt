@@ -1,6 +1,7 @@
 package dev.aurefin.feature.player
 
 import dev.aurefin.core.designsystem.AurefinStringsRuntime
+import dev.aurefin.core.designsystem.LocalAurefinStrings
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -309,6 +310,7 @@ internal fun MpvNativePassiveOsdEffect(
     bounds: OverlayHostBounds,
     isTouch: Boolean,
 ) {
+    val strings = LocalAurefinStrings.current
     val (resX, resY) = remember(bounds.width, bounds.height) {
         MpvNativeOsdRenderer.computeVirtualResolution(bounds.width, bounds.height)
     }
@@ -340,7 +342,7 @@ internal fun MpvNativePassiveOsdEffect(
     }.collectAsState(initial = controller.uiState.value.gestureHud)
 
     // 1. Real-time Stats overlay (1Hz throttled inside LibMpvPlayerController)
-    LaunchedEffect(desktopMpv, showStats, showControls, showLockBtn, resX, resY, isTouch) {
+    LaunchedEffect(desktopMpv, showStats, showControls, showLockBtn, resX, resY, isTouch, strings) {
         if (!showStats) {
             desktopMpv.clearAssOverlay(MpvNativeOsdRenderer.OVERLAY_ID_STATS)
             return@LaunchedEffect
@@ -375,7 +377,7 @@ internal fun MpvNativePassiveOsdEffect(
     }
 
     // 2. Action Toast pill
-    LaunchedEffect(desktopMpv, toastMessage, showControls, resX, resY) {
+    LaunchedEffect(desktopMpv, toastMessage, showControls, resX, resY, strings) {
         val msg = toastMessage
         if (msg.isNullOrBlank()) {
             desktopMpv.clearAssOverlay(MpvNativeOsdRenderer.OVERLAY_ID_TOAST)
@@ -396,7 +398,7 @@ internal fun MpvNativePassiveOsdEffect(
     }
 
     // 3. Passive Gesture HUD
-    LaunchedEffect(desktopMpv, gestureHud, resX, resY) {
+    LaunchedEffect(desktopMpv, gestureHud, resX, resY, strings) {
         val hud = gestureHud
         if (hud == null) {
             desktopMpv.clearAssOverlay(MpvNativeOsdRenderer.OVERLAY_ID_GESTURE_HUD)

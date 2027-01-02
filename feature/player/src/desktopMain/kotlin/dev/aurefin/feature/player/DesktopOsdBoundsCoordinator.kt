@@ -87,13 +87,15 @@ internal object DesktopOsdBoundsCoordinator {
     }
 
     fun registerOverlay(ownerWindow: Window, overlayWindow: Window, alive: Boolean) {
-        val canvas = synchronized(this) {
+        val (canvas, needsAttach) = synchronized(this) {
             val entry = getOrCreate(ownerWindow)
+            val sameOverlay = entry.overlayRef?.get() === overlayWindow
             entry.overlayRef = WeakReference(overlayWindow)
             entry.overlayAlive = alive
-            entry.canvasRef?.get()
+            val c = entry.canvasRef?.get()
+            c to (!sameOverlay || !alive)
         }
-        if (canvas != null && canvas.isDisplayable && overlayWindow.isDisplayable) {
+        if (needsAttach && canvas != null && canvas.isDisplayable && overlayWindow.isDisplayable) {
             attachNativeSubclass(ownerWindow, overlayWindow, canvas)
         }
     }
@@ -351,7 +353,7 @@ internal object DesktopOsdBoundsCoordinator {
         val canvas = snapshot.first
         val overlay = snapshot.second ?: return
         val (alive, targetBounds) = snapshot.third
-        if (!alive && !overlay.isVisible) return
+        if (!alive) return
         if (!overlay.isDisplayable) return
 
         val awtSizeMatches = targetBounds.isVisible &&

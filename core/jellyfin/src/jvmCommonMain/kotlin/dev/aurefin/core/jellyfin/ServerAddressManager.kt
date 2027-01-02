@@ -102,9 +102,10 @@ object ServerAddressCodec {
         val host = runCatching { URI(normalizeUrl(url)).host.orEmpty().lowercase() }.getOrDefault("")
         return when {
             host.startsWith("100.") -> "VPN"
-            host.startsWith("192.168.") || host.startsWith("10.") || isRfc1918Private172(host) || host.endsWith(".local") -> "局域网"
-            host.isNotBlank() -> "外网"
-            else -> "备用线路"
+            host.startsWith("192.168.") || host.startsWith("10.") || isRfc1918Private172(host) || host.endsWith(".local") ->
+                JellyfinI18n.pick("局域网", "LAN", "LAN")
+            host.isNotBlank() -> JellyfinI18n.pick("外网", "WAN", "外部")
+            else -> JellyfinI18n.pick("备用线路", "Backup", "予備回線")
         }
     }
 
@@ -212,7 +213,10 @@ class ServerAddressManager(
 
         if (autoSwitchEnabled && merged.size > 1) {
             scope.launch {
-                selectBestFromPrimary(reason = "启动时按优先级检测线路", probeAll = false)
+                selectBestFromPrimary(
+                    reason = JellyfinI18n.pick("启动时按优先级检测线路", "Startup endpoint probe", "起動時の回線優先度チェック"),
+                    probeAll = false,
+                )
             }
         }
     }
@@ -226,10 +230,12 @@ class ServerAddressManager(
 
     fun addAddress(label: String, rawUrl: String): String? {
         val normalized = ServerAddressCodec.normalizeUrl(rawUrl)
-        if (normalized.isBlank()) return "请输入有效的服务器地址"
+        if (normalized.isBlank()) {
+            return JellyfinI18n.pick("请输入有效的服务器地址", "Please enter a valid server URL", "有効なサーバー URL を入力してください")
+        }
         val current = _state.value
         if (current.addresses.any { it.url.equals(normalized, ignoreCase = true) }) {
-            return "该地址已在线路列表中"
+            return JellyfinI18n.pick("该地址已在线路列表中", "This URL is already in the list", "この URL はすでに登録されています")
         }
         val cleanLabel = label.trim().ifBlank { ServerAddressCodec.suggestLabel(normalized) }
         val updated = (current.addresses + ServerAddressEntry(label = cleanLabel, url = normalized)).toImmutableList()
@@ -259,7 +265,14 @@ class ServerAddressManager(
 
         if (removed.url.equals(current.activeUrl, ignoreCase = true)) {
             val fallback = updated.first()
-            applyActiveEntry(fallback, reason = "已移除当前线路，切换至 ${fallback.label}")
+            applyActiveEntry(
+                fallback,
+                reason = JellyfinI18n.pick(
+                    "已移除当前线路，切换至 ${fallback.label}",
+                    "Active endpoint removed, switched to ${fallback.label}",
+                    "現在の回線を削除したため ${fallback.label} に切り替えました",
+                ),
+            )
         }
     }
 
@@ -281,14 +294,24 @@ class ServerAddressManager(
         syncNetworkWatcher()
         if (enabled && _state.value.addresses.size > 1) {
             scope.launch {
-                selectBestFromPrimary(reason = "已开启自动切换，优先检测首选线路", probeAll = false)
+                selectBestFromPrimary(
+                    reason = JellyfinI18n.pick("已开启自动切换，优先检测首选线路", "Auto-switch enabled, probing primary endpoint", "自動切替を有効化、優先回線を確認中"),
+                    probeAll = false,
+                )
             }
         }
     }
 
     fun selectManualAddress(id: String) {
         val entry = _state.value.addresses.firstOrNull { it.id == id } ?: return
-        applyActiveEntry(entry, reason = "手动切换至 ${entry.label}")
+        applyActiveEntry(
+            entry,
+            reason = JellyfinI18n.pick(
+                "手动切换至 ${entry.label}",
+                "Switched manually to ${entry.label}",
+                "${entry.label} に手動切替しました",
+            ),
+        )
         val gen = sessionGeneration.get()
         scope.launch {
             val res = probeEndpoint(entry.url, PROBE_TIMEOUT_MS)
@@ -357,7 +380,11 @@ class ServerAddressManager(
             _state.update {
                 it.copy(
                     status = ServerConnectionStatus.FAILED,
-                    lastSwitchReason = "$reason：所有已配置线路均无法连接",
+                    lastSwitchReason = JellyfinI18n.pick(
+                        "$reason：所有已配置线路均无法连接",
+                        "$reason: all configured endpoints are unreachable",
+                        "$reason: 登録済みのすべての回線に接続できません",
+                    ),
                     probeResults = immutableResults,
                 )
             }
@@ -390,7 +417,10 @@ class ServerAddressManager(
             _state.update { it.copy(status = ServerConnectionStatus.PROBING) }
 
             val results = latest.probeResults.toMutableMap()
-            results[failedUrl] = AddressProbeResult(reachable = false, error = "连接失败")
+            results[failedUrl] = AddressProbeResult(
+                reachable = false,
+                error = JellyfinI18n.pick("连接失败", "Connection failed", "接続失敗"),
+            )
 
             val candidates = latest.addresses.filterNot { it.url.equals(failedUrl, ignoreCase = true) }
             for (candidate in candidates) {
@@ -403,7 +433,11 @@ class ServerAddressManager(
                             activeUrl = candidate.url,
                             activeLabel = candidate.label,
                             status = ServerConnectionStatus.CONNECTED,
-                            lastSwitchReason = "主线路不可达，已自动切换至 ${candidate.label}",
+                            lastSwitchReason = JellyfinI18n.pick(
+                                "主线路不可达，已自动切换至 ${candidate.label}",
+                                "Primary endpoint unreachable, failed over to ${candidate.label}",
+                                "優先回線に接続できないため ${candidate.label} に自動切替しました",
+                            ),
                             probeResults = results.toImmutableMap(),
                         )
                     }
@@ -456,7 +490,14 @@ class ServerAddressManager(
                     lastNetworkFingerprint = nextFp
                     val latest = _state.value
                     if (latest.autoSwitchEnabled && latest.addresses.size > 1) {
-                        selectBestFromPrimary(reason = "检测到网络环境变化，已从首选线路重新匹配", probeAll = false)
+                        selectBestFromPrimary(
+                            reason = JellyfinI18n.pick(
+                                "检测到网络环境变化，已从首选线路重新匹配",
+                                "Network changed, re-probing from primary endpoint",
+                                "ネットワーク変更を検出、優先回線から再接続中",
+                            ),
+                            probeAll = false,
+                        )
                     }
                 }
             }

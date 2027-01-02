@@ -120,6 +120,30 @@ private object DesktopRenderApiGuard {
     }
 }
 
+private fun scheduleExitForceWatchdog(graceMs: Long = 2_500L) {
+    thread(isDaemon = true, name = "Aurefin-Exit-Watchdog") {
+        Thread.sleep(graceMs)
+        Runtime.getRuntime().halt(0)
+    }
+}
+
+private fun requestGracefulExit(
+    ownerWindow: java.awt.Window?,
+    container: AppContainer,
+    exitApplication: () -> Unit,
+) {
+    ownerWindow?.let { win ->
+        WindowsHwndHelper.hideOwnedOverlayForOwner(win)
+        WindowsHwndHelper.hideOverlayNative(win)
+    }
+    DesktopRenderApiGuard.markCleanExit()
+    // Ensure lingering non-daemon HTTP/AWT threads can never leave Aurefin.exe running as an
+    // invisible zombie background process after the user closes the window.
+    scheduleExitForceWatchdog()
+    container.close()
+    exitApplication()
+}
+
 private fun startEdtStallWatchdog() {
     thread(isDaemon = true, name = "Aurefin-EDT-Watchdog") {
         var edtThread: Thread? = null
@@ -148,6 +172,7 @@ private fun startEdtStallWatchdog() {
 fun main() {
     val startupT0Ns = System.nanoTime()
     val logStartup = System.getProperty("aurefin.debug.startup") == "true"
+    val aotTrainingMode = System.getProperty("aurefin.aot.trainingMode") == "true"
     fun markStartup(stage: String) {
         if (logStartup) {
             val elapsedMs = (System.nanoTime() - startupT0Ns) / 1_000_000L
@@ -157,17 +182,27 @@ fun main() {
 
     // Resolve Skiko render backend (supports -Daurefin.renderApi=DIRECT3D|OPENGL|SOFTWARE and
     // automatic fallback after a native driver crash) before touching SkikoProperties.
-    val resolvedRenderApi = DesktopRenderApiGuard.resolveAndArm()
-    Runtime.getRuntime().addShutdownHook(
-        Thread { DesktopRenderApiGuard.markCleanExit() },
-    )
+    // Skip lock/override file writes during isolated AOT training runs.
+    val resolvedRenderApi = if (aotTrainingMode) {
+        val explicit = System.getProperty("aurefin.renderApi")?.trim()?.uppercase(Locale.US)
+            ?: System.getProperty("skiko.renderApi")?.trim()?.uppercase(Locale.US)
+            ?: "DIRECT3D"
+        System.setProperty("skiko.renderApi", explicit)
+        explicit
+    } else {
+        DesktopRenderApiGuard.resolveAndArm().also {
+            Runtime.getRuntime().addShutdownHook(
+                Thread { DesktopRenderApiGuard.markCleanExit() },
+            )
+        }
+    }
     if (System.getProperty("aurefin.debug.perf") == "true") {
         startEdtStallWatchdog()
     }
     markStartup("main_enter")
 
     // Dispatch SQLite snapshot + typography warmup immediately before touching SkikoProperties or AWT.
-    val container = AppContainer()
+    val container = AppContainer(trainingMode = aotTrainingMode)
     container.warmUpAsync(startupT0Ns = startupT0Ns)
     markStartup("container_warmup_dispatched")
 
@@ -190,7 +225,11 @@ fun main() {
     application {
         val windowState = rememberWindowState(
             size = defaultWindowSize,
-            position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center),
+            position = if (aotTrainingMode) {
+                WindowPosition(x = (-3200).dp, y = (-3200).dp)
+            } else {
+                WindowPosition.Aligned(androidx.compose.ui.Alignment.Center)
+            },
         )
         val windowIcon = remember { createAurefinWindowIconPainter() }
         val searchFocusRequester = remember { FocusRequester() }
@@ -205,13 +244,11 @@ fun main() {
 
         Window(
             onCloseRequest = {
-                mainWindowRef.value?.let { win ->
-                    WindowsHwndHelper.hideOwnedOverlayForOwner(win)
-                    WindowsHwndHelper.hideOverlayNative(win)
-                }
-                DesktopRenderApiGuard.markCleanExit()
-                container.close()
-                exitApplication()
+                requestGracefulExit(
+                    ownerWindow = mainWindowRef.value,
+                    container = container,
+                    exitApplication = ::exitApplication,
+                )
             },
             state = windowState,
             title = "Aurefin",
@@ -254,10 +291,15 @@ fun main() {
             },
         ) {
             val windowScope = rememberCoroutineScope()
+            val isWindowsOs = remember {
+                System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)
+            }
             var isMaximized by remember(window) {
                 mutableStateOf((window.extendedState and Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH)
             }
-            var customFrameInstalled by remember(window) { mutableStateOf(false) }
+            // Start enabled on Windows so Frame 0 already reserves the 34dp titlebar height without
+            // triggering an extra full-tree relayout once the Win32 subclass installs.
+            var customFrameInstalled by remember(window) { mutableStateOf(isWindowsOs) }
             DisposableEffect(window, container) {
                 var minimizeTrimJob: Job? = null
                 val listener = WindowStateListener { event ->
@@ -291,37 +333,6 @@ fun main() {
                     window.removeWindowStateListener(listener)
                 }
             }
-            LaunchedEffect(window) {
-                mainWindowRef.value = window
-                window.minimumSize = Dimension(540, 600)
-                // Paint the native AWT frame & content pane dark once so Windows WM_ERASEBKGND never
-                // flashes a white box during maximize/restore before Skiko & MpvRenderCanvas catch up.
-                val darkWindowBg = java.awt.Color(0x0E, 0x10, 0x15)
-                window.background = darkWindowBg
-                window.rootPane.background = darkWindowBg
-                window.layeredPane.background = darkWindowBg
-                window.contentPane.background = darkWindowBg
-                WindowsTabletModeObserver.startMonitoring()
-                WindowsHwndHelper.disableWindowsPressAndHold(window)
-                WindowsHwndHelper.applyAntiFlickerFrameFix(window)
-                customFrameInstalled = WindowsHwndHelper.applyFladderCustomFrame(
-                    window = window,
-                    titleBarHeightDp = DESKTOP_TITLE_BAR_HEIGHT_DP,
-                    captionButtonsWidthDp = DESKTOP_CAPTION_BUTTONS_WIDTH_DP,
-                )
-                // Re-apply after SkiaLayer heavyweight child HWND finishes mounting
-                delay(400L)
-                WindowsHwndHelper.disableWindowsPressAndHold(window)
-                WindowsHwndHelper.applyAntiFlickerFrameFix(window)
-                if (WindowsHwndHelper.applyFladderCustomFrame(
-                        window = window,
-                        titleBarHeightDp = DESKTOP_TITLE_BAR_HEIGHT_DP,
-                        captionButtonsWidthDp = DESKTOP_CAPTION_BUTTONS_WIDTH_DP,
-                    )
-                ) {
-                    customFrameInstalled = true
-                }
-            }
             val applyFullscreen = remember(window, windowState) {
                 { full: Boolean ->
                     if (full != isFullscreen) {
@@ -341,13 +352,33 @@ fun main() {
 
             LaunchedEffect(window) {
                 markStartup("window_first_effect")
+                mainWindowRef.value = window
+                window.minimumSize = Dimension(540, 600)
+                // Paint the native AWT frame & content pane dark once so Windows WM_ERASEBKGND never
+                // flashes a white box during maximize/restore before Skiko & MpvRenderCanvas catch up.
+                val darkWindowBg = java.awt.Color(0x0E, 0x10, 0x15)
+                window.background = darkWindowBg
+                window.rootPane.background = darkWindowBg
+                window.layeredPane.background = darkWindowBg
+                window.contentPane.background = darkWindowBg
                 WindowsHwndHelper.applyImmersiveDarkTitleBar(window, dark = true)
-                // Wait until Compose applies the initial WindowState DpSize so startup telemetry
-                // reflects the real opened window dimensions rather than minimumSize (540x600).
+                // Single consolidated Win32 hook pass (includes WM_ERASEBKGND swallow + dark brush +
+                // clip flags + custom borderless frame) before Frame 0 paint.
+                val frameOk = WindowsHwndHelper.applyFladderCustomFrame(
+                    window = window,
+                    titleBarHeightDp = DESKTOP_TITLE_BAR_HEIGHT_DP,
+                    captionButtonsWidthDp = DESKTOP_CAPTION_BUTTONS_WIDTH_DP,
+                )
+                if (!frameOk && isWindowsOs) {
+                    WindowsHwndHelper.applyAntiFlickerFrameFix(window)
+                }
+                customFrameInstalled = frameOk
+                // Wait until Compose applies the initial WindowState DpSize and presents Frame 0.
                 kotlinx.coroutines.yield()
                 androidx.compose.runtime.withFrameNanos { }
                 markStartup("frame0_presented")
                 container.onFirstFrameRendered()
+
                 val scaleX = window.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0
                 val physW = (window.width * scaleX).toInt()
                 val physH = (window.height * scaleX).toInt()
@@ -355,12 +386,29 @@ fun main() {
                     "[Aurefin] active ComposeWindow renderApi=${window.renderApi} " +
                         "logicalSize=${window.width}x${window.height} physicalSize=${physW}x${physH} dpiScale=$scaleX",
                 )
+
                 val aotExitMs = System.getProperty("aurefin.aot.trainingExitMs")?.toLongOrNull()
                 if (aotExitMs != null && aotExitMs > 0L) {
                     delay(aotExitMs)
                     println("[Aurefin] AOT training window elapsed (${aotExitMs}ms), exiting cleanly to finalize cache")
                     container.close()
                     exitApplication()
+                    return@LaunchedEffect
+                }
+
+                // Defer non-Frame-0 Win32 setup (tablet mode polling + touch press-and-hold flags)
+                // until after Frame 0 is on screen, then re-attach SkiaLayer child subclass once.
+                WindowsTabletModeObserver.startMonitoring()
+                WindowsHwndHelper.disableWindowsPressAndHold(window)
+                delay(400L)
+                WindowsHwndHelper.disableWindowsPressAndHold(window)
+                if (WindowsHwndHelper.applyFladderCustomFrame(
+                        window = window,
+                        titleBarHeightDp = DESKTOP_TITLE_BAR_HEIGHT_DP,
+                        captionButtonsWidthDp = DESKTOP_CAPTION_BUTTONS_WIDTH_DP,
+                    )
+                ) {
+                    customFrameInstalled = true
                 }
             }
 
@@ -376,9 +424,11 @@ fun main() {
                 onRegisterKeyEventHandler = { handler -> activeKeyHandler.value = handler },
                 onRegisterGlobalSearchShortcut = { handler -> globalSearchShortcut.value = handler },
                 onExitApplication = {
-                    DesktopRenderApiGuard.markCleanExit()
-                    container.close()
-                    exitApplication()
+                    requestGracefulExit(
+                        ownerWindow = window,
+                        container = container,
+                        exitApplication = ::exitApplication,
+                    )
                 },
                 windowTitleBar = if (customFrameInstalled) {
                     { isPlayerActive ->
@@ -392,11 +442,11 @@ fun main() {
                                 WindowsHwndHelper.toggleMaximizeWindow(window)
                             },
                             onClose = {
-                                WindowsHwndHelper.hideOwnedOverlayForOwner(window)
-                                WindowsHwndHelper.hideOverlayNative(window)
-                                DesktopRenderApiGuard.markCleanExit()
-                                container.close()
-                                exitApplication()
+                                requestGracefulExit(
+                                    ownerWindow = window,
+                                    container = container,
+                                    exitApplication = ::exitApplication,
+                                )
                             },
                         )
                     }

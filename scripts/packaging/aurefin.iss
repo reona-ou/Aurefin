@@ -97,10 +97,23 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [InstallDelete]
-; Clean stale versioned JARs and cross-arch native binaries/ICU data from prior installations on upgrade
+; Clean stale versioned JARs, cross-arch native binaries/ICU data, and old AOT cache on upgrade
 Type: files; Name: "{app}\app\*.jar"
 Type: files; Name: "{app}\app\resources\native\*\*.dll"
 Type: files; Name: "{app}\app\resources\native\*\icudtl.dat"
+Type: files; Name: "{app}\app\aurefin.aot"
+Type: files; Name: "{app}\app\aurefin.aot.tmp"
+Type: files; Name: "{app}\app\aurefin.aotconf"
+Type: files; Name: "{app}\app\Aurefin-aot-train.cfg"
+Type: files; Name: "{app}\Aurefin-aot-train.exe"
+
+[UninstallDelete]
+; Clean user-machine generated JDK 25 AOT cache and any leftover training artifacts
+Type: files; Name: "{app}\app\aurefin.aot"
+Type: files; Name: "{app}\app\aurefin.aot.tmp"
+Type: files; Name: "{app}\app\aurefin.aotconf"
+Type: files; Name: "{app}\app\Aurefin-aot-train.cfg"
+Type: files; Name: "{app}\Aurefin-aot-train.exe"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -110,12 +123,45 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
+; Build machine-specific JDK 25 AOT cache silently in the background right after files are copied
+; (intentionally without `postinstall`, so no "Run powershell.exe" checkbox appears on Finish page).
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\app\resources\build-aot-cache.ps1"" -AppRoot ""{app}"""; Flags: runhidden nowait skipifdoesntexist; Check: ShouldBuildAotCache
 ; Interactive install: offer launch checkbox on finish page
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 ; Silent in-app update (/SILENT only; never /VERYSILENT): relaunch Aurefin automatically after upgrade
 Filename: "{app}\{#AppExeName}"; Flags: nowait postinstall skipifnotsilent; Check: ShouldRelaunchAfterSilentInstall
 
 [Code]
+procedure KillStaleAotTrainer;
+var
+  ResultCode: Integer;
+begin
+  // jpackage launches a parent stub + child JVM pair; /T terminates the full process tree so a
+  // previous background AOT training run never locks files or appears in "Preparing to Install".
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM Aurefin-aot-train.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  KillStaleAotTrainer;
+  Result := True;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  if CurPageID = wpReady then
+  begin
+    KillStaleAotTrainer;
+  end;
+  Result := True;
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  KillStaleAotTrainer;
+  Result := True;
+end;
+
 function IsVerySilent: Boolean;
 var
   I: Integer;
@@ -129,6 +175,11 @@ begin
       Exit;
     end;
   end;
+end;
+
+function ShouldBuildAotCache: Boolean;
+begin
+  Result := (not IsVerySilent) and FileExists(ExpandConstant('{app}\app\resources\build-aot-cache.ps1'));
 end;
 
 function ShouldRelaunchAfterSilentInstall: Boolean;

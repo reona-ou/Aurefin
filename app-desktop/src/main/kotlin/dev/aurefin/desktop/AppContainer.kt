@@ -41,7 +41,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 
-class AppContainer : AurefinAppContainer {
+class AppContainer(
+    private val trainingMode: Boolean = false,
+) : AurefinAppContainer {
     override val memoryProfile: AurefinMemoryProfile = AurefinMemoryProfile.DESKTOP
     private val _memoryTrimEvents = MutableSharedFlow<MemoryTrimLevel>(extraBufferCapacity = 4)
     override val memoryTrimEvents: SharedFlow<MemoryTrimLevel> = _memoryTrimEvents.asSharedFlow()
@@ -59,7 +61,13 @@ class AppContainer : AurefinAppContainer {
     fun isActivelyPlaying(): Boolean =
         playerControllerLazy.isInitialized() && playerController.state.value.isPlaying
 
-    private val managedDatabaseLazy = lazy { AurefinDatabaseFactory.createManaged() }
+    private val managedDatabaseLazy = lazy {
+        if (trainingMode) {
+            AurefinDatabaseFactory.createManaged(path = null)
+        } else {
+            AurefinDatabaseFactory.createManaged()
+        }
+    }
     val database: AurefinDatabase get() = managedDatabaseLazy.value.database
     override val localStore: AurefinLocalStore by lazy { AurefinLocalStore(database) }
 
@@ -176,18 +184,20 @@ class AppContainer : AurefinAppContainer {
         // Skiko D3D12 init, and first-frame Compose layout get full CPU/driver priority.
         appScope.launch(Dispatchers.IO) {
             firstFrameRendered.await()
-            delay(150L)
+            delay(if (trainingMode) 50L else 150L)
             if (closed.get()) return@launch
             runCatching { AurefinImageLoaderFactory.warmUp() }
             runCatching { AurefinColorSchemeCache.warmUp() }
         }
-        appScope.launch(Dispatchers.IO) {
-            firstFrameRendered.await()
-            delay(1200L)
-            if (closed.get()) return@launch
-            runCatching { jellyfinClient.currentHardwareCapabilities() }
-            // Keep libmpv-2.dll strictly on-demand (loaded on first playback behind the 140ms fade-in)
-            // so pure browsing sessions never allocate 30-40 MB of native DLL/JNA memory.
+        if (!trainingMode) {
+            appScope.launch(Dispatchers.IO) {
+                firstFrameRendered.await()
+                delay(1200L)
+                if (closed.get()) return@launch
+                runCatching { jellyfinClient.currentHardwareCapabilities() }
+                // Keep libmpv-2.dll strictly on-demand (loaded on first playback behind the 140ms fade-in)
+                // so pure browsing sessions never allocate 30-40 MB of native DLL/JNA memory.
+            }
         }
     }
 

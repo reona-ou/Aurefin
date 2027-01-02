@@ -5,10 +5,12 @@ import dev.aurefin.core.designsystem.aurefinStrings
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -218,11 +220,13 @@ fun PlayerOsdContent(
                                 // the cursor is stationary never reset the OSD auto-hide timer.
                                 lastMovePos[0] = pos.x
                                 lastMovePos[1] = pos.y
-                            } else if (abs(pos.x - prevX) >= 3f || abs(pos.y - prevY) >= 3f) {
+                            } else if (abs(pos.x - prevX) >= 2f || abs(pos.y - prevY) >= 2f) {
                                 lastMovePos[0] = pos.x
                                 lastMovePos[1] = pos.y
                                 val now = System.currentTimeMillis()
-                                if (now - lastMovePokeMs[0] >= 250L) {
+                                // Never throttle when OSD is hidden / fading out so mouse movement
+                                // wakes controls immediately; only throttle auto-hide resets while visible.
+                                if (!uiState.osdVisible || now - lastMovePokeMs[0] >= 250L) {
                                     lastMovePokeMs[0] = now
                                     controller.pokeOsd()
                                 }
@@ -321,10 +325,14 @@ fun PlayerOsdContent(
                                         controller.pokeUnlockButton()
                                     } else if (uiState.activeDrawer != null) {
                                         controller.closeDrawer()
-                                    } else if (!showControls) {
+                                    } else if (uiState.showShortcutsHelp) {
+                                        controller.closeShortcutsHelp()
+                                    } else if (isTouch && !showControls) {
                                         controller.pokeOsd()
                                     } else if (mpvState.isNativeAvailable) {
                                         controller.togglePlayPause()
+                                    } else {
+                                        controller.pokeOsd()
                                     }
                                 },
                                 onDoubleTap = {
@@ -342,7 +350,15 @@ fun PlayerOsdContent(
         // Top Bar with title & live playback summary (Fladder-style hover-lock)
         AnimatedVisibility(
             visibleState = rememberVisibilityState(showControls),
-            enter = if (AurefinMotionRuntime.reduceMotion) fadeIn(AurefinMotion.slowedTween(160)) else fadeIn(AurefinMotion.slowedTween(130)) + slideInVertically(initialOffsetY = { -it / 4 }, animationSpec = AurefinMotion.slowedTween(150)),
+            enter = if (AurefinMotionRuntime.reduceMotion) {
+                fadeIn(tween(90, easing = AurefinMotion.Curves.EmphasizedDecelerate))
+            } else {
+                fadeIn(tween(90, easing = AurefinMotion.Curves.EmphasizedDecelerate)) +
+                    slideInVertically(
+                        initialOffsetY = { -it / 6 },
+                        animationSpec = tween(120, easing = AurefinMotion.Curves.EmphasizedDecelerate),
+                    )
+            },
             exit = if (AurefinMotionRuntime.reduceMotion) fadeOut(AurefinMotion.slowedTween(120)) else fadeOut(AurefinMotion.slowedTween(110)) + slideOutVertically(targetOffsetY = { -it / 5 }, animationSpec = AurefinMotion.slowedTween(110)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -385,7 +401,8 @@ fun PlayerOsdContent(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val liveInfoSummary = remember(mpvState, uiState.plan, uiState.launch.subtitle, isNarrow) {
+                        val headerStrings = aurefinStrings()
+                        val liveInfoSummary = remember(mpvState, uiState.plan, uiState.launch.subtitle, isNarrow, headerStrings) {
                             buildLiveHeaderSummary(
                                 subtitle = uiState.launch.subtitle,
                                 mpvState = mpvState,
@@ -562,11 +579,11 @@ fun PlayerOsdContent(
         AnimatedVisibility(
             visibleState = rememberVisibilityState(showCenterTransport),
             enter = if (AurefinMotionRuntime.reduceMotion) {
-                fadeIn(AurefinMotion.slowedTween(140))
+                fadeIn(tween(90, easing = AurefinMotion.Curves.EmphasizedDecelerate))
             } else {
-                fadeIn(AurefinMotion.slowedTween(140)) + scaleIn(
-                    initialScale = 0.90f,
-                    animationSpec = AurefinMotion.fastSpatialSpring(),
+                fadeIn(tween(90, easing = AurefinMotion.Curves.EmphasizedDecelerate)) + scaleIn(
+                    initialScale = 0.92f,
+                    animationSpec = tween(120, easing = AurefinMotion.Curves.EmphasizedDecelerate),
                 )
             },
             exit = if (AurefinMotionRuntime.reduceMotion) {
@@ -589,7 +606,9 @@ fun PlayerOsdContent(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (compactCenter) 14.dp else 24.dp),
-                modifier = Modifier.padding(horizontal = 24.dp),
+                // Vertical breathing room prevents AnimatedVisibility's fade/scale saveLayer from
+                // clipping the prominent Play/Pause button's bottom edge, shadow, and spring overshoot.
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
             ) {
                 if (uiState.launch.episodeQueue.size > 1 && !isVeryNarrow) {
                     AurefinExpressiveIconButton(
@@ -800,7 +819,15 @@ fun PlayerOsdContent(
         // Bottom Fladder-Style Edge-to-Edge Cinema Control Bar (hover-locked on desktop)
         AnimatedVisibility(
             visibleState = rememberVisibilityState(mpvState.isNativeAvailable && showControls),
-            enter = if (AurefinMotionRuntime.reduceMotion) fadeIn(AurefinMotion.slowedTween(160)) else fadeIn(AurefinMotion.slowedTween(130)) + slideInVertically(initialOffsetY = { it / 5 }, animationSpec = AurefinMotion.slowedTween(150)),
+            enter = if (AurefinMotionRuntime.reduceMotion) {
+                fadeIn(tween(90, easing = AurefinMotion.Curves.EmphasizedDecelerate))
+            } else {
+                fadeIn(tween(90, easing = AurefinMotion.Curves.EmphasizedDecelerate)) +
+                    slideInVertically(
+                        initialOffsetY = { it / 6 },
+                        animationSpec = tween(120, easing = AurefinMotion.Curves.EmphasizedDecelerate),
+                    )
+            },
             exit = if (AurefinMotionRuntime.reduceMotion) fadeOut(AurefinMotion.slowedTween(120)) else fadeOut(AurefinMotion.slowedTween(110)) + slideOutVertically(targetOffsetY = { it / 6 }, animationSpec = AurefinMotion.slowedTween(110)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1126,9 +1153,12 @@ private fun OsdSystemStatusPill(
 
 @Composable
 private fun rememberVisibilityState(visible: Boolean): MutableTransitionState<Boolean> {
-    // Initialize at false so the very first mount with visible=true also plays `enter` transition
-    val state = remember { MutableTransitionState(false) }
-    SideEffect { state.targetState = visible }
+    // Set targetState immediately so AnimatedVisibility starts entering on Frame 0 (zero blank
+    // initial frame waiting for a post-commit SideEffect to flip targetState).
+    val state = remember {
+        MutableTransitionState(false).apply { targetState = visible }
+    }
+    state.targetState = visible
     return state
 }
 
@@ -1195,7 +1225,7 @@ private fun ExpressivePlayPauseButton(
         animationSpec = AurefinMotion.fastSpatialSpring(),
         label = "playPauseMorphCorner",
     )
-    val shape = RoundedCornerShape(corner)
+    val shape = RoundedCornerShape(corner.coerceIn(0.dp, buttonSize / 2))
 
     Surface(
         shape = shape,
@@ -1213,8 +1243,9 @@ private fun ExpressivePlayPauseButton(
             AnimatedContent(
                 targetState = isPlaying,
                 transitionSpec = {
-                    (fadeIn(AurefinMotion.slowedTween(110)) + scaleIn(initialScale = 0.72f, animationSpec = AurefinMotion.fastSpatialSpring()))
-                        .togetherWith(fadeOut(AurefinMotion.slowedTween(90)) + scaleOut(targetScale = 0.72f, animationSpec = AurefinMotion.slowedTween(90)))
+                    ((fadeIn(AurefinMotion.slowedTween(110)) + scaleIn(initialScale = 0.72f, animationSpec = AurefinMotion.fastSpatialSpring()))
+                        .togetherWith(fadeOut(AurefinMotion.slowedTween(90)) + scaleOut(targetScale = 0.72f, animationSpec = AurefinMotion.slowedTween(90))))
+                        .using(SizeTransform(clip = false))
                 },
                 label = "playPauseIcon",
             ) { playing ->

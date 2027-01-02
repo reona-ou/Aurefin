@@ -26,21 +26,29 @@ class LoginController(
     private val scope: CoroutineScope,
     private val onAuthenticated: (CachedSession) -> Unit,
     initialErrorMessage: String? = null,
+    initialLastServerUrl: String? = null,
 ) {
-    private val _state = MutableStateFlow(LoginUiState(errorMessage = initialErrorMessage))
+    private val _state = MutableStateFlow(
+        LoginUiState(
+            serverUrlInput = initialLastServerUrl?.trim().orEmpty(),
+            errorMessage = initialErrorMessage,
+        ),
+    )
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
 
     private var discoveryJob: Job? = null
     private var quickConnectPollJob: Job? = null
 
     init {
-        scope.launch {
-            val lastUrl = runCatching {
-                localStore.getPreference(AurefinLocalStore.PREF_LAST_SERVER_URL)
-            }.getOrNull()?.trim().orEmpty()
-            if (lastUrl.isNotBlank()) {
-                _state.update { current ->
-                    if (current.serverUrlInput.isBlank()) current.copy(serverUrlInput = lastUrl) else current
+        if (initialLastServerUrl == null) {
+            scope.launch {
+                val lastUrl = runCatching {
+                    localStore.getPreference(AurefinLocalStore.PREF_LAST_SERVER_URL)
+                }.getOrNull()?.trim().orEmpty()
+                if (lastUrl.isNotBlank()) {
+                    _state.update { current ->
+                        if (current.serverUrlInput.isBlank()) current.copy(serverUrlInput = lastUrl) else current
+                    }
                 }
             }
         }
@@ -59,6 +67,7 @@ class LoginController(
     }
 
     fun startLanDiscovery() {
+        if (System.getProperty("aurefin.aot.trainingMode") == "true") return
         discoveryJob?.cancel()
         _state.update { it.copy(isDiscovering = true, errorMessage = null) }
         discoveryJob = scope.launch {

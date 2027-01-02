@@ -29,42 +29,87 @@ enum class JellyfinPlayMethod(val sdkMethod: PlayMethod, val displayLabel: Strin
 
 enum class PlaybackCodecPreference(
     val code: String,
-    val displayLabel: String,
-    val description: String,
-    val badge: String,
+    private val labelZh: String,
+    private val labelEn: String,
+    private val labelJa: String,
+    private val descZh: String,
+    private val descEn: String,
+    private val descJa: String,
+    private val badgeZh: String,
+    private val badgeEn: String,
+    private val badgeJa: String,
     val allowSoftwareDirectPlay: Boolean = false,
 ) {
     AUTO(
         code = "auto",
-        displayLabel = "自动",
-        description = "优先直连原画；需要转码时按客户机与服务端支持依次选择 AV1 → HEVC → AVC",
-        badge = "推荐",
+        labelZh = "自动",
+        labelEn = "Auto",
+        labelJa = "自動",
+        descZh = "优先直连原画；需要转码时按客户机与服务端支持依次选择 AV1 → HEVC → AVC",
+        descEn = "Prefer Direct Play; when transcoding is needed, pick AV1 → HEVC → AVC by support",
+        descJa = "ダイレクト再生を優先し、変換時は対応状況に応じて AV1 → HEVC → AVC を選択",
+        badgeZh = "推荐",
+        badgeEn = "Recommended",
+        badgeJa = "推奨",
     ),
     FORCE_DIRECT(
         code = "direct_force",
-        displayLabel = "强制原画直出",
-        description = "忽略硬解与码率限制直接播放原画，无硬解时自动回落软解",
-        badge = "原画",
+        labelZh = "强制原画直出",
+        labelEn = "Force Direct Play",
+        labelJa = "強制ダイレクト再生",
+        descZh = "忽略硬解与码率限制直接播放原画，无硬解时自动回落软解",
+        descEn = "Play original stream ignoring hardware/bitrate caps; falls back to software decode if needed",
+        descJa = "ハードウェア・ビットレート制限を無視して原画再生（非対応時はソフトデコード）",
+        badgeZh = "原画",
+        badgeEn = "Original",
+        badgeJa = "原画",
         allowSoftwareDirectPlay = true,
     ),
     AV1(
         code = "av1",
-        displayLabel = "AV1",
-        description = "优先直连/转码为 AV1（服务端不支持时自动回落 HEVC / AVC）",
-        badge = "AV1",
+        labelZh = "AV1",
+        labelEn = "AV1",
+        labelJa = "AV1",
+        descZh = "优先直连/转码为 AV1（服务端不支持时自动回落 HEVC / AVC）",
+        descEn = "Prefer AV1 direct play or transcoding (falls back to HEVC / AVC if unsupported)",
+        descJa = "AV1 を優先（サーバー非対応時は HEVC / AVC へ自動フォールバック）",
+        badgeZh = "AV1",
+        badgeEn = "AV1",
+        badgeJa = "AV1",
     ),
     HEVC(
         code = "hevc",
-        displayLabel = "HEVC (H.265)",
-        description = "优先直连/转码为 HEVC（服务端不支持时自动回落 AVC）",
-        badge = "HEVC",
+        labelZh = "HEVC (H.265)",
+        labelEn = "HEVC (H.265)",
+        labelJa = "HEVC (H.265)",
+        descZh = "优先直连/转码为 HEVC（服务端不支持时自动回落 AVC）",
+        descEn = "Prefer HEVC direct play or transcoding (falls back to AVC if unsupported)",
+        descJa = "HEVC を優先（サーバー非対応時は AVC へ自動フォールバック）",
+        badgeZh = "HEVC",
+        badgeEn = "HEVC",
+        badgeJa = "HEVC",
     ),
     H264(
         code = "h264",
-        displayLabel = "AVC (H.264)",
-        description = "优先直连/转码为 H.264（兼容性最佳）",
-        badge = "H.264",
+        labelZh = "AVC (H.264)",
+        labelEn = "AVC (H.264)",
+        labelJa = "AVC (H.264)",
+        descZh = "优先直连/转码为 H.264（兼容性最佳）",
+        descEn = "Prefer H.264 direct play or transcoding for maximum compatibility",
+        descJa = "互換性が最も高い H.264 を優先",
+        badgeZh = "H.264",
+        badgeEn = "H.264",
+        badgeJa = "H.264",
     );
+
+    val displayLabel: String
+        get() = JellyfinI18n.pick(labelZh, labelEn, labelJa)
+
+    val description: String
+        get() = JellyfinI18n.pick(descZh, descEn, descJa)
+
+    val badge: String
+        get() = JellyfinI18n.pick(badgeZh, badgeEn, badgeJa)
 
     companion object {
         fun fromCode(code: String?): PlaybackCodecPreference =
@@ -77,35 +122,56 @@ enum class PlaybackCodecPreference(
 
 enum class PlaybackBitrateLimit(
     val code: String,
-    val displayLabel: String,
-    val description: String,
-    val badge: String,
+    private val labelZh: String,
+    private val labelEn: String,
+    private val labelJa: String,
+    private val descZh: String,
+    private val descEn: String,
+    private val descJa: String,
+    private val badgeZh: String,
+    private val badgeEn: String,
+    private val badgeJa: String,
     val maxBitrateBps: Int,
     val maxHeight: Int? = null,
 ) {
     AUTO(
         code = "auto",
-        displayLabel = "自动（不限）",
-        description = "不限制码率（上限 140 Mbps）",
-        badge = "自动",
+        labelZh = "自动（不限）",
+        labelEn = "Auto (Unlimited)",
+        labelJa = "自動（無制限）",
+        descZh = "不限制码率（上限 140 Mbps）",
+        descEn = "No bitrate cap (up to 140 Mbps)",
+        descJa = "ビットレート制限なし（上限 140 Mbps）",
+        badgeZh = "自动",
+        badgeEn = "Auto",
+        badgeJa = "自動",
         maxBitrateBps = 140_000_000,
     ),
-    LIMIT_120M("120m", "120 Mbps", "", "120M", 120_000_000),
-    LIMIT_100M("100m", "100 Mbps", "", "100M", 100_000_000),
-    LIMIT_80M("80m", "80 Mbps", "", "80M", 80_000_000),
-    LIMIT_60M("60m", "60 Mbps", "", "60M", 60_000_000),
-    LIMIT_40M("40m", "40 Mbps", "", "40M", 40_000_000),
-    LIMIT_30M("30m", "30 Mbps", "", "30M", 30_000_000),
-    LIMIT_20M("20m", "20 Mbps", "", "20M", 20_000_000),
-    LIMIT_16M("16m", "16 Mbps", "", "16M", 16_000_000),
-    LIMIT_12M("12m", "12 Mbps", "", "12M", 12_000_000),
-    LIMIT_10M("10m", "10 Mbps", "", "10M", 10_000_000),
-    LIMIT_8M("8m", "8 Mbps", "", "8M", 8_000_000),
-    LIMIT_6M("6m", "6 Mbps", "", "6M", 6_000_000),
-    LIMIT_4M("4m", "4 Mbps", "", "4M", 4_000_000),
-    LIMIT_3M("3m", "3 Mbps", "", "3M", 3_000_000),
-    LIMIT_2M("2m", "2 Mbps", "", "2M", 2_000_000),
-    LIMIT_1M("1m", "1 Mbps", "", "1M", 1_000_000);
+    LIMIT_120M("120m", "120 Mbps", "120 Mbps", "120 Mbps", "", "", "", "120M", "120M", "120M", 120_000_000),
+    LIMIT_100M("100m", "100 Mbps", "100 Mbps", "100 Mbps", "", "", "", "100M", "100M", "100M", 100_000_000),
+    LIMIT_80M("80m", "80 Mbps", "80 Mbps", "80 Mbps", "", "", "", "80M", "80M", "80M", 80_000_000),
+    LIMIT_60M("60m", "60 Mbps", "60 Mbps", "60 Mbps", "", "", "", "60M", "60M", "60M", 60_000_000),
+    LIMIT_40M("40m", "40 Mbps", "40 Mbps", "40 Mbps", "", "", "", "40M", "40M", "40M", 40_000_000),
+    LIMIT_30M("30m", "30 Mbps", "30 Mbps", "30 Mbps", "", "", "", "30M", "30M", "30M", 30_000_000),
+    LIMIT_20M("20m", "20 Mbps", "20 Mbps", "20 Mbps", "", "", "", "20M", "20M", "20M", 20_000_000),
+    LIMIT_16M("16m", "16 Mbps", "16 Mbps", "16 Mbps", "", "", "", "16M", "16M", "16M", 16_000_000),
+    LIMIT_12M("12m", "12 Mbps", "12 Mbps", "12 Mbps", "", "", "", "12M", "12M", "12M", 12_000_000),
+    LIMIT_10M("10m", "10 Mbps", "10 Mbps", "10 Mbps", "", "", "", "10M", "10M", "10M", 10_000_000),
+    LIMIT_8M("8m", "8 Mbps", "8 Mbps", "8 Mbps", "", "", "", "8M", "8M", "8M", 8_000_000),
+    LIMIT_6M("6m", "6 Mbps", "6 Mbps", "6 Mbps", "", "", "", "6M", "6M", "6M", 6_000_000),
+    LIMIT_4M("4m", "4 Mbps", "4 Mbps", "4 Mbps", "", "", "", "4M", "4M", "4M", 4_000_000),
+    LIMIT_3M("3m", "3 Mbps", "3 Mbps", "3 Mbps", "", "", "", "3M", "3M", "3M", 3_000_000),
+    LIMIT_2M("2m", "2 Mbps", "2 Mbps", "2 Mbps", "", "", "", "2M", "2M", "2M", 2_000_000),
+    LIMIT_1M("1m", "1 Mbps", "1 Mbps", "1 Mbps", "", "", "", "1M", "1M", "1M", 1_000_000);
+
+    val displayLabel: String
+        get() = JellyfinI18n.pick(labelZh, labelEn, labelJa)
+
+    val description: String
+        get() = JellyfinI18n.pick(descZh, descEn, descJa)
+
+    val badge: String
+        get() = JellyfinI18n.pick(badgeZh, badgeEn, badgeJa)
 
     companion object {
         fun fromCode(code: String?): PlaybackBitrateLimit =
@@ -120,45 +186,84 @@ enum class PlaybackBitrateLimit(
 }
 
 enum class PlaybackQualityPreset(
-    val displayLabel: String,
-    val description: String,
-    val badge: String,
+    private val labelZh: String,
+    private val labelEn: String,
+    private val labelJa: String,
+    private val descZh: String,
+    private val descEn: String,
+    private val descJa: String,
+    private val badgeZh: String,
+    private val badgeEn: String,
+    private val badgeJa: String,
     val maxBitrateBps: Int,
     val maxHeight: Int?,
     val allowSoftwareDirectPlay: Boolean,
 ) {
     AUTO_HARDWARE(
-        displayLabel = "自动（按本机硬解能力）",
-        description = "本机硬解支持的格式直出；不支持的格式（如 H.264 10-bit、无硬解 AV1）自动由 Jellyfin 转码",
-        badge = "推荐",
+        labelZh = "自动（按本机硬解能力）",
+        labelEn = "Auto (Hardware Capability)",
+        labelJa = "自動（端末ハードウェア対応）",
+        descZh = "本机硬解支持的格式直出；不支持的格式（如 H.264 10-bit、无硬解 AV1）自动由 Jellyfin 转码",
+        descEn = "Direct Play supported codecs; unsupported formats are automatically transcoded by Jellyfin",
+        descJa = "対応形式はダイレクト再生、非対応形式は Jellyfin が自動変換します",
+        badgeZh = "推荐",
+        badgeEn = "Recommended",
+        badgeJa = "推奨",
         maxBitrateBps = 140_000_000,
         maxHeight = null,
         allowSoftwareDirectPlay = false,
     ),
     DIRECT_PLAY_FORCE(
-        displayLabel = "强制原画直出",
-        description = "所有格式均优先直接播放原画，不支持硬解时自动回落软解",
-        badge = "原画",
+        labelZh = "强制原画直出",
+        labelEn = "Force Direct Play",
+        labelJa = "強制ダイレクト再生",
+        descZh = "所有格式均优先直接播放原画，不支持硬解时自动回落软解",
+        descEn = "Direct Play all formats, falling back to software decoding when unsupported",
+        descJa = "すべての形式を原画再生優先（非対応時はソフトデコード）",
+        badgeZh = "原画",
+        badgeEn = "Original",
+        badgeJa = "原画",
         maxBitrateBps = 140_000_000,
         maxHeight = null,
         allowSoftwareDirectPlay = true,
     ),
     TRANSCODE_1080P_12M(
-        displayLabel = "1080p · 12 Mbps",
-        description = "限制分辨率与码率，超出上限时由 Jellyfin 服务端实时转码",
-        badge = "1080p",
+        labelZh = "1080p · 12 Mbps",
+        labelEn = "1080p · 12 Mbps",
+        labelJa = "1080p · 12 Mbps",
+        descZh = "限制分辨率与码率，超出上限时由 Jellyfin 服务端实时转码",
+        descEn = "Cap resolution and bitrate; Jellyfin transcodes streams above the limit",
+        descJa = "解像度とビットレートを制限し、上限超過時はサーバーでリアルタイム変換",
+        badgeZh = "1080p",
+        badgeEn = "1080p",
+        badgeJa = "1080p",
         maxBitrateBps = 12_000_000,
         maxHeight = 1080,
         allowSoftwareDirectPlay = false,
     ),
     TRANSCODE_720P_6M(
-        displayLabel = "720p · 6 Mbps",
-        description = "省流量/弱网模式，超出上限时由 Jellyfin 服务端实时转码",
-        badge = "720p",
+        labelZh = "720p · 6 Mbps",
+        labelEn = "720p · 6 Mbps",
+        labelJa = "720p · 6 Mbps",
+        descZh = "省流量/弱网模式，超出上限时由 Jellyfin 服务端实时转码",
+        descEn = "Data-saver mode for slower networks; Jellyfin transcodes streams above the limit",
+        descJa = "通信量節約・低速回線モード（上限超過時はサーバーで変換）",
+        badgeZh = "720p",
+        badgeEn = "720p",
+        badgeJa = "720p",
         maxBitrateBps = 6_000_000,
         maxHeight = 720,
         allowSoftwareDirectPlay = false,
-    ),
+    );
+
+    val displayLabel: String
+        get() = JellyfinI18n.pick(labelZh, labelEn, labelJa)
+
+    val description: String
+        get() = JellyfinI18n.pick(descZh, descEn, descJa)
+
+    val badge: String
+        get() = JellyfinI18n.pick(badgeZh, badgeEn, badgeJa)
 }
 
 /**
@@ -188,7 +293,7 @@ data class ClientHardwareDecodeCapabilities(
             if (hevc) add(if (hevc10Bit) "HEVC 10-bit" else "HEVC 8-bit")
             if (av1) add(if (av1Bit10) "AV1 10-bit" else "AV1 8-bit")
             if (vp9) add(if (vp9Bit10) "VP9 10-bit" else "VP9 8-bit")
-        }.joinToString(" / ").ifBlank { "无硬解" }
+        }.joinToString(" / ").ifBlank { JellyfinI18n.pick("无硬解", "Software Only", "ハードウェア非対応") }
         val res = when {
             maxWidth >= 7680 -> "8K"
             maxWidth >= 3840 -> "4K"
@@ -221,35 +326,80 @@ data class JellyfinChapterMarker(
 )
 
 enum class JellyfinMediaSegmentType(
-    val displayLabel: String,
-    val skipActionLabel: String,
-    val autoSkippedToast: String,
+    private val labelZh: String,
+    private val labelEn: String,
+    private val labelJa: String,
+    private val skipZh: String,
+    private val skipEn: String,
+    private val skipJa: String,
+    private val toastZh: String,
+    private val toastEn: String,
+    private val toastJa: String,
 ) {
     INTRO(
-        displayLabel = "片头",
-        skipActionLabel = "跳过片头",
-        autoSkippedToast = "已自动跳过片头",
+        labelZh = "片头",
+        labelEn = "Intro",
+        labelJa = "オープニング",
+        skipZh = "跳过片头",
+        skipEn = "Skip Intro",
+        skipJa = "OP をスキップ",
+        toastZh = "已自动跳过片头",
+        toastEn = "Skipped intro",
+        toastJa = "OP を自動スキップしました",
     ),
     OUTRO(
-        displayLabel = "片尾",
-        skipActionLabel = "跳过片尾",
-        autoSkippedToast = "已自动跳过片尾",
+        labelZh = "片尾",
+        labelEn = "Outro",
+        labelJa = "エンディング",
+        skipZh = "跳过片尾",
+        skipEn = "Skip Outro",
+        skipJa = "ED をスキップ",
+        toastZh = "已自动跳过片尾",
+        toastEn = "Skipped outro",
+        toastJa = "ED を自動スキップしました",
     ),
     RECAP(
-        displayLabel = "前情回顾",
-        skipActionLabel = "跳过前情回顾",
-        autoSkippedToast = "已自动跳过前情回顾",
+        labelZh = "前情回顾",
+        labelEn = "Recap",
+        labelJa = "あらすじ",
+        skipZh = "跳过前情回顾",
+        skipEn = "Skip Recap",
+        skipJa = "あらすじをスキップ",
+        toastZh = "已自动跳过前情回顾",
+        toastEn = "Skipped recap",
+        toastJa = "あらすじを自動スキップしました",
     ),
     PREVIEW(
-        displayLabel = "下集预告",
-        skipActionLabel = "跳过预告",
-        autoSkippedToast = "已自动跳过预告",
+        labelZh = "下集预告",
+        labelEn = "Preview",
+        labelJa = "次回予告",
+        skipZh = "跳过预告",
+        skipEn = "Skip Preview",
+        skipJa = "予告をスキップ",
+        toastZh = "已自动跳过预告",
+        toastEn = "Skipped preview",
+        toastJa = "予告を自動スキップしました",
     ),
     COMMERCIAL(
-        displayLabel = "广告",
-        skipActionLabel = "跳过广告",
-        autoSkippedToast = "已自动跳过广告",
-    ),
+        labelZh = "广告",
+        labelEn = "Commercial",
+        labelJa = "広告",
+        skipZh = "跳过广告",
+        skipEn = "Skip Ad",
+        skipJa = "広告をスキップ",
+        toastZh = "已自动跳过广告",
+        toastEn = "Skipped ad",
+        toastJa = "広告を自動スキップしました",
+    );
+
+    val displayLabel: String
+        get() = JellyfinI18n.pick(labelZh, labelEn, labelJa)
+
+    val skipActionLabel: String
+        get() = JellyfinI18n.pick(skipZh, skipEn, skipJa)
+
+    val autoSkippedToast: String
+        get() = JellyfinI18n.pick(toastZh, toastEn, toastJa)
 }
 
 data class JellyfinMediaSegment(

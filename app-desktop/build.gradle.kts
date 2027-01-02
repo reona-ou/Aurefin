@@ -96,7 +96,7 @@ tasks.named("processResources") {
 
 val enablePackagedAotCache: Boolean = providers.gradleProperty("aurefinEnableAotCache")
     .map { it.equals("true", ignoreCase = true) }
-    .orElse(false)
+    .orElse(true)
     .get()
 
 // Packaged JVM args (clean, zero build-machine paths)
@@ -104,6 +104,7 @@ val aurefinPackagedJvmArgs = buildList {
     val javaMajor = JavaVersion.current().majorVersion.toIntOrNull() ?: 25
     add("-Xms64m")
     add("-Xmx256m")
+    add("-XX:MetaspaceSize=64m")
     add("-XX:+UseG1GC")
     add("-XX:MaxGCPauseMillis=20")
     add("-XX:G1PeriodicGCInterval=15000")
@@ -115,6 +116,7 @@ val aurefinPackagedJvmArgs = buildList {
         if (enablePackagedAotCache) {
             add("-XX:AOTMode=auto")
             add("-XX:AOTCache=\$APPDIR/aurefin.aot")
+            add("-Xlog:aot=off")
         }
     }
     add("-Dskiko.vsync.enabled=true")
@@ -152,6 +154,10 @@ val prepareJpackageNativeResources = tasks.register<Sync>("prepareJpackageNative
             exclude("aurefin-render-bridge.dll", "libEGL.dll", "libGLESv2.dll")
             into("native/$targetNativeSubdir")
         }
+    }
+    val aotHelperScript = rootProject.file("scripts/packaging/build-aot-cache.ps1")
+    if (aotHelperScript.isFile) {
+        from(aotHelperScript)
     }
     doLast {
         val nativeOutDir = destinationDir.resolve("native/$targetNativeSubdir")
@@ -374,6 +380,22 @@ tasks.matching { it.name in setOf("createDistributable", "createReleaseDistribut
                     cfgFile.writeText(filtered.joinToString("\r\n") + "\r\n", Charsets.UTF_8)
                     logger.lifecycle("Removed duplicate plugin-injected -Dskiko.library.path=\$APPDIR from ${cfgFile.absolutePath}")
                 }
+                // Compose Desktop also unpacks skiko-windows-*.dll and icudtl.dat directly into app/,
+                // duplicating our pre-extracted copies in app/resources/native/<arch> (~16.4 MB).
+                val appDir = cfgFile.parentFile
+                val stagedSkiko = appDir.resolve("resources/native/$targetNativeSubdir/skiko-windows-$targetArchSlug.dll")
+                val stagedIcu = appDir.resolve("resources/native/$targetNativeSubdir/icudtl.dat")
+                if (stagedSkiko.isFile && stagedIcu.isFile) {
+                    val removed = mutableListOf<String>()
+                    appDir.listFiles()?.forEach { f ->
+                        if (f.isFile && (f.name == "icudtl.dat" || (f.name.startsWith("skiko-windows-") && f.name.endsWith(".dll")))) {
+                            if (f.delete()) removed.add(f.name)
+                        }
+                    }
+                    if (removed.isNotEmpty()) {
+                        logger.lifecycle("Removed duplicate root Skiko runtime files from ${appDir.absolutePath}: ${removed.joinToString(", ")}")
+                    }
+                }
             }
         }
     }
@@ -394,7 +416,7 @@ afterEvaluate {
     val runTask = tasks.named("run", JavaExec::class.java).get()
     runTask.setJvmArgs(
         runTask.jvmArgs.orEmpty().filterNot { arg ->
-            arg.contains("\$APPDIR") || arg.startsWith("-XX:AOTMode=")
+            arg.contains("\$APPDIR") || arg.startsWith("-XX:AOTMode=") || arg.startsWith("-Xlog:aot=")
         },
     )
 }

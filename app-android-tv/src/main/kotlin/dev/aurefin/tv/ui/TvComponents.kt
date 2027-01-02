@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.aurefin.core.database.CachedLibraryView
 import dev.aurefin.core.database.CachedMediaItem
+import dev.aurefin.core.designsystem.AurefinStrings
 import dev.aurefin.core.image.AurefinBackdropImage
 import dev.aurefin.core.image.AurefinPosterImage
 import java.util.Locale
@@ -776,6 +777,12 @@ private val TV_OVERVIEW_MULTI_SPACE_REGEX = Regex(" {2,}")
  * Collapses server paragraph line breaks (`\r\n` / `\n\n`) into single spaces so `maxLines`
  * truncation never lands on an empty line and renders an orphaned `…` line.
  */
+internal fun AurefinStrings.tvPick(zh: String, en: String, ja: String): String = when (close) {
+    "Close" -> en
+    "閉じる" -> ja
+    else -> zh
+}
+
 internal fun normalizeTvOverview(raw: String): String =
     raw.replace(TV_OVERVIEW_LINE_BREAK_REGEX, " ")
         .replace(TV_OVERVIEW_MULTI_SPACE_REGEX, " ")

@@ -3,8 +3,10 @@ package dev.aurefin.tv.ui
 import android.view.SurfaceView
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
@@ -66,7 +68,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -80,6 +83,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.aurefin.core.database.CachedSession
+import dev.aurefin.core.designsystem.AurefinStrings
+import dev.aurefin.core.designsystem.aurefinStrings
 import dev.aurefin.core.jellyfin.JellyfinMediaSegmentType
 import dev.aurefin.core.jellyfin.JellyfinPlayMethod
 import dev.aurefin.core.jellyfin.JellyfinPlaybackPlan
@@ -89,6 +94,7 @@ import dev.aurefin.core.player.PlayerEngineState
 import dev.aurefin.core.player.PlayerStatsState
 import dev.aurefin.core.player.PlayerTimeState
 import dev.aurefin.core.player.computeFittedVideoBounds
+import dev.aurefin.core.player.android.AndroidSubtitleRegion
 import dev.aurefin.core.player.android.Media3PlayerController
 import dev.aurefin.feature.player.PlayerLaunchInput
 import dev.aurefin.feature.player.PlayerSessionController
@@ -126,6 +132,8 @@ fun TvPlayerScreen(
     onExit: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val strings = aurefinStrings()
+    val ps = strings.player
     val media3Controller: Media3PlayerController = container.media3Controller
 
     val playerController = remember(session.serverId, launch.itemId) {
@@ -336,43 +344,81 @@ fun TvPlayerScreen(
                             )
                         }
                     },
-                    modifier = fittedVideoModifier
-                        .clipToBounds()
-                        .graphicsLayer { translationY = -assLiftPx },
+                    update = { view -> view.setBottomLiftPx(assLiftPx) },
+                    modifier = fittedVideoModifier.clipToBounds(),
                 )
             } else if (subtitleCues.isNotEmpty()) {
-                // Standard text subtitles (SRT / VTT / etc.): bottom-only OSD avoidance so short screens
-                // never crush subtitles with symmetric top+bottom padding.
-                val bottomPadDp = if (osdVisible) {
-                    minOf(156f, maxHeight.value * 0.36f).dp
-                } else {
-                    maxOf(videoBounds.bottomInset + 24f, 36f).dp
-                }
+                // Split text & bitmap cues by vertical region so TOP and CENTER cues stay anchored
+                // while ONLY bottom cues smoothly lift above the TV OSD.
+                val baseBottomDp = maxOf(videoBounds.bottomInset + 24f, 36f)
+                val bottomPadDp by animateDpAsState(
+                    targetValue = if (osdVisible) {
+                        maxOf(baseBottomDp, minOf(156f, maxHeight.value * 0.36f)).dp
+                    } else {
+                        baseBottomDp.dp
+                    },
+                    label = "tvBottomSubtitlePadding",
+                )
+                val topPadDp = maxOf(videoBounds.topInset + 20f, 24f).dp
                 val sidePadDp = maxOf(videoBounds.leftInset + 32f, 48f).dp
                 val subtitleFontSize = if (maxHeight < 450.dp) 20.sp else 24.sp
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(start = sidePadDp, end = sidePadDp, top = 24.dp, bottom = bottomPadDp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    subtitleCues.forEach { cue ->
-                        val text = cue.text?.takeIf { it.isNotBlank() } ?: return@forEach
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.58f),
-                            shape = RoundedCornerShape(8.dp),
-                        ) {
-                            Text(
-                                text = text,
-                                color = Color.White,
-                                fontSize = subtitleFontSize,
-                                fontWeight = FontWeight.Medium,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            )
-                        }
+
+                val bitmapCues = subtitleCues.filter { it.bitmap != null }
+                val textCues = subtitleCues.filter { !it.text.isNullOrBlank() }
+                val topCues = textCues.filter { it.region == AndroidSubtitleRegion.TOP }
+                val centerCues = textCues.filter { it.region == AndroidSubtitleRegion.CENTER }
+                val bottomCues = textCues.filter { it.region == AndroidSubtitleRegion.BOTTOM }
+
+                for (cue in bitmapCues) {
+                    val bmp = cue.bitmap ?: continue
+                    val widthFrac = (cue.sizeFraction ?: 0.85f).coerceIn(0.15f, 1f)
+                    val align = when (cue.region) {
+                        AndroidSubtitleRegion.TOP -> Alignment.TopCenter
+                        AndroidSubtitleRegion.CENTER -> Alignment.Center
+                        AndroidSubtitleRegion.BOTTOM -> Alignment.BottomCenter
                     }
+                    val padMod = when (cue.region) {
+                        AndroidSubtitleRegion.TOP -> Modifier.padding(top = topPadDp, start = sidePadDp, end = sidePadDp)
+                        AndroidSubtitleRegion.CENTER -> Modifier.padding(start = sidePadDp, end = sidePadDp)
+                        AndroidSubtitleRegion.BOTTOM -> Modifier.padding(bottom = bottomPadDp, start = sidePadDp, end = sidePadDp)
+                    }
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .align(align)
+                            .then(padMod)
+                            .fillMaxWidth(widthFrac),
+                    )
+                }
+
+                if (topCues.isNotEmpty()) {
+                    TvSubtitleCueStack(
+                        cues = topCues,
+                        subtitleFontSize = subtitleFontSize,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(start = sidePadDp, end = sidePadDp, top = topPadDp),
+                    )
+                }
+                if (centerCues.isNotEmpty()) {
+                    TvSubtitleCueStack(
+                        cues = centerCues,
+                        subtitleFontSize = subtitleFontSize,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(start = sidePadDp, end = sidePadDp),
+                    )
+                }
+                if (bottomCues.isNotEmpty()) {
+                    TvSubtitleCueStack(
+                        cues = bottomCues,
+                        subtitleFontSize = subtitleFontSize,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(start = sidePadDp, end = sidePadDp, bottom = bottomPadDp),
+                    )
                 }
             }
         }
@@ -409,7 +455,7 @@ fun TvPlayerScreen(
                             strokeWidth = 3.dp,
                         )
                         Text(
-                            text = if (uiState.isLoadingPlan) "正在准备播放…" else "缓冲中…",
+                            text = if (uiState.isLoadingPlan) ps.negotiatingDirectPlay else ps.bufferingHwStream,
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White,
                         )
@@ -462,11 +508,11 @@ fun TvPlayerScreen(
 
             if (activeSegment != null && activeDrawer == null) {
                 val baseLabel = if (activeSegment.type == JellyfinMediaSegmentType.OUTRO && uiState.hasNextEpisode) {
-                    "跳过片尾 · 下一集"
+                    strings.tvPick("跳过片尾 · 下一集", "Skip Outro · Next", "ED をスキップ・次へ")
                 } else {
                     activeSegment.type.skipActionLabel
                 }
-                val skipLabel = if (!osdVisible) "$baseLabel (确认)" else baseLabel
+                val skipLabel = if (!osdVisible) "$baseLabel (${strings.tvPick("确认", "OK", "決定")})" else baseLabel
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -536,9 +582,9 @@ fun TvPlayerScreen(
                                 uiState.plan?.let { plan ->
                                     val delivery = plan.streamContainer ?: plan.container
                                     val label = if (!delivery.isNullOrBlank()) {
-                                        "${plan.playMethod.tvDisplayLabel()} · $delivery"
+                                        "${plan.playMethod.tvDisplayLabel(strings)} · $delivery"
                                     } else {
-                                        plan.playMethod.tvDisplayLabel()
+                                        plan.playMethod.tvDisplayLabel(strings)
                                     }
                                     add(label)
                                 }
@@ -547,7 +593,7 @@ fun TvPlayerScreen(
                                 }
                                 engineState.videoCodec?.takeIf { it.isNotBlank() }?.let { add(it.uppercase(Locale.US)) }
                                 if (container.maxDirectPlayHeight != null) {
-                                    add("上限 ${container.maxDirectPlayHeight}p")
+                                    add(strings.tvPick("上限 ${container.maxDirectPlayHeight}p", "Max ${container.maxDirectPlayHeight}p", "上限 ${container.maxDirectPlayHeight}p"))
                                 }
                                 if (hasActiveAss) add("ASS")
                             }.joinToString("  ·  ")
@@ -655,7 +701,7 @@ fun TvPlayerScreen(
                             horizontalArrangement = Arrangement.spacedBy(if (isCompactTv) 6.dp else 10.dp),
                         ) {
                             TvButton(
-                                label = if (engineState.isPlaying) "暂停" else "播放",
+                                label = if (engineState.isPlaying) ps.pause else ps.play,
                                 icon = if (engineState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 primary = true,
                                 compact = true,
@@ -668,7 +714,7 @@ fun TvPlayerScreen(
                             )
                             TvButton(
                                 label = if (isCompactTv) "" else "-10s",
-                                contentDescription = "快退 10 秒",
+                                contentDescription = ps.rewind10Cd,
                                 icon = Icons.Rounded.FastRewind,
                                 compact = true,
                                 dense = isCompactTv,
@@ -679,7 +725,7 @@ fun TvPlayerScreen(
                             )
                             TvButton(
                                 label = if (isCompactTv) "" else "+10s",
-                                contentDescription = "快进 10 秒",
+                                contentDescription = ps.forward10Cd,
                                 icon = Icons.Rounded.FastForward,
                                 compact = true,
                                 dense = isCompactTv,
@@ -690,8 +736,8 @@ fun TvPlayerScreen(
                             )
                             if (uiState.hasPreviousEpisode) {
                                 TvButton(
-                                    label = if (isCompactTv) "" else "上一集",
-                                    contentDescription = "上一集",
+                                    label = if (isCompactTv) "" else ps.prevEpisodeCd,
+                                    contentDescription = ps.prevEpisodeCd,
                                     icon = Icons.Rounded.SkipPrevious,
                                     compact = true,
                                     dense = isCompactTv,
@@ -703,8 +749,8 @@ fun TvPlayerScreen(
                             }
                             if (uiState.hasNextEpisode) {
                                 TvButton(
-                                    label = if (isCompactTv) "" else "下一集",
-                                    contentDescription = "下一集",
+                                    label = if (isCompactTv) "" else ps.nextEpisodeCd,
+                                    contentDescription = ps.nextEpisodeCd,
                                     icon = Icons.Rounded.SkipNext,
                                     compact = true,
                                     dense = isCompactTv,
@@ -716,7 +762,7 @@ fun TvPlayerScreen(
                             }
                             Spacer(Modifier.weight(1f))
                             TvButton(
-                                label = "音轨",
+                                label = strings.tvPick("音轨", "Audio", "音声"),
                                 icon = Icons.Rounded.Audiotrack,
                                 compact = true,
                                 dense = isCompactTv,
@@ -727,7 +773,7 @@ fun TvPlayerScreen(
                                 modifier = Modifier.focusRequester(audioButtonRequester),
                             )
                             TvButton(
-                                label = "字幕",
+                                label = strings.tvPick("字幕", "Subtitles", "字幕"),
                                 icon = Icons.Rounded.Subtitles,
                                 compact = true,
                                 dense = isCompactTv,
@@ -738,7 +784,7 @@ fun TvPlayerScreen(
                                 modifier = Modifier.focusRequester(subtitleButtonRequester),
                             )
                             TvButton(
-                                label = "画质",
+                                label = strings.tvPick("画质", "Quality", "画質"),
                                 icon = Icons.Rounded.Tune,
                                 compact = true,
                                 dense = isCompactTv,
@@ -760,8 +806,8 @@ fun TvPlayerScreen(
                                 modifier = Modifier.focusRequester(speedButtonRequester),
                             )
                             TvButton(
-                                label = if (isCompactTv) "" else "统计",
-                                contentDescription = "切换播放统计",
+                                label = if (isCompactTv) "" else ps.infoLabel,
+                                contentDescription = ps.infoCd,
                                 icon = Icons.Rounded.Info,
                                 primary = uiState.showStatsOverlay,
                                 compact = true,
@@ -773,8 +819,8 @@ fun TvPlayerScreen(
                                 modifier = Modifier.focusRequester(statsButtonRequester),
                             )
                             TvButton(
-                                label = if (isCompactTv) "" else "退出",
-                                contentDescription = "退出播放",
+                                label = if (isCompactTv) "" else strings.back,
+                                contentDescription = strings.back,
                                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                 compact = true,
                                 dense = isCompactTv,
@@ -805,12 +851,12 @@ fun TvPlayerScreen(
                 ) {
                     Text(
                         text = when (mode) {
-                            TvPlayerDrawerMode.AUDIO -> "选择音轨"
-                            TvPlayerDrawerMode.SUBTITLE -> "选择字幕"
-                            TvPlayerDrawerMode.SPEED -> "播放倍速"
-                            TvPlayerDrawerMode.QUALITY -> "画质与服务端转码"
-                            TvPlayerDrawerMode.QUALITY_CODEC -> "编码方式"
-                            TvPlayerDrawerMode.QUALITY_BITRATE -> "码率上限"
+                            TvPlayerDrawerMode.AUDIO -> strings.tvPick("选择音轨", "Select Audio", "音声トラックを選択")
+                            TvPlayerDrawerMode.SUBTITLE -> strings.tvPick("选择字幕", "Select Subtitles", "字幕を選択")
+                            TvPlayerDrawerMode.SPEED -> strings.tvPick("播放倍速", "Playback Speed", "再生速度")
+                            TvPlayerDrawerMode.QUALITY -> strings.tvPick("画质与服务端转码", "Quality & Transcoding", "画質とトランスコード")
+                            TvPlayerDrawerMode.QUALITY_CODEC -> strings.tvPick("编码方式", "Video Codec", "ビデオコーデック")
+                            TvPlayerDrawerMode.QUALITY_BITRATE -> strings.tvPick("码率上限", "Bitrate Limit", "最大ビットレート")
                         },
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -828,7 +874,7 @@ fun TvPlayerScreen(
                                 items(trackState.audioTracks, key = { it.id }) { track ->
                                     val selected = track.id == trackState.activeAudioId
                                     val label = buildString {
-                                        append(track.title.ifBlank { "音轨 ${track.id}" })
+                                        append(track.title.ifBlank { strings.tvPick("音轨 ${track.id}", "Audio ${track.id}", "音声 ${track.id}") })
                                         track.language?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
                                     }
                                     TvChip(
@@ -856,7 +902,7 @@ fun TvPlayerScreen(
                                 item(key = "sub_off") {
                                     val offSelected = trackState.activeSubtitleId == null
                                     TvChip(
-                                        label = "关闭字幕",
+                                        label = strings.tvPick("关闭字幕", "Subtitles Off", "字幕オフ"),
                                         selected = offSelected,
                                         onClick = {
                                             playerController.selectSubtitleTrack(null)
@@ -871,7 +917,7 @@ fun TvPlayerScreen(
                                 items(trackState.subtitleTracks, key = { it.id }) { track ->
                                     val selected = track.id == trackState.activeSubtitleId
                                     val label = buildString {
-                                        append(track.title.ifBlank { "字幕 ${track.id}" })
+                                        append(track.title.ifBlank { strings.tvPick("字幕 ${track.id}", "Subtitle ${track.id}", "字幕 ${track.id}") })
                                         track.language?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
                                         if (track.isAssOrSsa) append(" · ASS")
                                     }
@@ -914,7 +960,7 @@ fun TvPlayerScreen(
                                 val forceDirect = uiState.codecPreference == PlaybackCodecPreference.FORCE_DIRECT
                                 item(key = "quality_auto") {
                                     TvChip(
-                                        label = "自动（直连 → AV1 → HEVC → AVC）",
+                                        label = strings.tvPick("自动（直连 → AV1 → HEVC → AVC）", "Auto (Direct → AV1 → HEVC → AVC)", "自動（ダイレクト → AV1 → HEVC → AVC）"),
                                         selected = isAuto,
                                         onClick = {
                                             playerController.resetTranscodeToAuto()
@@ -928,7 +974,7 @@ fun TvPlayerScreen(
                                 }
                                 item(key = "quality_codec") {
                                     TvChip(
-                                        label = "编码方式 · ${uiState.codecPreference.displayLabel}",
+                                        label = "${strings.tvPick("编码方式", "Codec", "コーデック")} · ${uiState.codecPreference.displayLabel}",
                                         selected = uiState.codecPreference != PlaybackCodecPreference.AUTO,
                                         onClick = { activeDrawer = TvPlayerDrawerMode.QUALITY_CODEC },
                                         modifier = Modifier.fillMaxWidth(),
@@ -936,9 +982,9 @@ fun TvPlayerScreen(
                                 }
                                 item(key = "quality_bitrate") {
                                     val label = if (forceDirect) {
-                                        "码率上限 · 已忽略（原画直出）"
+                                        strings.tvPick("码率上限 · 已忽略（原画直出）", "Bitrate Limit · Ignored (Direct Play)", "最大ビットレート · 無視（原画再生）")
                                     } else {
-                                        "码率上限 · ${uiState.bitrateLimit.displayLabel}"
+                                        "${strings.tvPick("码率上限", "Bitrate Limit", "最大ビットレート")} · ${uiState.bitrateLimit.displayLabel}"
                                     }
                                     TvChip(
                                         label = label,
@@ -954,7 +1000,7 @@ fun TvPlayerScreen(
                                 if (uiState.hardwareCapabilitiesSummary.isNotBlank()) {
                                     item(key = "quality_hw_caps") {
                                         Text(
-                                            text = "本机硬解：${uiState.hardwareCapabilitiesSummary}",
+                                            text = "${strings.tvPick("本机硬解：", "HW Decode: ", "端末デコード: ")}${uiState.hardwareCapabilitiesSummary}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
@@ -967,8 +1013,8 @@ fun TvPlayerScreen(
                                 items(PlaybackCodecPreference.entries, key = { it.code }) { pref ->
                                     val selected = uiState.codecPreference == pref
                                     val hwHint = when (pref) {
-                                        PlaybackCodecPreference.AV1 -> if (uiState.hardwareCapabilities.av1) " (硬解)" else " (无硬解)"
-                                        PlaybackCodecPreference.HEVC -> if (uiState.hardwareCapabilities.hevc) " (硬解)" else " (无硬解)"
+                                        PlaybackCodecPreference.AV1 -> if (uiState.hardwareCapabilities.av1) strings.tvPick(" (硬解)", " (HW)", " (HW)") else strings.tvPick(" (无硬解)", " (SW)", " (SW)")
+                                        PlaybackCodecPreference.HEVC -> if (uiState.hardwareCapabilities.hevc) strings.tvPick(" (硬解)", " (HW)", " (HW)") else strings.tvPick(" (无硬解)", " (SW)", " (SW)")
                                         else -> ""
                                     }
                                     TvChip(
@@ -1007,7 +1053,7 @@ fun TvPlayerScreen(
                     }
 
                     TvButton(
-                        label = if (mode == TvPlayerDrawerMode.QUALITY_CODEC || mode == TvPlayerDrawerMode.QUALITY_BITRATE) "返回" else "关闭",
+                        label = if (mode == TvPlayerDrawerMode.QUALITY_CODEC || mode == TvPlayerDrawerMode.QUALITY_BITRATE) strings.back else strings.close,
                         onClick = {
                             activeDrawer = when (mode) {
                                 TvPlayerDrawerMode.QUALITY_CODEC,
@@ -1024,6 +1070,36 @@ fun TvPlayerScreen(
 }
 
 @Composable
+private fun TvSubtitleCueStack(
+    cues: List<dev.aurefin.core.player.android.AndroidSubtitleCue>,
+    subtitleFontSize: androidx.compose.ui.unit.TextUnit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        cues.forEach { cue ->
+            val text = cue.text?.takeIf { it.isNotBlank() } ?: return@forEach
+            Surface(
+                color = Color.Black.copy(alpha = 0.58f),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text(
+                    text = text,
+                    color = Color.White,
+                    fontSize = subtitleFontSize,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun TvPlayerStatsCard(
     stats: PlayerStatsState,
     timeState: PlayerTimeState,
@@ -1031,6 +1107,7 @@ private fun TvPlayerStatsCard(
     engineState: PlayerEngineState,
     modifier: Modifier = Modifier,
 ) {
+    val ps = aurefinStrings().player
     val resolutionText = when {
         stats.videoWidth > 0 && stats.videoHeight > 0 -> "${stats.videoWidth}×${stats.videoHeight}"
         !plan?.videoResolution.isNullOrBlank() -> plan.videoResolution.orEmpty()
@@ -1051,7 +1128,7 @@ private fun TvPlayerStatsCard(
         val activeFps = if (stats.estimatedFps > 0.5) stats.estimatedFps else stats.containerFps
         append(if (activeFps > 0.5) String.format(Locale.US, "%.2f fps", activeFps) else "-")
         if (stats.displayFps > 1.0) {
-            append(String.format(Locale.US, " (屏 %.1f Hz)", stats.displayFps))
+            append(String.format(Locale.US, ps.displayHzFormat, stats.displayFps))
         }
     }
 
@@ -1060,15 +1137,15 @@ private fun TvPlayerStatsCard(
     val videoBitrateText: String
     when {
         stats.videoBitrateBps > 0L -> {
-            videoBitrateLabel = if (stats.videoBitrateIsMuxed) "复用流码率 (HLS)" else "实时视频码率"
+            videoBitrateLabel = if (stats.videoBitrateIsMuxed) ps.bitrateMuxedHls else ps.bitrateLiveVideo
             videoBitrateText = String.format(Locale.US, "%.2f Mbps", stats.videoBitrateBps / 1_000_000.0)
         }
         fallbackSourceVideoBps > 0L -> {
-            videoBitrateLabel = "视频码率 (源)"
+            videoBitrateLabel = ps.bitrateSourceVideo
             videoBitrateText = String.format(Locale.US, "%.2f Mbps", fallbackSourceVideoBps / 1_000_000.0)
         }
         else -> {
-            videoBitrateLabel = "实时视频码率"
+            videoBitrateLabel = ps.bitrateLiveVideo
             videoBitrateText = "-"
         }
     }
@@ -1092,7 +1169,7 @@ private fun TvPlayerStatsCard(
         val fallbackAudioBps = plan?.sourceAudioBitrateBps()
         when {
             effectiveAudioBps != null -> add("${effectiveAudioBps / 1000} kbps")
-            fallbackAudioBps != null -> add("${fallbackAudioBps / 1000} kbps (源)")
+            fallbackAudioBps != null -> add("${fallbackAudioBps / 1000} kbps${ps.sourceSuffix}")
         }
     }.joinToString(" · ").ifBlank { "-" }
 
@@ -1109,20 +1186,20 @@ private fun TvPlayerStatsCard(
             modifier = Modifier.padding(16.dp),
         ) {
             Text(
-                text = "播放统计信息",
+                text = ps.statsTitle,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White,
             )
-            TvStatsRow("传输 / 容器", plan?.transportContainerLabel ?: "-", labelColor, valueColor)
-            TvStatsRow("渲染 / 硬解", "${engineState.backendName} · ${stats.hwdecCurrent}", labelColor, valueColor)
-            TvStatsRow("视频规格", "$resolutionText ($codecText)", labelColor, valueColor)
-            TvStatsRow("动态范围 / 色域", colorText, labelColor, valueColor)
-            TvStatsRow("帧率 / 刷新率", fpsText, labelColor, valueColor)
+            TvStatsRow(ps.statsTransportContainer, plan?.transportContainerLabel ?: "-", labelColor, valueColor)
+            TvStatsRow(ps.statsRenderHwdec, "${engineState.backendName} · ${stats.hwdecCurrent}", labelColor, valueColor)
+            TvStatsRow(ps.statsVideoSpecs, "$resolutionText ($codecText)", labelColor, valueColor)
+            TvStatsRow(ps.statsColorRange, colorText, labelColor, valueColor)
+            TvStatsRow(ps.statsFpsRefresh, fpsText, labelColor, valueColor)
             TvStatsRow(videoBitrateLabel, videoBitrateText, labelColor, valueColor)
-            TvStatsRow("音频流", audioText, labelColor, valueColor)
-            TvStatsRow("丢帧 (VO / 解码)", "${stats.droppedFramesVo} / ${stats.droppedFramesDecoder}", labelColor, valueColor)
-            TvStatsRow("网络缓冲", String.format(Locale.US, "%.1f 秒", timeState.bufferedSeconds.coerceAtLeast(0.0)), labelColor, valueColor)
+            TvStatsRow(ps.statsAudioStream, audioText, labelColor, valueColor)
+            TvStatsRow(ps.statsDroppedFrames, "${stats.droppedFramesVo} / ${stats.droppedFramesDecoder}", labelColor, valueColor)
+            TvStatsRow(ps.statsBuffer, String.format(Locale.US, ps.secondsFormat, timeState.bufferedSeconds.coerceAtLeast(0.0)), labelColor, valueColor)
         }
     }
 }
@@ -1156,10 +1233,10 @@ private fun TvStatsRow(
     }
 }
 
-private fun JellyfinPlayMethod.tvDisplayLabel(): String = when (this) {
-    JellyfinPlayMethod.DIRECT_PLAY -> "原画直出"
-    JellyfinPlayMethod.DIRECT_STREAM -> "直接串流"
-    JellyfinPlayMethod.TRANSCODE -> "服务端转码"
+private fun JellyfinPlayMethod.tvDisplayLabel(strings: AurefinStrings): String = when (this) {
+    JellyfinPlayMethod.DIRECT_PLAY -> strings.tvPick("原画直出", "Direct Play", "ダイレクト再生")
+    JellyfinPlayMethod.DIRECT_STREAM -> strings.tvPick("直接串流", "Direct Stream", "ダイレクトストリーム")
+    JellyfinPlayMethod.TRANSCODE -> strings.tvPick("服务端转码", "Transcode", "トランスコード")
 }
 
 private fun formatTvTime(seconds: Double): String {

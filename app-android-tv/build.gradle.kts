@@ -39,8 +39,8 @@ android {
         applicationId = "dev.aurefin.tv"
         minSdk = 33
         targetSdk = 36
-        versionCode = providers.gradleProperty("aurefinVersionCode").map(String::toInt).orElse(8).get()
-        versionName = providers.gradleProperty("aurefinVersion").orElse("0.4.2").get()
+        versionCode = providers.gradleProperty("aurefinVersionCode").map(String::toInt).orElse(9).get()
+        versionName = providers.gradleProperty("aurefinVersion").orElse("0.4.3").get()
     }
 
     splits {

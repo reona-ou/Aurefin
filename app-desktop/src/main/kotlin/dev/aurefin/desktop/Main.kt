@@ -49,8 +49,29 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
+private val VALID_RENDER_APIS = setOf("DIRECT3D", "OPENGL", "SOFTWARE")
+
+/**
+ * Parses `<API>|<appVersion>` from `render-api.override`.
+ * Legacy unversioned files (e.g. plain `OPENGL`) or overrides written by an older Aurefin release
+ * return `null` so upgrades automatically retry hardware `DIRECT3D` instead of staying pinned to
+ * `OPENGL` forever after a single historical unclean exit.
+ */
+internal fun parseVersionedRenderApiOverride(raw: String?, currentVersion: String): String? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    val parts = trimmed.split('|', limit = 2)
+    if (parts.size != 2) return null
+    val api = parts[0].trim().uppercase(Locale.US)
+    val savedVersion = parts[1].trim()
+    if (api !in VALID_RENDER_APIS || savedVersion != currentVersion.trim()) return null
+    return api
+}
+
+internal fun formatVersionedRenderApiOverride(api: String, currentVersion: String): String =
+    "${api.trim().uppercase(Locale.US)}|${currentVersion.trim()}"
+
 private object DesktopRenderApiGuard {
-    private val VALID_APIS = setOf("DIRECT3D", "OPENGL", "SOFTWARE")
     private val appDataDir: Path by lazy {
         val localAppData = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
         if (localAppData != null) {
@@ -62,21 +83,21 @@ private object DesktopRenderApiGuard {
     private val lockFile: Path by lazy { appDataDir.resolve("render-session.lock") }
     private val fallbackFile: Path by lazy { appDataDir.resolve("render-api.override") }
 
-    fun resolveAndArm(): String {
+    fun resolveAndArm(currentVersion: String = AurefinBuildInfo.version): String {
         val explicit = System.getProperty("aurefin.renderApi")
-            ?.trim()?.uppercase(Locale.US)?.takeIf { it in VALID_APIS }
+            ?.trim()?.uppercase(Locale.US)?.takeIf { it in VALID_RENDER_APIS }
             ?: System.getenv("SKIKO_RENDER_API")
-                ?.trim()?.uppercase(Locale.US)?.takeIf { it in VALID_APIS }
+                ?.trim()?.uppercase(Locale.US)?.takeIf { it in VALID_RENDER_APIS }
             ?: System.getProperty("skiko.renderApi")
-                ?.trim()?.uppercase(Locale.US)?.takeIf { it in VALID_APIS }
+                ?.trim()?.uppercase(Locale.US)?.takeIf { it in VALID_RENDER_APIS }
 
-        val savedOverride = runCatching {
-            if (Files.isRegularFile(fallbackFile)) {
-                Files.readString(fallbackFile).trim().uppercase(Locale.US).takeIf { it in VALID_APIS }
-            } else {
-                null
-            }
+        val rawOverride = runCatching {
+            if (Files.isRegularFile(fallbackFile)) Files.readString(fallbackFile) else null
         }.getOrNull()
+        val savedOverride = parseVersionedRenderApiOverride(rawOverride, currentVersion)
+        if (rawOverride != null && savedOverride == null) {
+            runCatching { Files.deleteIfExists(fallbackFile) }
+        }
 
         var chosen = explicit ?: savedOverride ?: "DIRECT3D"
 
@@ -84,7 +105,7 @@ private object DesktopRenderApiGuard {
         // bypassing shutdown hooks), step down automatically to a safer Skiko backend.
         val previousUncleanApi = runCatching {
             if (Files.isRegularFile(lockFile)) {
-                Files.readString(lockFile).trim().uppercase(Locale.US).takeIf { it in VALID_APIS }
+                Files.readString(lockFile).trim().uppercase(Locale.US).takeIf { it in VALID_RENDER_APIS }
             } else {
                 null
             }
@@ -98,12 +119,12 @@ private object DesktopRenderApiGuard {
             }
             System.err.println(
                 "[Aurefin][render-guard] Detected unclean shutdown under $previousUncleanApi; " +
-                    "falling back to $nextFallback. Pass -Daurefin.renderApi=DIRECT3D to retry hardware D3D12.",
+                    "falling back to $nextFallback for v$currentVersion. Pass -Daurefin.renderApi=DIRECT3D to retry hardware D3D12.",
             )
             chosen = nextFallback
             runCatching {
                 Files.createDirectories(appDataDir)
-                Files.writeString(fallbackFile, chosen)
+                Files.writeString(fallbackFile, formatVersionedRenderApiOverride(chosen, currentVersion))
             }
         }
 
@@ -171,6 +192,11 @@ private fun startEdtStallWatchdog() {
 
 fun main() {
     val startupT0Ns = System.nanoTime()
+    // Runtime defense-in-depth: skip Compose Desktop's WindowsLookAndFeel init so Java2D
+    // Win32FontManager.populateFontFileNameMap0 never scans system/user font directories on EDT.
+    if (System.getProperty("aurefin.enableSwingGlobals") != "true") {
+        System.setProperty("compose.application.configure.swing.globals", "false")
+    }
     val logStartup = System.getProperty("aurefin.debug.startup") == "true"
     val aotTrainingMode = System.getProperty("aurefin.aot.trainingMode") == "true"
     fun markStartup(stage: String) {

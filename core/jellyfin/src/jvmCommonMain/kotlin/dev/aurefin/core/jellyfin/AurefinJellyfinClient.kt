@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.serialization.json.Json
 import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.JellyfinOptions
 import org.jellyfin.sdk.api.client.ApiClient
@@ -63,7 +64,7 @@ import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import java.util.UUID
 
 class AurefinJellyfinClient(
-    private val clientVersion: String = "0.4.2",
+    private val clientVersion: String = "0.4.3",
     private val hostName: String = defaultHostName(),
     private val clientName: String = "Aurefin",
     configureJellyfin: JellyfinOptions.Builder.() -> Unit = {},
@@ -355,6 +356,36 @@ class AurefinJellyfinClient(
             accessToken = session.accessToken,
             deviceInfo = deviceInfo,
         )
+    }
+
+    /**
+     * Pure in-memory classloading warmup for JDK 25 AOT training runs (`aurefin.aot.trainingMode=true`).
+     * Exercises Jellyfin SDK, OkHttp factory, API endpoint descriptors, and `kotlinx.serialization`
+     * (`BaseItemDto`) without opening any network socket.
+     */
+    fun warmUpForAotTraining() {
+        val api = activeApi ?: sdk.createApi(
+            baseUrl = "http://127.0.0.1:1",
+            accessToken = "aot-offline-token",
+            deviceInfo = buildDeviceInfo(activeDeviceId),
+        )
+        runCatching {
+            api.userViewApi
+            api.libraryApi
+            api.showApi
+            api.userApi
+            api.userDataApi
+        }
+        runCatching {
+            val json = Json {
+                ignoreUnknownKeys = true
+                isLenient = true
+            }
+            json.decodeFromString(
+                BaseItemDto.serializer(),
+                """{"Id":"00000000-0000-4000-8000-000000000001","Type":"Movie","Name":"AOT"}""",
+            )
+        }
     }
 
     /**

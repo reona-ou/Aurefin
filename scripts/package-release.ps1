@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.4.2",
+    [string]$Version = "0.4.3",
 
     [int]$VersionCode = 0,
 
@@ -524,7 +524,9 @@ try {
             $CfgLines.Add("[JavaOptions]")
             $CfgLines.Add("java-options=-Djpackage.app-version=$Version")
             $CfgLines.Add('java-options=-Dcompose.application.resources.dir=$APPDIR\resources')
-            $CfgLines.Add("java-options=-Dcompose.application.configure.swing.globals=true")
+            if (-not ($JvmArgsLines | Where-Object { $_ -like "-Dcompose.application.configure.swing.globals=*" })) {
+                $CfgLines.Add("java-options=-Dcompose.application.configure.swing.globals=false")
+            }
             foreach ($opt in $JvmArgsLines) {
                 $CfgLines.Add("java-options=$opt")
             }
@@ -545,8 +547,12 @@ try {
             if (Test-Path $CfgPath) {
                 $RawLines = Get-Content -Path $CfgPath
                 $HasNativeSkiko = $RawLines | Where-Object { $_ -match "^java-options=-Dskiko\.library\.path=.*resources/native/" }
-                if ($HasNativeSkiko) {
-                    $DedupLines = @($RawLines | Where-Object { $_.Trim() -ne 'java-options=-Dskiko.library.path=$APPDIR' })
+                $DedupLines = @($RawLines | Where-Object {
+                    $t = $_.Trim()
+                    $t -ne 'java-options=-Dcompose.application.configure.swing.globals=true' -and
+                        (-not $HasNativeSkiko -or $t -ne 'java-options=-Dskiko.library.path=$APPDIR')
+                })
+                if ($DedupLines.Count -ne $RawLines.Count) {
                     [System.IO.File]::WriteAllText($CfgPath, ($DedupLines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
                 }
             }

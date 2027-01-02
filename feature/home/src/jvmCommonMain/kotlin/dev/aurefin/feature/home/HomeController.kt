@@ -135,6 +135,7 @@ class HomeController(
     fun refresh() = refresh(initialDelayMs = 0L)
 
     private fun refresh(initialDelayMs: Long) {
+        if (System.getProperty("aurefin.aot.trainingMode") == "true") return
         syncJob?.cancel()
         syncJob = scope.launch {
             if (initialDelayMs > 0L) {

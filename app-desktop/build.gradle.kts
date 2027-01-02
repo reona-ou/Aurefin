@@ -110,7 +110,7 @@ val aurefinPackagedJvmArgs = buildList {
     add("-XX:G1PeriodicGCInterval=15000")
     add("-XX:MinHeapFreeRatio=10")
     add("-XX:MaxHeapFreeRatio=20")
-    add("-XX:ReservedCodeCacheSize=64m")
+    add("-XX:ReservedCodeCacheSize=96m")
     if (javaMajor >= 25) {
         add("-XX:+UseCompactObjectHeaders")
         if (enablePackagedAotCache) {
@@ -119,6 +119,11 @@ val aurefinPackagedJvmArgs = buildList {
             add("-Xlog:aot=off")
         }
     }
+    // Aurefin renders 100% via Skia (no Swing UI components). Leaving Compose's default
+    // `configure.swing.globals=true` installs WindowsLookAndFeel on EDT, which triggers
+    // Java2D Win32FontManager.populateFontFileNameMap0 across every system & user font file
+    // (1.4s warm, 6-12s+ cold on machines with large CJK font collections).
+    add("-Dcompose.application.configure.swing.globals=false")
     add("-Dskiko.vsync.enabled=true")
     add("-Dsun.awt.noerasebackground=true")
     // Note: Do not force -Dskiko.renderApi=DIRECT3D here so DesktopRenderApiGuard in Main.kt can
@@ -372,14 +377,16 @@ tasks.matching { it.name in setOf("createDistributable", "createReleaseDistribut
         if (cfgFile != null) {
             val lines = cfgFile.readLines(Charsets.UTF_8)
             val hasCustomSkikoPath = lines.any { it.startsWith("java-options=-Dskiko.library.path=") && it.contains("resources/native/") }
+            val filtered = lines.filterNot { line ->
+                val trimmed = line.trim()
+                trimmed == "java-options=-Dcompose.application.configure.swing.globals=true" ||
+                    (hasCustomSkikoPath && trimmed == "java-options=-Dskiko.library.path=\$APPDIR")
+            }
+            if (filtered.size != lines.size) {
+                cfgFile.writeText(filtered.joinToString("\r\n") + "\r\n", Charsets.UTF_8)
+                logger.lifecycle("Cleaned plugin-injected Swing globals / duplicate Skiko path entries from ${cfgFile.absolutePath}")
+            }
             if (hasCustomSkikoPath) {
-                val filtered = lines.filterNot {
-                    it.trim() == "java-options=-Dskiko.library.path=\$APPDIR"
-                }
-                if (filtered.size != lines.size) {
-                    cfgFile.writeText(filtered.joinToString("\r\n") + "\r\n", Charsets.UTF_8)
-                    logger.lifecycle("Removed duplicate plugin-injected -Dskiko.library.path=\$APPDIR from ${cfgFile.absolutePath}")
-                }
                 // Compose Desktop also unpacks skiko-windows-*.dll and icudtl.dat directly into app/,
                 // duplicating our pre-extracted copies in app/resources/native/<arch> (~16.4 MB).
                 val appDir = cfgFile.parentFile
@@ -404,7 +411,10 @@ tasks.matching { it.name in setOf("createDistributable", "createReleaseDistribut
 tasks.matching { it.name == "run" }.configureEach {
     if (this is JavaExec) {
         environment("SKIKO_RENDER_API", "DIRECT3D")
-        jvmArgs("-Daurefin.native.dir=${rootProject.file("native-libs").absolutePath}")
+        jvmArgs(
+            "-Dcompose.application.configure.swing.globals=false",
+            "-Daurefin.native.dir=${rootProject.file("native-libs").absolutePath}",
+        )
     }
 }
 
@@ -484,7 +494,7 @@ val stagePortableDist = tasks.register<Sync>("stagePortableDist") {
             if !JMAJOR! GEQ 25 if exist "%APP_DIR%aurefin.aot" set "AOT_OPT=-XX:AOTMode=auto -XX:AOTCache=%APP_DIR%aurefin.aot"
 
             echo [%DATE% %TIME%] Launching Aurefin with %JAVA_BIN% (!JVER!, major=!JMAJOR!, aot=!AOT_OPT!) > "%LOG_FILE%"
-            "%JAVA_BIN%" -Xms32m -Xmx256m -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:G1PeriodicGCInterval=15000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 -XX:ReservedCodeCacheSize=64m !COMPACT_HEADERS! !AOT_OPT! -Dskiko.renderApi=DIRECT3D -Dskiko.vsync.enabled=true -Daurefin.native.dir="%APP_DIR%native" !NATIVE_ACCESS! -cp "%APP_DIR%lib\*" dev.aurefin.desktop.MainKt >> "%LOG_FILE%" 2>&1
+            "%JAVA_BIN%" -Xms32m -Xmx256m -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:G1PeriodicGCInterval=15000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 -XX:ReservedCodeCacheSize=96m !COMPACT_HEADERS! !AOT_OPT! -Dcompose.application.configure.swing.globals=false -Dskiko.renderApi=DIRECT3D -Dskiko.vsync.enabled=true -Daurefin.native.dir="%APP_DIR%native" !NATIVE_ACCESS! -cp "%APP_DIR%lib\*" dev.aurefin.desktop.MainKt >> "%LOG_FILE%" 2>&1
             """.trimIndent() + "\r\n",
             Charsets.UTF_8,
         )
@@ -513,7 +523,7 @@ val stagePortableDist = tasks.register<Sync>("stagePortableDist") {
 
             if exist "%AOT_FILE%" del /f /q "%AOT_FILE%"
             echo [%DATE% %TIME%] Recording JDK 25 AOT Cache to %AOT_FILE%... > "%LOG_FILE%"
-            "%JAVA_BIN%" -Xms32m -Xmx256m -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:G1PeriodicGCInterval=15000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 -XX:ReservedCodeCacheSize=64m -XX:+UseCompactObjectHeaders -XX:AOTCacheOutput="%AOT_FILE%" -Dskiko.renderApi=DIRECT3D -Dskiko.vsync.enabled=true -Daurefin.native.dir="%APP_DIR%native" -Daurefin.aot.trainingExitMs=9000 --enable-native-access=ALL-UNNAMED -cp "%APP_DIR%lib\*" dev.aurefin.desktop.MainKt >> "%LOG_FILE%" 2>&1
+            "%JAVA_BIN%" -Xms32m -Xmx256m -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:G1PeriodicGCInterval=15000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 -XX:ReservedCodeCacheSize=96m -XX:+UseCompactObjectHeaders -XX:AOTCacheOutput="%AOT_FILE%" -Dcompose.application.configure.swing.globals=false -Dskiko.renderApi=DIRECT3D -Dskiko.vsync.enabled=true -Daurefin.native.dir="%APP_DIR%native" -Daurefin.aot.trainingExitMs=9000 --enable-native-access=ALL-UNNAMED -cp "%APP_DIR%lib\*" dev.aurefin.desktop.MainKt >> "%LOG_FILE%" 2>&1
             """.trimIndent() + "\r\n",
             Charsets.UTF_8,
         )

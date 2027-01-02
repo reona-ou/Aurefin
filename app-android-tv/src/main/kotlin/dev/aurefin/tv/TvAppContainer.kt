@@ -226,7 +226,7 @@ private fun readTvVersionName(context: Context): String = runCatching {
         context.packageName,
         PackageManager.PackageInfoFlags.of(0),
     ).versionName
-}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.4.2"
+}.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.4.3"
 
 private fun formatTvDeviceName(manufacturer: String?, model: String?): String {
     val mfg = manufacturer.orEmpty().trim()

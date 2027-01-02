@@ -1,8 +1,14 @@
 package dev.aurefin.desktop
 
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import dev.aurefin.core.database.AurefinDatabase
 import dev.aurefin.core.database.AurefinDatabaseFactory
 import dev.aurefin.core.database.AurefinLocalStore
+import dev.aurefin.core.database.CachedLibraryView
+import dev.aurefin.core.database.CachedMediaItem
+import dev.aurefin.core.database.CachedSession
+import dev.aurefin.core.database.HomeSectionKey
 import dev.aurefin.core.designsystem.AurefinColorSchemeCache
 import dev.aurefin.core.designsystem.warmUpAurefinTypography
 import dev.aurefin.core.image.AurefinImageLoaderFactory
@@ -40,6 +46,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import org.jetbrains.skiko.Library as SkikoLibrary
 
 class AppContainer(
     private val trainingMode: Boolean = false,
@@ -154,18 +161,125 @@ class AppContainer(
     }
 
     /**
+     * Populates the isolated in-memory SQLite DB during `aurefin.aot.trainingMode=true` with a
+     * synthetic offline session + sample home sections (zero image URLs, zero network calls) so
+     * JDK 25 AOT recording captures AuthenticatedShell, HomeScreen, HomeController, LazyRow/Column,
+     * SQLDelight queries, and DPAPI token round-trip instead of only the empty Login screen.
+     */
+    private suspend fun seedAotTrainingDatabase() {
+        val now = System.currentTimeMillis()
+        val serverId = "aot-training-server"
+        val userId = "00000000-0000-4000-8000-000000000001"
+        localStore.setPreference(AurefinLocalStore.PREF_SERVER_AUTO_SWITCH, "false")
+        localStore.saveActiveSession(
+            CachedSession(
+                serverId = serverId,
+                serverName = "AOT Training",
+                serverUrl = "http://127.0.0.1:1",
+                userId = userId,
+                username = "aot",
+                accessToken = "aot-offline-token",
+                deviceId = "aot-training-device",
+                isActive = true,
+                updatedAt = now,
+            ),
+        )
+        localStore.syncLibraries(
+            serverId = serverId,
+            libraries = listOf(
+                CachedLibraryView(
+                    id = "aot-lib-movies",
+                    serverId = serverId,
+                    name = "Movies",
+                    collectionType = "movies",
+                    imageTag = null,
+                    sortOrder = 0,
+                ),
+                CachedLibraryView(
+                    id = "aot-lib-shows",
+                    serverId = serverId,
+                    name = "Shows",
+                    collectionType = "tvshows",
+                    imageTag = null,
+                    sortOrder = 1,
+                ),
+            ),
+        )
+        val sampleItems = listOf(
+            CachedMediaItem(
+                id = "aot-item-1",
+                serverId = serverId,
+                parentId = "aot-lib-movies",
+                itemType = "Movie",
+                name = "AOT Sample Feature",
+                seriesName = null,
+                seriesId = null,
+                seasonNumber = null,
+                episodeNumber = null,
+                productionYear = 2026,
+                communityRating = 8.4,
+                officialRating = "PG-13",
+                runtimeTicks = 72_000_000_000L,
+                playbackPositionTicks = 18_000_000_000L,
+                played = false,
+                primaryImageTag = null,
+                backdropImageTag = null,
+                backdropItemId = null,
+                videoResolution = "1080p",
+                videoRange = "SDR",
+                audioChannels = "5.1",
+            ),
+            CachedMediaItem(
+                id = "aot-item-2",
+                serverId = serverId,
+                parentId = "aot-lib-shows",
+                itemType = "Episode",
+                name = "Pilot",
+                seriesName = "AOT Sample Series",
+                seriesId = "aot-series-1",
+                seasonNumber = 1,
+                episodeNumber = 1,
+                productionYear = 2026,
+                communityRating = 8.9,
+                officialRating = "TV-14",
+                runtimeTicks = 28_000_000_000L,
+                playbackPositionTicks = 0L,
+                played = false,
+                primaryImageTag = null,
+                backdropImageTag = null,
+                backdropItemId = null,
+                videoResolution = "4K",
+                videoRange = "HDR",
+                audioChannels = "5.1",
+            ),
+        )
+        localStore.syncHomeSection(serverId, HomeSectionKey.HERO, sampleItems)
+        localStore.syncHomeSection(serverId, HomeSectionKey.CONTINUE_WATCHING, listOf(sampleItems.first()))
+        localStore.syncHomeSection(serverId, HomeSectionKey.NEXT_UP, listOf(sampleItems.last()))
+        localStore.syncHomeSection(serverId, HomeSectionKey.LATEST, sampleItems)
+    }
+
+    /**
      * Staged startup warmup tuned to keep Frame 0 uncontended:
-     * - Stage 1 (immediate, parallel with AWT/Skiko init): SQLite snapshot + session restore,
-     *   plus Typography discovery on IO.
-     * - Stage 2 (after Frame 0 presented + 150ms): Coil ImageLoader pool & ColorScheme cache warmup.
+     * - Stage 1 (immediate, parallel with AWT/Skiko init): Skiko native DLL preload + SQLite
+     *   snapshot & session restore + Typography discovery on IO.
+     * - Stage 2 (after Frame 0 presented + 150ms): Coil ImageLoader pool & ColorScheme cache warmup
+     *   (plus offline Jellyfin/Coil classload warmup during AOT training).
      * - Stage 3 (after Frame 0 presented + 1200ms): probe D3D11 GPU hardware video decode capabilities
      *   so the 80-profile driver probe never competes with window creation or first paint.
      */
     fun warmUpAsync(startupT0Ns: Long = System.nanoTime()) {
         val logStartup = System.getProperty("aurefin.debug.startup") == "true"
+        // Preload native skiko-windows-*.dll + icudtl.dat off-EDT in parallel with AWT Toolkit init.
+        appScope.launch(Dispatchers.IO) {
+            runCatching { SkikoLibrary.load() }
+        }
         // Start SQLite snapshot preload immediately in parallel with AWT/Skiko window creation
         // so Frame 0 can skip the splash screen and paint Home directly.
         _preloadedStartup = appScope.async(Dispatchers.IO) {
+            if (trainingMode) {
+                runCatching { seedAotTrainingDatabase() }
+            }
             val snapshot = localStore.loadStartupSnapshot()
             val saved = snapshot.activeSession
             if (saved != null) {
@@ -188,6 +302,10 @@ class AppContainer(
             if (closed.get()) return@launch
             runCatching { AurefinImageLoaderFactory.warmUp() }
             runCatching { AurefinColorSchemeCache.warmUp() }
+            if (trainingMode) {
+                runCatching { SingletonImageLoader.get(PlatformContext.INSTANCE) }
+                runCatching { jellyfinClient.warmUpForAotTraining() }
+            }
         }
         if (!trainingMode) {
             appScope.launch(Dispatchers.IO) {

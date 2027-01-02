@@ -87,7 +87,7 @@ try {
     $RecordLines.Add("java-options=-XX:AOTMode=record")
     $RecordLines.Add('java-options=-XX:AOTConfiguration=$APPDIR/aurefin.aotconf')
     $RecordLines.Add("java-options=-Daurefin.aot.trainingMode=true")
-    $RecordLines.Add("java-options=-Daurefin.aot.trainingExitMs=600")
+    $RecordLines.Add("java-options=-Daurefin.aot.trainingExitMs=900")
     [System.IO.File]::WriteAllText($TrainCfg, ($RecordLines -join "`r`n") + "`r`n", $Utf8NoBom)
 
     $rc1 = Invoke-WithTimeout -FilePath $TrainExe -TimeoutSec $RecordTimeoutSec
